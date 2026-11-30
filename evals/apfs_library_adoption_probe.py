@@ -78,10 +78,21 @@ def run(root, checkout):
         value = subprocess.check_output(['/usr/bin/xattr', '-p', 'com.apple.quarantine', str(file)], text=True).strip()
         require(value == marker, 'keeper quarantine was not inherited')
     require(not list(scratch.iterdir()), 'a disposable verification clone remains')
+    # A later reader can advance atime after a valid release. Do that on a
+    # generated destination and independently verify its bytes and sharing.
+    os.utime(target, ns=(1000000000000000000, target.stat().st_mtime_ns))
+    released = target.stat()
+    require(target.read_bytes() == payload, 'later read returned different data')
+    readback = target.stat()
+    require(readback.st_atime_ns > released.st_atime_ns and
+            (readback.st_ino, readback.st_mtime_ns, readback.st_ctime_ns) ==
+            (released.st_ino, released.st_mtime_ns, released.st_ctime_ns) and
+            physical(target) == physical(source), 'unexpected later read result')
     with target.open('r+b') as f:
         f.seek(1000); old = f.read(1); f.seek(1000); f.write(bytes([old[0]^1]))
     require(digest(source) == digest(album) == proof['sha256'] and digest(target) != proof['sha256'], 'edit leaked')
-    return dict(status='pass', twoIndexedClones=True, keeperReadDatesPreserved=True, keeperQuarantineInherited=True, incorrectEditionHeld=True,
+    return dict(status='pass', twoIndexedClones=True, keeperReadDatesPreserved=True, keeperQuarantineInherited=True,
+                laterReadAdvancedOnlyAccessDate=True, incorrectEditionHeld=True,
                 retryAfterAlbumReceipt=True, restartedExportReuses=[1,1], retryAfterRelease=True,
                 siblingHashesPreservedAfterEdit=2, targetPrivateBytesAfterEdit=physical(target)['privateBytes'])
 
