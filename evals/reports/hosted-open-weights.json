@@ -8,6 +8,7 @@
     "README.md": "0b608dd9997132c88fa2b49062115bcd5893adf19b26b012799ef4925350cd75",
     "docs/rfcs/0013-hosted-open-weights.md": "0b8380edc5de15aa55b7b8678da9819fbda40de584032cae26c4f7c0fcfa380b",
     "docs/rfcs/0014-xiaomi-batch.md": "6dbbf094037226ab6f3c017870378097876cb704fe7d1e335fd57d5e081297e0",
+    "docs/rfcs/0015-apfs-clone-materialization.md": "f95468e411331be08c3704fcb59599dd519d840d74f2cf5438f90332f0b5611d",
     "evals/hosted-open-weights.json": "c45e1da58a7b3f7a38aad703b88c79c290effd64e389c443453c00ddd373a075",
     "evals/reports/xiaomi-direct-compatibility-pilot-2026-10-26.json": "402d892a8e45af9e9a29e358ccd878565a84cd50ebfe4440746c440025a260d7",
     "evals/xiaomi-open-weights.json": "a93e5e36822f609f75784405118177888924443a6a4a7599b7772f88ffa8ce94",
@@ -105,14 +106,15 @@
     "tests/xiaomiParallelLauncher.test.js": "7ad731c1c7b1d661055152fff29a0da8f87c5dcd4ff316a19505cd2a802ebf39",
     "tests/xiaomiProvider.test.js": "c28f5d1a0b1782c32ffe74386690578d54330a446ab83ae8706d3f4ff388e369",
     "tests/xiaomiWorkflow.test.js": "e7b392b7548f7d8108087073670b13bccf8b0218de25e7217d0010cc83507362",
-    "wiki/graph.json": "ffb12cb0a3bc6af539f9ade7f84053290cd1fbbf416a754500fe61f1a2e6b5fe",
+    "wiki/apfs-clone-verification.md": "e984f100d2dc09f0f8d0762ccc4946a933779ee69dc7755bc212ab84fe584518",
+    "wiki/graph.json": "8a7efe159274b7c41196d618985ab709d48c5913574e4fb2783baaf84f368f97",
     "wiki/hosted-open-weights.md": "5604198756590032da36f387ca8ffa56e31366a52c4fc13312933f670ab31fd9",
-    "wiki/index.md": "3d1b25051616a7f7f023260def64bd1c23f2d7af57699aabb18563817358b66a",
+    "wiki/index.md": "8750a6308a9fbdc8491428c98b9a1e3b7b30aa34bc1174fef8c1f0be7cb65b76",
     "wiki/xiaomi-batch.md": "3f01654fa618cf521bb2735bce721e2e5b8cf0817b5e03d5571782612cc5eca1"
   },
   "graph": {
-    "nodes": 19,
-    "edges": 25
+    "nodes": 25,
+    "edges": 33
   },
   "tests": {
     "passed": 330,
