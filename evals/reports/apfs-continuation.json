@@ -1,0 +1,17 @@
+{
+  "scope": "disposable native process-interruption rehearsal",
+  "files": 2,
+  "partialExchangeObserved": true,
+  "partialReleaseObserved": true,
+  "unexpectedOriginalRetained": true,
+  "repeatReleaseVerified": true,
+  "originalPrivateBytes": 2097152,
+  "replacementPrivateBytes": 0,
+  "macOS": "15.7.2",
+  "sourceSha256": {
+    "apfs_continuation_probe.py": "2c8e13daa39e228572fba3c0a6b725fab333ab6af1b22def1d95a7905d7c2340",
+    "apfs_historical_probe.py": "643dd0c4ae8f5ee37bc8259cdc0249ba679063cbfa08646c9b1b53fff1e54783",
+    "apfs_historical_repair.py": "aba2efbb4134d34f76980ac129a4c2ced21ff92f593bf39d977e5ee5fadf16d1",
+    "apfs_materialization.py": "e6dbbf5dcf01a44a653a6cc7d226f471aeae92b9b3d463111a3ae9daaeae6069"
+  }
+}
