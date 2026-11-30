@@ -1,0 +1,33 @@
+# Acceptance specification for editable APFS copies
+
+Status: proposed with [RFC 0015](../rfcs/0015-apfs-clone-materialization.md). The unit of identity is an exported rendition. An original, an edited render and a video component may belong to the same Photos asset while carrying different bytes. Bind a rendition to the Photos asset ID where available, resource/version and digest. Preserve provenance for byte-identical assets with different memberships.
+
+## Decisions and evidence
+
+| Condition | Proposed result | What the receipt establishes |
+| --- | --- | --- |
+| A clone-only primitive succeeds on an eligible same-volume regular file | `cloned` | New independent file identity. Record primitive, source version, volume and result. The physical canary below qualifies the runtime. |
+| An explicit byte transfer completes under an allowed fallback policy | `copied` | Logical bytes transferred, reason and policy. Physical bytes are a separate observation. |
+| A same-volume rename succeeds | `moved` | The working file changed path. Its identity and previously shared or private blocks carry forward. |
+| Destination matches the recorded rendition and its intended role | `reused` | No new transfer. Keep the last known sharing evidence and its date. |
+| Best-effort API succeeded or old manifest has only size and mtime | `unknown` for sharing | Preserve available facts. Equal hashes establish content identity, distinct inodes establish separate files. Neither alone establishes shared storage. |
+
+Record attempted operation, policy, source/destination volume and file identities, result, logical payload size, evidence method and error if any. Keep any budget estimate separate from measured private bytes. A conflict, lack of space, permission error or interrupted write leaves the item incomplete. A fallback is allowed only for a recognized capability or cross-volume condition and an explicit copy-permitted policy.
+
+## Acceptance through the workflow
+
+| Case | Pass condition for an implementation |
+| --- | --- |
+| Two album memberships | Photo Filter's prepare, on-demand and Export All paths resolve the same canonical rendition, create independent entries, and report the measured result. A changed Photos edit produces another rendition. |
+| Finder staging | Record copy/duplicate versus move and the source/destination volumes. Inspect the received file. A project can retain a frozen rendition after a later album refresh. Include a second APFS volume when checking the same-device assumption. |
+| Ranking and archives | Exercise Photo Filter Top-N's score folders and `_all` outputs. Through the ordinary Photo Select launcher, exercise the root and a nested level. Each materialized archive copy qualifies separately. Within a mixed round one working image moves to `_keep` and another to `_aside`. Distinguish curated folders created in Finder from application-created folders. Verify decisions, filenames and sibling bytes across resume. |
+| Edit and storage | With dense, incompressible synthetic payloads, capture same-volume different inodes, matching hashes, returned APFS clone-group IDs and private sizes before a small in-place write. Confirm the edited hash changes, the source and other siblings retain theirs, and private allocation grows for changed blocks. Calibrate against native-clone, forced byte-copy and hard-link controls. An unavailable or ambiguous attribute yields unknown for that measurement. |
+| Fallback and failure | Exercise required-clone and copy-permitted modes, a second volume or injected `EXDEV`, an unsupported primitive, and an out-of-space or permission failure. Only the explicitly permitted copy may consume the full payload. A filesystem error must preserve any prior valid destination. |
+| Collisions, concurrency and retry | Create an equal-size/equal-mtime file with different bytes, an edited destination, an existing hard link, competing writers and an interrupted refresh. Preserve divergent content and last committed receipts. Stage into unique siblings on the destination volume, verify source stability and apply create-if-absent or guarded replacement. Reconcile the actual destination on restart. |
+| Historical inventory | Inventory project membership, version/digest, hard-link identity and available APFS measurements read-only. Record unknowns. Folder totals may count shared bytes repeatedly. Any future migration needs separate review, scoped rehearsal and backup. |
+
+The older native prototype [opens the working directory for a destination-relative call and unlinks a destination before success](https://github.com/openhouse/photo-select/blob/0ae3a4d44102f9c967930a22cba4020805285663/bin/apfs-clone.c). Include a nested destination outside the process working directory and a failed replacement in any evaluation of that code.
+
+## Verification
+
+From the Photo Select checkout, run `python3 evals/apfs_materialization.py --self-test`. On the target APFS volume run the synthetic controls using the [verification skill](../../skills/verify-apfs-photo-copies/SKILL.md). Qualify the application only after exercising its normal entry points against the workflow cases above on the runtime and volume being claimed. Publish synthetic fixtures and aggregate outcomes. Keep library identifiers, album names, absolute private paths and measurements of existing photos in the local run record.

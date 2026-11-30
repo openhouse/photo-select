@@ -1,0 +1,26 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+const graph = JSON.parse(readFileSync(new URL('../wiki/graph.json', import.meta.url), 'utf8'));
+const rfc = 'photo-select-rfc-0015';
+const method = 'photo-select-apfs-clone-verification';
+
+function expectEdge(from, type, to, layer) {
+  expect(graph.edges).toContainEqual(expect.objectContaining({ from, type, to, layer }));
+}
+
+describe('APFS proposal graph', () => {
+  it('makes the proposed repair and its verification method reachable together', () => {
+    expectEdge(graph.rootId, 'related_to', rfc, 'semantic');
+    expectEdge(graph.rootId, 'uses_method', method, 'semantic');
+    expectEdge(rfc, 'uses_method', method, 'semantic');
+    expectEdge(method, 'related_to', rfc, 'semantic');
+  });
+
+  it('links the companion proposal and distinguishes it from the evidence for copy behavior', () => {
+    expectEdge(rfc, 'related_to', 'source.photo-filter-rfc-0009', 'semantic');
+    expectEdge(rfc, 'uses_source', 'source.photo-select-native-clone', 'evidence');
+    expectEdge(method, 'uses_source', 'source.apple-clonefile', 'evidence');
+    expectEdge(method, 'uses_source', 'source.node-file-copy-constants', 'evidence');
+  });
+});

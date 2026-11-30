@@ -5,10 +5,10 @@ kind: index
 status: maintained
 visibility: public-safe
 sensitivity: low
-last_reviewed: 2026-10-27
+last_reviewed: 2026-11-30
 canonical_path: wiki/index.md
 summary: Read proposals, methods and their bounded evidence without importing private curation records.
-relations: [{type: uses_method, target: photo-select-hosted-open-weights, href: hosted-open-weights.md, context: Hosted-provider method.}, {type: uses_method, target: photo-select-xiaomi-batch, href: xiaomi-batch.md, context: Proposed asynchronous curation method.}]
+relations: [{type: uses_method, target: photo-select-hosted-open-weights, href: hosted-open-weights.md, context: Hosted-provider method.}, {type: uses_method, target: photo-select-xiaomi-batch, href: xiaomi-batch.md, context: Proposed asynchronous curation method.}, {type: uses_method, target: photo-select-apfs-clone-verification, href: apfs-clone-verification.md, context: Verify independent copies and storage sharing.}]
 ---
 
 # Photo Select Knowledge Wiki
@@ -23,6 +23,10 @@ For discounted asynchronous MiMo processing, read
 [RFC 0014 — Xiaomi Batch](../docs/rfcs/0014-xiaomi-batch.md) and its
 [durable Batch method](xiaomi-batch.md). Both are proposals; the existing Xiaomi
 provider remains synchronous.
+
+For the cost of arranging files in Finder, read [RFC 0015](../docs/rfcs/0015-apfs-clone-materialization.md)
+and the [APFS verification method](apfs-clone-verification.md). They cover the
+path from an album export through a selection and an independent edit.
 
 The [authored registry](graph.json) uses stable IDs and typed links. Semantic
 edges express relationships; evidence edges attach dated sources. Prose links

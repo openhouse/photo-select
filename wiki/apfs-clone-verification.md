@@ -1,0 +1,26 @@
+---
+id: photo-select-apfs-clone-verification
+title: Verify APFS sharing across photographic selections
+kind: method
+status: draft
+visibility: public-safe
+sensitivity: low
+last_reviewed: 2026-11-30
+canonical_path: wiki/apfs-clone-verification.md
+summary: Follow a synthetic asset through export and selection, measuring storage sharing and edit isolation.
+relations: [{type: related_to, target: photo-select-rfc-0015, href: ../docs/rfcs/0015-apfs-clone-materialization.md, context: Proposed cross-project copy contract.}]
+---
+
+# Verify APFS sharing across photographic selections
+
+A curator can use several folders to express several decisions about one exported version of a photograph. Each file must remain editable on its own. Identical bytes answer the identity question. Establishing storage sharing requires a separate observation.
+
+1. Make a disposable fixture on the target volume. Record the filesystem, volume, macOS version, effective Node/libuv version, and application revision. Establish a known native clone and a deliberately byte-written copy of the same non-sparse bytes as controls.
+2. Trace the fixture through two album exports, a Finder working folder and the actual selection levels. Record which program or Finder gesture created each path. Distinguish a same-volume rename, a new copy, and an already verified version reused on retry.
+3. Compare hashes and filesystem identities. Capture APFS sharing evidence before edits alongside both controls. Same-device identifiers, distinct inodes, equal hashes and successful best-effort copy calls each leave block sharing undetermined on their own. Record an inconclusive probe as `unknown`.
+4. Edit one disposable selection **in place** and verify the source and siblings retain their hashes. An editor that replaces the destination could mask a hard link. Report later private allocation separately from the initial copy. A full independent copy also passes edit isolation.
+5. Record logical bytes separately from physical storage. Container free-space changes include competing writes and retained snapshots. Carry the observation's scope and uncertainty into any estimate of reclaimable space.
+
+Use the [specification](../docs/specs/apfs-clone-materialization.md), [operator skill](../skills/verify-apfs-photo-copies/SKILL.md) and [synthetic control evaluator](../evals/apfs_materialization.py) alongside the [Photo Filter proposal](https://github.com/openhouse/photo-filter/blob/feature/fix-people-lookup-by-filename-api/rfcs/0009-apfs-album-exports.md). Keep private paths and archive measurements in the local run record.
+
+Apple describes the native operation and Node documents the fallback allowed by its best-effort flag. The earlier Photo Select implementation supplies code to review when applying the proposal. [Darwin clonefile](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/man/man2/clonefile.2) · [Node copy flags](https://nodejs.org/download/release/v20.19.6/docs/api/fs.html#file-copy-constants) · [Native helper revision](https://github.com/openhouse/photo-select/commit/0ae3a4d44102f9c967930a22cba4020805285663)
