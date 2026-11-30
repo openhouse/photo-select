@@ -6,7 +6,7 @@ description: Check whether Finder, Photo Filter and Photo Select preserve indepe
 # Verify editable photo copies
 
 1. From the active checkout, record its Git revision and branch, the real launcher and its resolved package path, Node and libuv versions, macOS version, and each participating volume's filesystem and identity. On macOS use `diskutil info` on both volumes. A path on the same physical drive can be on a different APFS volume.
-2. Run the observer self-test. Set `scratch_parent` to an existing writable directory on the volume under investigation and `filter_checkout` to the installed Photo Filter root. Each probe makes and cleans its own synthetic fixtures on that volume. Use the application's Node on PATH. The current working directory should remain the Photo Select checkout.
+2. Run the observer self-test. Set `scratch_parent` to an existing writable directory on the volume under investigation and `filter_checkout` to the installed Photo Filter root. Each probe makes and cleans its own synthetic fixtures on that volume. Use the application's Node on PATH. Use a disposable copy of the Select revision for commands that execute tests or applications. Keep installed configuration, cache and debug paths outside its working directory.
 
    ```sh
    python3 evals/apfs_materialization.py --self-test
@@ -22,7 +22,7 @@ Save the case profile and original measurements privately. For public review, us
 
 ## Run the full workflow
 
-Use the installed Select checkout, the installed Filter checkout, and an existing scratch parent on the target APFS volume. Set `other_volume` to a writable scratch parent on a different volume. Finder duplicates only the generated files. The local decision fixture needs a loopback port. The evaluator removes its synthetic folders.
+Use isolated checkouts of the installed Select and Filter revisions, and an existing disposable scratch parent on the target APFS volume. Set `other_volume` to a writable scratch parent on a different volume. Finder duplicates only the generated files. The local decision fixture needs a loopback port. The evaluator removes its synthetic folders.
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 evals/apfs_workflow.py --scratch-parent "$scratch_parent" --filter-checkout "$filter_checkout" --other-volume "$other_volume" --finder
@@ -48,3 +48,20 @@ python3 evals/apfs_historical_repair.py baseline.json exchanged.json --decision 
 ```
 
 The baseline maps each JPEG basename to its source and historical target observations. Each exchange and release row identifies its basename and the observed source, replacement and displaced file. After release the displaced value is null. Each file observation includes device, inode, link and clone IDs, allocation, full content hash, dates, ownership, permissions, flags, resource-fork length, ACL digest and an extended-attribute digest map. The scope includes the volume, directory and fingerprints for each directory’s members and controls. The decision records the baseline file’s SHA-256, volume UUID, folder, target count and the exact difference accepted. See the [synthetic examples](../../evals/test_apfs_historical_repair.py) for the field names. The checker reads supplied evidence. Capture fresh native observations for each phase.
+
+## Prepare the next historical batch
+
+1. Record the mounted APFS volume UUID. Retrieve the earlier private JSONL of comparisons and the full receipts of every completed batch. Check the retained backups and reserve their file and clone IDs across proposed batches.
+2. Capture current native observations of the recorded keeper and target paths. Use no-follow file descriptors on the selected volume. Record errors as errors. Bind the observation packet to the SHA-256 of the exact inventory file, including its compression if present. Preserve the originals of both evidence files.
+3. Run the reconciliation below. A candidate has a prior whole-file comparison and currently matching file identities, metadata and private allocation. A completed entry also matches the surviving keeper and replacement. Inspect the holds. Discovery by filename and size belongs in the wider inventory.
+4. Choose one named set, verify fresh hashes for every keeper, target and independent backup, and fingerprint the full directory membership and control files. Inspect apparent file-ID references in context; a file length can look like an inode. Check visible writers and catalog dependencies. Record which consumers you could inspect. The prior provenance decision applies to its recorded baseline.
+5. Rehearse the exchange and release interruption cases on disposable files. While originals are parked, an exchanged name has a new identity. On restart, reopen both names and compare their IDs to the journal. Release requires the prior whole-batch verification. If the identity differs, preserve the displaced original for inspection. An interrupted-process rehearsal establishes recovery at those boundaries; power loss requires separate evidence.
+
+```sh
+python3 -B evals/apfs_continuation.py comparisons.jsonl.gz current.json.gz --volume "$volume_uuid" --completed "$prior_receipts"
+python3 -B evals/apfs_continuation_probe.py --scratch-parent "$scratch_parent"
+```
+
+Repeat `--completed` for additional batches. Each receipt directory supplies `baseline.json`, `verified-before-release.json`, `verified-after-release.json`, and its `operator-decision.json` when applicable. The current packet has `volume`, `device`, `inventorySha256`, `targetDirectories` (the exact downstream directories under review), `reserved` (inode and clone ID pairs), and `files` keyed by volume-relative path. The [portable fixtures](../../evals/test_apfs_continuation.py) illustrate the fields. A source read may advance its access time. Capture the five dates before content reads and recheck them once those reads settle.
+
+Run `npm run hillclimb` from a disposable checkout containing the candidate source and its own installed dependencies. Use fixture configuration and caches. Compare sentinels outside the test fixtures and the installed cache inventory after the run. Record cache incidents independently from any archive-space measurement.

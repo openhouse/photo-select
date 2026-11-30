@@ -55,3 +55,17 @@ An operator can recover an old JPEG’s private allocation by keeping an identic
 | Release and measure | Recheck all three files before releasing each displaced original. Reopen the surviving files and bind their identities to the pre-release observations. Count each original’s private bytes once. Record the APFS container’s free space with its observation times. Staging or an exchange alone releases zero bytes. |
 
 The [read-only receipt evaluator](../../evals/apfs_historical_repair.py) checks the recorded observations before and after release. Keep the baseline, authorization and per-file receipts in private storage. The [verification skill](../../skills/verify-apfs-photo-copies/SKILL.md) describes the inputs.
+
+## Continuing after a pilot
+
+The unit of release is a named set in one directory. The next operator starts with the private comparison inventory and an observation of the mounted volume taken after the last release. Reconcile the exact inventory bytes, completed receipts, and current file identities before adding private bytes across sets. [Read-only reconciliation evaluator](../../evals/apfs_continuation.py)
+
+| Evidence | Treatment |
+| --- | --- |
+| Prior whole-file hash and matching metadata | Reopen both paths without following links. Match volume, device, inode, change time, length, historical metadata fingerprints and clone identity. Observe a fully private, single-link, fork-free target. Reserve keepers and backup allocations across sets. Count the distinct original allocation once as a candidate for fresh preflight only in a named downstream JPEG directory. Preserve library packages, hidden workflow trees and sidecars. |
+| Completed exchange | Replay both phases against their own baseline and scoped decision. Match the old allocation and the replacement and keeper at their actual paths. Retire that target from the estimate. A missing phase, changed file identity or missing measurement holds the entry. |
+| Divergent editions, metadata differences or discovery by name and length | Report each class separately. Keep the original edition and its private allocation out of the actionable total. A metadata-only reread carries forward a pinned prior whole-file hash. Every selected batch still needs fresh whole-file verification. |
+| Next batch | Identify the exact members, a reserved keeper and verified backup for each, control files and unaffected siblings. Recheck writers and file-ID consumers. Include the source and destination directories, protected paths and observed volume in the private plan. Rehearse the actual directory layout and recovery from interruption on disposable files. An archive rehearsal covers that layout; a Filter export also needs its export index and regeneration behavior checked. |
+| Release boundary | Retain displaced originals through the whole-batch check. Finish content reads, restore any drift in historical access times, then reopen for a metadata-only check. Bind any provenance exception to this batch. Stop on an unexplained difference. After release, verify again and record the timed container delta separately. |
+
+Run the software hill climb in a disposable, code-only checkout with its own configuration, caches, dependencies and debug output. Record the installed cache inventory before and after local verification. Keep a sentinel outside the test fixture to detect an overbroad cleanup. Cache restoration has its own receipt and accounting window.

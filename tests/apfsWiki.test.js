@@ -21,6 +21,8 @@ describe('APFS implementation graph', () => {
     expectEdge(rfc, 'related_to', 'source.photo-filter-rfc-0009', 'semantic');
     expectEdge(rfc, 'uses_source', 'source.photo-select-native-clone', 'evidence');
     expectEdge(method, 'uses_source', 'source.apfs-workflow-observation', 'evidence');
+    expectEdge(method, 'uses_source', 'source.apfs-continuation-eval', 'evidence');
+    expectEdge(method, 'uses_source', 'source.apfs-interruption-rehearsal', 'evidence');
     expect(JSON.parse(readFileSync(new URL('../evals/reports/apfs-materialization.json', import.meta.url))).status).toBe('pass');
     expectEdge(method, 'uses_source', 'source.apple-clonefile', 'evidence');
     expectEdge(method, 'uses_source', 'source.node-file-copy-constants', 'evidence');

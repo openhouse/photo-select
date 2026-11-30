@@ -46,3 +46,5 @@ The calibrated [workflow receipt](../../evals/reports/apfs-materialization.json)
 [Acceptance specification](../specs/apfs-clone-materialization.md) · [Verification skill](../../skills/verify-apfs-photo-copies/SKILL.md) · [Knowledge Wiki method](../../wiki/apfs-clone-verification.md) · [Photo Filter companion RFC 0009](https://github.com/openhouse/photo-filter/blob/feature/fix-people-lookup-by-filename-api/rfcs/0009-apfs-album-exports.md)
 
 Historical archives use a separate [replacement and release contract](../specs/apfs-clone-materialization.md#replacing-a-historical-archive-copy). A curator can accept a macOS-assigned provenance value for a specific verified set while keeping each JPEG’s bytes, Finder dates and tags. The decision binds to the baseline digest. Existing exports and ordinary refreshes continue to use their materialization journals.
+
+Use the [continuation criteria](../specs/apfs-clone-materialization.md#continuing-after-a-pilot) to reconcile a completed pilot with the remaining inventory. Each additional archive or export receives its own preflight and release evidence.

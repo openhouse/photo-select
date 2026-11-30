@@ -28,7 +28,7 @@
     "evals:curatorial-packet": "vitest run tests/curatorialPacket.test.js tests/curatorialPacketBuild.test.js --maxWorkers=2 --minWorkers=2",
     "evals:curatorial-context": "vitest run tests/curatorialContext.test.js tests/curatorialContextExport.test.js --maxWorkers=2 --minWorkers=2",
     "evals:integrated-selection": "vitest run tests/integratedSelection.test.js --maxWorkers=2 --minWorkers=2",
-    "evals:historical-repair": "python3 -B -m unittest discover -s evals -p test_apfs_historical_repair.py"
+    "evals:historical-repair": "python3 -B -m unittest discover -s evals -p 'test_apfs_*.py'"
   },
   "engines": {
     "node": ">=20"
