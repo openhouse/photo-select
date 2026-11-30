@@ -60,7 +60,10 @@ The baseline maps each JPEG basename to its source and historical target observa
 ```sh
 python3 -B evals/apfs_continuation.py comparisons.jsonl.gz current.json.gz --volume "$volume_uuid" --completed "$prior_receipts"
 python3 -B evals/apfs_continuation_probe.py --scratch-parent "$scratch_parent"
+python3 -B evals/apfs_filter_continuation_probe.py --scratch-parent "$scratch_parent" --filter-checkout "$filter_checkout"
 ```
+
+For Filter exports, inspect both the album and export journals. Record the status version. The synthetic Filter check returns a pass when the application preserves the legacy or changed-identity destination and reports the conflict. A real migration also needs a way to recognize the preserved rendition and to reuse it on a second export.
 
 Repeat `--completed` for additional batches. Each receipt directory supplies `baseline.json`, `verified-before-release.json`, `verified-after-release.json`, and its `operator-decision.json` when applicable. The current packet has `volume`, `device`, `inventorySha256`, `targetDirectories` (the exact downstream directories under review), `reserved` (inode and clone ID pairs), and `files` keyed by volume-relative path. The [portable fixtures](../../evals/test_apfs_continuation.py) illustrate the fields. A source read may advance its access time. Capture the five dates before content reads and recheck them once those reads settle.
 

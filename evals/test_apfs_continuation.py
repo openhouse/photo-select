@@ -123,6 +123,18 @@ class Continuation(unittest.TestCase):
         self.assertEqual((report["files"], report["originalPrivateBytes"], report["replacementPrivateBytes"]),
                          (2, 2097152, 0))
 
+    def test_legacy_export_report_preserves_unverified_files_and_siblings(self):
+        folder = Path(__file__).parent
+        report = json.loads((folder / "reports/apfs-filter-continuation.json").read_bytes())
+        self.assertEqual(report["probeSha256"], hashlib.sha256((folder / "apfs_filter_continuation_probe.py").read_bytes()).hexdigest())
+        self.assertEqual(report["legacyStatus"], "needs-prep")
+        for name in ("untrackedCloneHeldOnExport", "untrackedCloneHeldOnRefresh",
+                     "staleDestinationReceiptHeld", "unaffectedSiblingReused"):
+            self.assertIs(report[name], True)
+        self.assertEqual(report["privateBytesOnVerifiedReplacements"], 0)
+        self.assertRegex(report["filterRevision"], r"^[0-9a-f]{40}$")
+        self.assertTrue(all(rollout.is_digest(report["codeSha256"][app]) for app in ("photo-select", "photo-filter")))
+
     def test_cli_binds_inventory_and_mount_and_never_opens_evidence_paths(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
