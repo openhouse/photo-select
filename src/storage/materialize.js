@@ -207,6 +207,7 @@ export async function materialize(srcPath, destPath, options = {}) {
         await publishNew(stage, dest);
       }
       await reconcile(record);
+      if (state.current?.operationId !== completed.operationId) throw held('Published destination was replaced before commit: ' + dest);
       return {...completed, refreshed: Boolean(existing)};
     } finally {
       // An intent may have committed its file before a subsequent error. Replay
@@ -225,10 +226,14 @@ export async function moveWorkingFile(srcPath, destPath, role) {
       const prior = state.current;
       const existing = await optional(() => inspect(dest));
       if (prior?.outcome === 'moved' && prior.sourcePath === src && prior.role === role &&
-          existing?.links === 1 && sameId(prior.destination, existing.id) && prior.sha256 === existing.sha256) return prior;
+          existing?.links === 1 && sameId(prior.destination, existing.id) && prior.sha256 === existing.sha256) {
+        return {...prior, creationOutcome:'moved', outcome:'reused', reusedAt:new Date().toISOString()};
+      }
       throw held('Cannot reconcile missing move source: ' + src);
     }
     if (source.links !== 1 || await fileId(dest)) throw held('Aliased working file or occupied decision path: ' + dest);
+    const parent = await fs.stat(path.dirname(dest), {bigint:true});
+    if (String(parent.dev) !== source.id.dev) throw Object.assign(new Error('Working-file move crossed a volume boundary'), {code:'EXDEV'});
     const next = {schema:1, operationId:randomUUID(), recordedAt:new Date().toISOString(), role,
       requested:'move', outcome:'moved', primitive:'exclusive-rename', reason:null,
       sourcePath:src, source:source.id, destination:source.id, logicalBytes:source.logicalBytes,
@@ -239,6 +244,7 @@ export async function moveWorkingFile(srcPath, destPath, role) {
     await renameExclusive(src, dest);
     await syncDirectory(path.dirname(src));
     await reconcile(record);
+    if (state.current?.operationId !== next.operationId) throw held('Decision path was replaced before commit: ' + dest);
     return next;
   });
 }

@@ -78,10 +78,39 @@ describe('editable rendition protocol', () => {
     const moved = await moveWorkingFile(dest, target, 'keep');
     expect(moved.outcome).toBe('moved');
     expect(moved.source).toEqual(moved.destination);
-    expect(await moveWorkingFile(dest, target, 'keep')).toMatchObject({operationId:moved.operationId});
+    expect(await moveWorkingFile(dest, target, 'keep')).toMatchObject({outcome:'reused',creationOutcome:'moved',operationId:moved.operationId});
     if (readAssetTag(target)) expect(moved.assetId).toBe(allowed.assetId);
   });
 
+  it('holds a path replaced between exclusive publication and journal commit', async () => {
+    const child = `
+      import fs from 'node:fs/promises';
+      import {syncBuiltinESMExports} from 'node:module';
+      const [src,dest,module,options] = process.argv.slice(1);
+      const lstat = fs.lstat.bind(fs);
+      let replaced = false;
+      fs.lstat = async (file,...args) => {
+        const st = await lstat(file,...args);
+        if (!replaced && file === dest) {
+          replaced = true;
+          await fs.rename(dest,dest+'.original');
+          await fs.writeFile(dest,'external');
+          return lstat(file,...args);
+        }
+        return st;
+      };
+      syncBuiltinESMExports();
+      const {materialize} = await import(module);
+      try { await materialize(src,dest,JSON.parse(options)); }
+      catch (error) { if (error.code === 'ERENDITIONCONFLICT') process.exit(73); throw error; }
+    `;
+    const result = spawnSync(process.execPath,['--input-type=module','-e',child,src,dest,
+      new URL('../src/storage/materialize.js',import.meta.url).href,JSON.stringify(allowed)],{encoding:'utf8',timeout:15000});
+    expect(result.status,result.stderr).toBe(73);
+    expect(await fs.readFile(dest,'utf8')).toBe('external');
+    expect(await fs.readFile(dest+'.original','utf8')).toBe('first');
+    expect(JSON.parse(await fs.readFile(journal))).toMatchObject({current:null,lastAttempt:{outcome:'unknown'}});
+  });
   it('recovers an atomic refresh after the writer exits with the shard lock held', async () => {
     const first = await materialize(src, dest, allowed);
     await fs.writeFile(src, 'later');
