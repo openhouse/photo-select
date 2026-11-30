@@ -68,3 +68,18 @@ For Filter exports, inspect both the album and export journals. Record the statu
 Repeat `--completed` for additional batches. Each receipt directory supplies `baseline.json`, `verified-before-release.json`, `verified-after-release.json`, and its `operator-decision.json` when applicable. The current packet has `volume`, `device`, `inventorySha256`, `targetDirectories` (the exact downstream directories under review), `reserved` (inode and clone ID pairs), and `files` keyed by volume-relative path. The [portable fixtures](../../evals/test_apfs_continuation.py) illustrate the fields. A source read may advance its access time. Capture the five dates before content reads and recheck them once those reads settle.
 
 Run `npm run hillclimb` from a disposable checkout containing the candidate source and its own installed dependencies. Use fixture configuration and caches. Compare sentinels outside the test fixtures and the installed cache inventory after the run. Record cache incidents independently from any archive-space measurement.
+
+## Use the Photo Filter library as keeper
+
+Resolve the current or deliberately frozen library JPEG by Photos asset and exact rendition. Compare whole images, private bytes and each destination’s own metadata. If a staged clone gains macOS provenance or quarantine, record the exact difference and operator decision for that scope. Keep verified rollback material while the old file is displaced. Photo Filter’s explicit historical adoption command verifies already exchanged clones. Repeat Export All from a fresh process before releasing a displaced original. The target set can be scoped with an isolated one-member metadata profile pointing at the actual image directories.
+
+Run the generated-data checks on the intended volume with the application’s Node on PATH.
+
+```sh
+python3 -B evals/apfs_materialization.py --scratch-parent "$scratch_parent" --check-launcher "$launcher"
+python3 -B evals/apfs_library_adoption_probe.py --scratch-parent "$scratch_parent" --filter-checkout "$filter_checkout"
+```
+
+For wider surveys, read temporary same-volume clones to preserve the original access dates. Check that inode, change time, all five dates and private allocation agree before and after that read. Account for each matching destination separately when siblings disagree.
+
+When quarantine differs, compare tagged and historical-state disposable JPEGs in Quick Look and the normal export route. Check whether the historical quarantine state can be reproduced on the staged JPEG. Keep existing destination protections and the library keeper’s own marker. Record the independently observed macOS provenance difference.

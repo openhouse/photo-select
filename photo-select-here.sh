@@ -19,6 +19,14 @@ for arg in "$@"; do
   fi
 done
 
+# Report the same resolved checkout that would handle the request, without starting a run.
+for arg in "$@"; do
+  if [ "$arg" = "--print-checkout" ]; then
+    (cd "$SCRIPT_DIR" && pwd -P)
+    exit 0
+  fi
+done
+
 # Load nvm if available
 if [ -z "${NVM_DIR:-}" ]; then
   if [ -d "$HOME/.nvm" ]; then

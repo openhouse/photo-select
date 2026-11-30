@@ -69,3 +69,13 @@ The unit of release is a named set in one directory. The next operator starts wi
 | Release boundary | Retain displaced originals through the whole-batch check. Finish content reads, restore any drift in historical access times, then reopen for a metadata-only check. Bind any provenance exception to this batch. Stop on an unexplained difference. After release, verify again and record the timed container delta separately. |
 
 Run the software hill climb in a disposable, code-only checkout with its own configuration, caches, dependencies and debug output. Record the installed cache inventory before and after local verification. Keep a sentinel outside the test fixture to detect an overbroad cleanup. Cache restoration has its own receipt and accounting window.
+
+### Library keepers in historical repairs
+
+For each album member, pin the Photos asset, the indexed JPEG rendition and its full SHA-256 in the Photo Filter library. Use that edition as the retained copy for album images, exports and round archives. A clone of a verified clone may supply the same data. A historical selection with a different edit requires its own identified keeper.
+
+Preserve each destination’s dates, tags, permissions and extended attributes. Compare a staged replacement with the historical destination before exchange. Record any specifically accepted macOS provenance or quarantine difference for the named files before publication. Verify separate file IDs, shared APFS clone ID, zero private destination payload, preserved sibling hashes and an independently readable recovery copy. Hold displaced versions until the new receipt survives a process restart and repeat export. Count measured private bytes once per released allocation.
+
+The launcher’s `--print-checkout` option reports the executable checkout for the supplied arguments. Verify both the ordinary invocation and `--github-all` with the native storage controls. The [historical adoption rehearsal](../../evals/apfs_library_adoption_probe.py) verifies a partial registration, a conflicting edition, two fresh export processes and independent edits.
+
+For historical JPEGs, prefer each destination’s recorded quarantine state. An untagged album JPEG can share the keeper’s image blocks while keeping its historical opening behavior. Verify any restoration on the unpublished image, including its content hash, expected quarantine value or absence, dates and private allocation. Preserve the keeper’s own marker. Treat new macOS provenance as a separate metadata difference.

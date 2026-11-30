@@ -42,3 +42,13 @@ A verified photograph can be a keeper for many selection paths. Reserve keepers 
 A [disposable macOS rehearsal](../evals/reports/apfs-continuation.json) stopped a child process after the first of two exchanges and again after the first release. Reopening the journal identified which original remained. A deliberately wrong original ID held the release. Repeating the verified release left both independently named replacements sharing the keeper's allocation.
 
 Photo Filter also tracks the destination file ID. In the [legacy export rehearsal](../evals/reports/apfs-filter-continuation.json), Export All and explicit refresh held an existing unrecorded clone. The application also held a file whose ID had changed since its receipt was written. An unaffected sibling was reused. The old album status required preparation. A historical Filter export needs a verified way to enter or update the application's records before it can resume ordinary exports.
+
+## Trace the keeper through existing copies
+
+Begin with the indexed Photo Filter library rendition. Album and export folders can contain two independently allocated JPEGs for one library keeper. A Photo Select round archive may also share with another round while its library JPEG occupies separate blocks. Trace each intended version to the library and rank the resulting destinations by measured private bytes and the cost of verifying them.
+
+The [historical adoption rehearsal](../evals/apfs_library_adoption_probe.py) follows two already exchanged copies through Photo Filter’s normal Export All route, a process restart and an independent edit. The [storage observer](../evals/apfs_materialization.py) can test the ordinary and GitHub launchers against the helper each actually selects.
+
+[Measured adoption and repeat-export result](../evals/reports/apfs-library-adoption.json) · [Measured ordinary and GitHub launcher dispatch](../evals/reports/apfs-launcher-dispatch.json)
+
+A historical destination’s quarantine state and APFS block sharing are separate properties. Record them separately in the pilot, along with the new file’s OS-assigned provenance. Quick Look and Photo Filter can provide direct evidence about the photo workflow.

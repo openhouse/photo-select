@@ -261,17 +261,26 @@ if __name__ == "__main__":
     modes.add_argument("--inventory", type=Path, help="read-only JSONL inventory of a project")
     parser.add_argument("--check-select", action="store_true", help="test this checkout's cloneIfMissing")
     parser.add_argument("--check-filter", type=Path, metavar="CHECKOUT", help="test Photo Filter's cloneFile")
+    parser.add_argument("--check-launcher", type=Path, metavar="LAUNCHER", help="check ordinary and --github-all helper dispatch")
     args = parser.parse_args()
     if args.self_test:
-        if args.check_select or args.check_filter:
+        if args.check_select or args.check_filter or args.check_launcher:
             parser.error("checkout checks require --scratch-parent")
         self_test()
     elif args.inventory:
-        if args.check_filter or args.check_select:
+        if args.check_filter or args.check_select or args.check_launcher:
             parser.error("checkout checks require --scratch-parent")
         inventory(args.inventory)
     else:
         modules = {}
+        if args.check_launcher:
+            for name, flags in (("launcher-ordinary", []), ("launcher-github-all", ["--github-all"])):
+                output = subprocess.check_output(["bash", str(args.check_launcher.resolve()), *flags, "--print-checkout"],
+                                                 text=True, timeout=15).strip()
+                selected = Path(output)
+                if not selected.is_absolute() or not (selected / "src/fsx.js").is_file():
+                    parser.error("launcher did not return an installed checkout")
+                modules[name] = (selected / "src/fsx.js", "cloneIfMissing")
         if args.check_select:
             modules["photo-select"] = (Path(__file__).resolve().parents[1] / "src/fsx.js", "cloneIfMissing")
         if args.check_filter:
