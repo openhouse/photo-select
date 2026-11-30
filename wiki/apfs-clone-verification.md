@@ -7,7 +7,7 @@ visibility: public-safe
 sensitivity: low
 last_reviewed: 2026-11-30
 canonical_path: wiki/apfs-clone-verification.md
-summary: Follow a synthetic asset through export and selection, measuring storage sharing and edit isolation.
+summary: Measure APFS sharing and independent edits across exports, selection rounds and historical archive repairs.
 relations: [{type: related_to, target: photo-select-rfc-0015, href: ../docs/rfcs/0015-apfs-clone-materialization.md, context: Implemented cross-project copy contract.}]
 ---
 
@@ -26,3 +26,9 @@ Use the [specification](../docs/specs/apfs-clone-materialization.md), [operator 
 Apple describes the native operation and Node documents the fallback allowed by its best-effort flag. The earlier Photo Select implementation supplies code to review when applying the proposal. [Darwin clonefile](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/man/man2/clonefile.2) · [Node copy flags](https://nodejs.org/download/release/v20.19.6/docs/api/fs.html#file-copy-constants) · [Native helper revision](https://github.com/openhouse/photo-select/commit/0ae3a4d44102f9c967930a22cba4020805285663)
 
 The [calibrated application run](../evals/reports/apfs-materialization.json) records 46 independently editable paths for three synthetic assets. The [reproduction script](../evals/apfs_workflow.py) checks actual Finder duplication, both HTTP export paths, two archives, a second run, an explicit edition refresh and a second volume. Use the read-only inventory command in the verification skill to investigate older folders.
+
+## Historical copies and macOS provenance
+
+A JPEG can carry three histories. Its embedded camera information lives inside the image bytes. Finder records when that particular file was created, modified or added to a folder. macOS also maintains a provenance attribute. Restoring the historical Finder dates on an independent clone can cause macOS to assign a new value to that attribute. A clone also has its own file ID. Check any catalog that identifies files by ID. Apple describes the security context of provenance tracking. [Gatekeeper and runtime protection](https://support.apple.com/guide/security/gatekeeper-and-runtime-protection-sec5599b66df/web)
+
+For an existing selection, verify the exact files and retain the prior editions through the exchange check. The [historical repair specification](../docs/specs/apfs-clone-materialization.md#replacing-a-historical-archive-copy) defines the scoped operator decision. The [receipt evaluator](../evals/apfs_historical_repair.py) checks both phases and reports private bytes released only after the displaced originals have gone. A [native rehearsal](../evals/reports/apfs-historical-repair.json) records the date, sharing and edit checks on disposable files.

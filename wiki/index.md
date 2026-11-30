@@ -28,7 +28,7 @@ For the cost of arranging files in Finder, read [RFC 0015](../docs/rfcs/0015-apf
 and the [APFS verification method](apfs-clone-verification.md). They cover the
 path from an album export through a selection and an independent edit. The
 [measured application run](../evals/reports/apfs-materialization.json) follows three
-synthetic renditions through Finder and two selection levels.
+synthetic renditions through Finder and two selection levels. For older selections, follow the [historical repair method](apfs-clone-verification.md#historical-copies-and-macos-provenance) through exchange, verification and release.
 
 The [authored registry](graph.json) uses stable IDs and typed links. Semantic
 edges express relationships; evidence edges attach dated sources. Prose links

@@ -29,3 +29,22 @@ PYTHONDONTWRITEBYTECODE=1 python3 evals/apfs_workflow.py --scratch-parent "$scra
 ```
 
 Read `staging`, `crossVolume`, `controls`, `codeSha256` and sibling counts in the output. Omitting `--finder` exercises macOS cp with its clone flag. Omitting a distinct volume leaves the cross-volume experiment unmeasured. A historical investigation can use `python3 evals/apfs_materialization.py --inventory "$project"`. It emits private JSONL with relative membership, digest, inode, link count and available private bytes. Redirect the stream outside the project. Read an existing selection when a conflict is reported. An explicit refresh can replace only the last verified, unedited destination and retains its former edition.
+
+## Audit a historical repair
+
+Start with one named archive and a retained file for every proposed replacement. Use the read-only inventory and full SHA-256 comparisons. Check for open writers, hard links, file-ID-based catalogs and aliases. Verify a separate backup of the JPEG bytes. Save the volume and directory identity, both rosters and the archive control-file fingerprints in a private baseline.
+
+Read dates at native precision. Restore the destination’s dates on a staged clone, then compare the full set of extended attribute names and value digests. A Finder duplicate can match at creation and acquire a different macOS provenance value when dates are restored. Explain the new file ID and filesystem change time. If the operator accepts the single provenance difference, record the named scope. Preserve the OS-assigned value. A request to copy future exports supplies no historical repair decision.
+
+Rehearse on disposable files with `python3 -B evals/apfs_historical_probe.py --scratch-parent "$scratch_parent"`. The probe checks five dates, a Finder tag, independent identities, physical allocation and an isolated post-release edit. It reports any OS-assigned provenance difference it observes.
+
+After an atomic exchange, keep the displaced originals. Read all three files again. A reader can advance last-access time after paths change. Once reads settle, restore that date on the verified replacement and reopen it to check the value. Check membership and controls again after releasing the old allocations.
+
+Run the [receipt evaluator](../../evals/apfs_historical_repair.py) with the private baseline and the complete post-exchange observations. Omit the decision argument for an exact comparison.
+
+```sh
+python3 evals/apfs_historical_repair.py baseline.json exchanged.json --decision decision.json
+python3 evals/apfs_historical_repair.py baseline.json exchanged.json --decision decision.json --after-release released.json
+```
+
+The baseline maps each JPEG basename to its source and historical target observations. Each exchange and release row identifies its basename and the observed source, replacement and displaced file. After release the displaced value is null. Each file observation includes device, inode, link and clone IDs, allocation, full content hash, dates, ownership, permissions, flags, resource-fork length, ACL digest and an extended-attribute digest map. The scope includes the volume, directory and fingerprints for each directory’s members and controls. The decision records the baseline file’s SHA-256, volume UUID, folder, target count and the exact difference accepted. See the [synthetic examples](../../evals/test_apfs_historical_repair.py) for the field names. The checker reads supplied evidence. Capture fresh native observations for each phase.
