@@ -52,3 +52,5 @@ The [historical adoption rehearsal](../evals/apfs_library_adoption_probe.py) fol
 [Measured adoption and repeat-export result](../evals/reports/apfs-library-adoption.json) · [Measured ordinary and GitHub launcher dispatch](../evals/reports/apfs-launcher-dispatch.json)
 
 A historical destination’s quarantine state and APFS block sharing are separate properties. Record them separately in the pilot, along with the new file’s OS-assigned provenance. Quick Look and Photo Filter can provide direct evidence about the photo workflow.
+
+With an explicit operator decision, a historical copy can inherit the indexed library rendition’s quarantine value. Check both the value and its absence on the named files. Photo Filter’s historical verification reads disposable APFS clones, which preserves the library keeper’s access date during registration and repeat export.

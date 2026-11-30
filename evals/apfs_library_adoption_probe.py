@@ -22,11 +22,20 @@ def run(root, checkout):
     photo = json.loads(meta.read_text())[0]
     meta.write_text(json.dumps([photo]))
     source = dated / name
+    scratch = root / 'historical-reads'
+    scratch.mkdir(mode=0o700)
+    env['PF_HISTORICAL_HASH_SCRATCH'] = str(scratch.resolve())
+    payload = source.read_bytes()
+    marker = '0081;65540c01;PhotoFixture;'
+    subprocess.run(['/usr/bin/xattr', '-w', 'com.apple.quarantine', marker, str(source)], check=True)
     album = local / "albums/A/images" / name
     target = exports / "A/_all" / name
     manifest = root / 'manifest.json'
     proof = dict(albumUUID='A', filename=name, assetId=photo['uuid'], resource='2020/01/02/'+name,
                  sha256=digest(source), libraryId=identity(source), copies=[])
+
+    os.utime(source, ns=(1000000000000000000, source.stat().st_mtime_ns))
+    before = source.stat()
 
     def adopt(ok):
         manifest.write_text(json.dumps(proof))
@@ -37,7 +46,7 @@ def run(root, checkout):
     for kind, dest in [('album',album),('export-all',target)]:
         dest.parent.mkdir(parents=True)
         old = root / (kind + '.displaced')
-        old.write_bytes(source.read_bytes())
+        old.write_bytes(payload)
         subprocess.run(['/bin/cp','-c',str(source),str(dest)],check=True)
         require(physical(dest) == physical(source) and physical(dest)['privateBytes'] == 0, 'unverified clone')
         entry = dict(kind=kind,destinationId=identity(dest),displaced=dict(id=identity(old),path=str(old)))
@@ -60,10 +69,19 @@ def run(root, checkout):
         Path(entry['displaced']['path']).unlink()
     adopt(True)
     require([receipt(p)['operationId'] for p in (album,target)] == ops, 'retry changed identity')
+    after = source.stat()
+    require(all(getattr(before, k) == getattr(after, k) for k in
+                ('st_ino', 'st_atime_ns', 'st_mtime_ns', 'st_ctime_ns')) and
+            getattr(before, 'st_birthtime_ns', before.st_birthtime) == getattr(after, 'st_birthtime_ns', after.st_birthtime),
+            'keeper dates or identity changed')
+    for file in (source, album, target):
+        value = subprocess.check_output(['/usr/bin/xattr', '-p', 'com.apple.quarantine', str(file)], text=True).strip()
+        require(value == marker, 'keeper quarantine was not inherited')
+    require(not list(scratch.iterdir()), 'a disposable verification clone remains')
     with target.open('r+b') as f:
         f.seek(1000); old = f.read(1); f.seek(1000); f.write(bytes([old[0]^1]))
     require(digest(source) == digest(album) == proof['sha256'] and digest(target) != proof['sha256'], 'edit leaked')
-    return dict(status='pass', twoIndexedClones=True, incorrectEditionHeld=True,
+    return dict(status='pass', twoIndexedClones=True, keeperReadDatesPreserved=True, keeperQuarantineInherited=True, incorrectEditionHeld=True,
                 retryAfterAlbumReceipt=True, restartedExportReuses=[1,1], retryAfterRelease=True,
                 siblingHashesPreservedAfterEdit=2, targetPrivateBytesAfterEdit=physical(target)['privateBytes'])
 

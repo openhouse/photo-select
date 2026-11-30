@@ -83,3 +83,5 @@ python3 -B evals/apfs_library_adoption_probe.py --scratch-parent "$scratch_paren
 For wider surveys, read temporary same-volume clones to preserve the original access dates. Check that inode, change time, all five dates and private allocation agree before and after that read. Account for each matching destination separately when siblings disagree.
 
 When quarantine differs, compare tagged and historical-state disposable JPEGs in Quick Look and the normal export route. Check whether the historical quarantine state can be reproduced on the staged JPEG. Keep existing destination protections and the library keeper’s own marker. Record the independently observed macOS provenance difference.
+
+If the operator asks for keeper quarantine on a named set, compare the exact keeper and staged values, including absence. Bind the decision to that set. For historical reads, supply Photo Filter’s private same-volume `PF_HISTORICAL_HASH_SCRATCH` and verify the keeper’s access time after a restarted export. An original in a separate Apple Photos library qualifies as a recovery image only after a full byte comparison with the selected rendition.
