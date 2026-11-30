@@ -9,15 +9,17 @@ import { fileURLToPath } from 'node:url';
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL('../src/index.js', import.meta.url));
 const roots = [];
+const cliTimeoutMs = 15000;
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => fs.rm(root, { recursive: true, force: true }))); });
 async function run(args = [], overrides = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'deepinfra-cli-')); roots.push(root);
   const env = { ...process.env, DOTENV_CONFIG_PATH: path.join(root, 'absent.env'), OPENAI_API_KEY: '', DEEPINFRA_API_KEY: 'synthetic-deepinfra-key', DEEPINFRA_BASE_URL: '', PHOTO_SELECT_PROVIDER: '', PHOTO_SELECT_MODEL: '', PHOTO_SELECT_REASONING_EFFORT: '', PHOTO_SELECT_VERBOSITY: '', PHOTO_SELECT_DISABLE_PEOPLE: '1', PHOTO_SELECT_HOSTED_BASE: path.join(root, 'audit'), ...overrides };
-  try { return { ...await exec(process.execPath, [cli, '--provider', 'deepinfra', '--dir', root, '--no-recurse', ...args], { cwd: root, env, timeout: 15000 }), code: 0 }; }
+  try { return { ...await exec(process.execPath, [cli, '--provider', 'deepinfra', '--dir', root, '--no-recurse', ...args], { cwd: root, env, timeout: cliTimeoutMs }), code: 0 }; }
   catch (err) { return { code: err.code, stdout: err.stdout, stderr: err.stderr }; }
 }
 
-describe('dedicated DeepInfra CLI boundary', () => {
+// Allow the CLI to report its own timeout before the suite tears down its files.
+describe('dedicated DeepInfra CLI boundary', { timeout: cliTimeoutMs + 5000 }, () => {
   it('can scan an empty directory with only a DeepInfra credential', async () => {
     const result = await run();
     expect(result.code, result.stderr).toBe(0);
