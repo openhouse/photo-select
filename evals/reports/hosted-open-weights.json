@@ -108,15 +108,15 @@
     "tests/xiaomiParallelLauncher.test.js": "b2a88be68b6e3cbf7e0f1672581392db6ade19ef0f474bb98941f6dc1ad96d76",
     "tests/xiaomiProvider.test.js": "c28f5d1a0b1782c32ffe74386690578d54330a446ab83ae8706d3f4ff388e369",
     "tests/xiaomiWorkflow.test.js": "e7b392b7548f7d8108087073670b13bccf8b0218de25e7217d0010cc83507362",
-    "wiki/apfs-clone-verification.md": "60183451b3e334bb56636e8371cd7d424738a975791e0c8730f56c2e15574d0d",
-    "wiki/graph.json": "d17ca71a3a8b713c59e23898ce62a25720f6f15f0f01a092bc6feef29f994662",
+    "wiki/apfs-clone-verification.md": "8b0550f7ed5d8b35ce1d87183dfaf4eaab343158133eebd502a3066aff3b4abc",
+    "wiki/graph.json": "5b25794a57c9114f30c03cf3299261797f6e279b4849241a42b8a13a68bca43b",
     "wiki/hosted-open-weights.md": "5604198756590032da36f387ca8ffa56e31366a52c4fc13312933f670ab31fd9",
     "wiki/index.md": "7653c154931b92034e6f306595e12f209c8d813a7db1efc6aac5eddc8cc25569",
     "wiki/xiaomi-batch.md": "3f01654fa618cf521bb2735bce721e2e5b8cf0817b5e03d5571782612cc5eca1"
   },
   "graph": {
-    "nodes": 32,
-    "edges": 40
+    "nodes": 33,
+    "edges": 41
   },
   "tests": {
     "passed": 330,
