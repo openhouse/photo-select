@@ -1,10 +1,10 @@
 # Acceptance specification for editable APFS copies
 
-Status: proposed with [RFC 0015](../rfcs/0015-apfs-clone-materialization.md). The unit of identity is an exported rendition. An original, an edited render and a video component may belong to the same Photos asset while carrying different bytes. Bind a rendition to the Photos asset ID where available, resource/version and digest. Preserve provenance for byte-identical assets with different memberships.
+Implemented with [RFC 0015](../rfcs/0015-apfs-clone-materialization.md). The unit of identity is an exported rendition. An original, an edited render and a video component may belong to the same Photos asset while carrying different bytes. Bind a rendition to the Photos asset ID where available, resource/version and digest. Preserve provenance for byte-identical assets with different memberships.
 
 ## Decisions and evidence
 
-| Condition | Proposed result | What the receipt establishes |
+| Condition | Result | What the receipt establishes |
 | --- | --- | --- |
 | A clone-only primitive succeeds on an eligible same-volume regular file | `cloned` | New independent file identity. Record primitive, source version, volume and result. The physical canary below qualifies the runtime. |
 | An explicit byte transfer completes under an allowed fallback policy | `copied` | Logical bytes transferred, reason and policy. Physical bytes are a separate observation. |
@@ -31,3 +31,13 @@ The older native prototype [opens the working directory for a destination-relati
 ## Verification
 
 From the Photo Select checkout, run `python3 evals/apfs_materialization.py --self-test`. On the target APFS volume run the synthetic controls using the [verification skill](../../skills/verify-apfs-photo-copies/SKILL.md). Qualify the application only after exercising its normal entry points against the workflow cases above on the runtime and volume being claimed. Publish synthetic fixtures and aggregate outcomes. Keep library identifiers, album names, absolute private paths and measurements of existing photos in the local run record.
+
+## Operator controls and receipts
+
+Photo Filter follows the indexed edited JPEG when album metadata reports Photos adjustments. It holds a missing adjusted rendition. An explicit refresh can advance the same asset from original to edited while the project and its saved prior edition retain their bytes.
+
+The macOS default is `require-clone`. Select accepts `--copy-policy require-clone|allow-copy`. Both programs accept `PHOTO_COPY_POLICY`. On other platforms the default is `allow-copy`. A clone-only error for unsupported storage or a volume boundary may permit an explicit byte stream. Permission and capacity errors fail the item. A previous full copy requires an explicit refresh to meet a later strict-clone request.
+
+Each destination directory holds private per-name records under `.photo-materialization/`. The write-ahead intent names the expected file identity. A per-shard OS lock, exclusive publication and atomic exchange preserve both editions on retry. The receipt records the creation operation separately from reuse. A refresh saves the old object beside the journal. Keep that directory with the project when moving it. Copying loose files through Finder carries the small asset/resource/digest extended attribute on supported filesystems. An ordinary untagged input still gets a hash and filesystem identity. Historical content acquires no retrospective clone claim.
+
+The [workflow evaluator](../../evals/apfs_workflow.py) uses the real HTTP routes and ordinary launcher, a synthetic export database and a local deterministic model. Its [receipt](../../evals/reports/apfs-materialization.json) records code fingerprints, independent allocation observations, counts and runtime. The portable [storage regression suite](../../tests/apfsMaterialization.test.js) also kills a writer between atomic refresh and journal commit, reopens the files under a new lock, and checks both editions.

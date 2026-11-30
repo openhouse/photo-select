@@ -1,5 +1,6 @@
+import { materialize } from './storage/materialize.js';
 import fs from 'node:fs/promises';
-import { constants, createReadStream } from 'node:fs';
+import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
@@ -70,7 +71,7 @@ export async function preparePrivateRun({source,base,researchOnly=false,copyImag
         if(!item.isFile() || !/\.(?:jpe?g|png|tiff?|heic|heif|webp)$/i.test(item.name))continue;
         const from=path.join(directory,item.name),filename=path.relative(source,from);
         const to=copyImages?path.join(images,item.name):from;
-        if(copyImages){await fs.copyFile(from,to,constants.COPYFILE_FICLONE);await fs.chmod(to,0o600);}
+        if(copyImages){await materialize(from,to,{role:"knowledge-working-copy"});await fs.chmod(to,0o600);}
         corpus.push({filename,filename_sha256:sha256(filename),sha256:await hashFile(to)});
       }
       directory=!copyImages&&entries.some(x=>x.name==='_keep'&&x.isDirectory())?path.join(directory,'_keep'):null;

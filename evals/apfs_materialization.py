@@ -2,6 +2,8 @@
 import argparse
 import ctypes
 import errno
+import hashlib
+import stat
 import json
 import os
 from pathlib import Path
@@ -88,6 +90,9 @@ def self_test():
         ("hard-link", "link", "pass", "fail"),
         ("unknown", "clone", "pass", "unknown"),
         ("shared-clone", "clone", "unknown", "unknown"),
+        ("shared-clone", {"outcome": "cloned"}, "pass", "pass"),
+        ("full-copy", {"outcome": "cloned"}, "pass", "fail"),
+        ("shared-clone", {"status": "cloned", "receipt": {"outcome": "copied"}}, "pass", "fail"),
         ("shared-clone", "copy", "pass", "fail"),
         ("shared-clone", {"status": "cloned", "mode": "copy"}, "pass", "fail"),
     ]
@@ -175,7 +180,11 @@ def helper_status(row, calibration):
     if isinstance(result, dict):
         if result.get("mode") not in (None, "clone", "cloned"):
             return "fail"
-        result = result.get("status")
+        receipt = result.get("receipt", result)
+        outcome = receipt.get("outcome")
+        if outcome is not None and outcome != "cloned":
+            return "fail"
+        result = result.get("status", outcome)
     return "pass" if row["observed"] == "shared-clone" and result in ("clone", "cloned") else "fail"
 
 
@@ -201,11 +210,55 @@ def probe(parent, modules):
     return {"pass": 0, "fail": 1, "unknown": 2}[status]
 
 
+def inventory(root):
+    """One JSON line per photo. Never follow links or create receipts."""
+    root = root.resolve(strict=True)
+    extensions = {".jpg", ".jpeg", ".heic", ".heif", ".png", ".tif", ".tiff",
+                  ".dng", ".arw", ".cr2", ".cr3", ".nef", ".raf", ".webp", ".avif",
+                  ".mov", ".mp4", ".m4v"}
+    def report_error(error):
+        print(json.dumps({"path": os.path.relpath(error.filename, root),
+                          "sharing": "unknown", "error": str(error)}))
+    for folder, children, names in os.walk(root, onerror=report_error):
+        children[:] = sorted(n for n in children if not n.startswith(".")
+                             and not Path(folder, n).is_symlink())
+        for name in sorted(names):
+            file = Path(folder, name)
+            if file.suffix.lower() not in extensions or name.startswith("."):
+                continue
+            rel = file.relative_to(root)
+            row = {"path": str(rel), "membership": list(rel.parts[:-1]), "sharing": "unknown"}
+            try:
+                before = file.lstat()
+                if not stat.S_ISREG(before.st_mode):
+                    row["reason"] = "non-regular file"
+                else:
+                    digest = hashlib.sha256()
+                    with os.fdopen(os.open(file, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb") as stream:
+                        for block in iter(lambda: stream.read(1024 * 1024), b""):
+                            digest.update(block)
+                    observed = physical(file) if sys.platform == "darwin" else None
+                    after = file.lstat()
+                    if (before.st_dev, before.st_ino, before.st_ctime_ns) != (after.st_dev, after.st_ino, after.st_ctime_ns):
+                        raise ValueError("file changed while reading")
+                    row.update(sha256=digest.hexdigest(), logicalBytes=before.st_size,
+                               volume=before.st_dev, inode=before.st_ino, links=before.st_nlink,
+                               allocation=observed)
+                    if before.st_nlink > 1:
+                        row["sharing"] = "hard-linked"
+                    elif observed:
+                        row["sharing"] = "measured-private-bytes"
+            except (ValueError, OSError) as error:
+                row["error"] = str(error)
+            print(json.dumps(row))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--self-test", action="store_true", help="run decision cases on any platform")
     modes.add_argument("--scratch-parent", type=Path, help="existing writable directory on the target volume")
+    modes.add_argument("--inventory", type=Path, help="read-only JSONL inventory of a project")
     parser.add_argument("--check-select", action="store_true", help="test this checkout's cloneIfMissing")
     parser.add_argument("--check-filter", type=Path, metavar="CHECKOUT", help="test Photo Filter's cloneFile")
     args = parser.parse_args()
@@ -213,6 +266,10 @@ if __name__ == "__main__":
         if args.check_select or args.check_filter:
             parser.error("checkout checks require --scratch-parent")
         self_test()
+    elif args.inventory:
+        if args.check_filter or args.check_select:
+            parser.error("checkout checks require --scratch-parent")
+        inventory(args.inventory)
     else:
         modules = {}
         if args.check_select:

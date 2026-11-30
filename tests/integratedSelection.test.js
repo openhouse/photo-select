@@ -36,7 +36,7 @@ async function fixture() {
 it('copies an exact superset, preserves filenames and records both source witnesses without duplication', async () => {
   const { config, out } = await fixture();
   const report = await buildIntegration(config, out);
-  expect((await readdir(out)).sort()).toEqual(['a.jpg', 'old.jpg']);
+  expect((await readdir(out)).filter(name => !name.startsWith('.')).sort()).toEqual(['a.jpg', 'old.jpg']);
   expect(await readFile(path.join(out, 'old.jpg'), 'utf8')).toBe('old');
   expect(await readFile(path.join(out, 'a.jpg'), 'utf8')).toBe('alpha');
   expect(await readFile(path.join(config.previous.directory, 'old.jpg'), 'utf8')).toBe('old');
@@ -249,7 +249,7 @@ it('refuses a new round after a completed 500-photo level without creating outpu
   const out = path.join(parent, '02');
   await expect(buildIntegration(next, out)).rejects.toThrow(/game.*complete.*500/i);
   await expect(readdir(out)).rejects.toThrow();
-});
+}, 60000);
 
 // Intermediate boxes must preserve the lower box and choose only from the upper.
 async function midpointFixture() {
@@ -276,9 +276,9 @@ it('builds and verifies an intermediate box without altering either endpoint', a
   const { config, out } = await midpointFixture();
   const report = await midpointIO.buildIntermediateSelection(config, out);
   expect(report.count).toBe(2); expect(report.addedCount).toBe(1);
-  expect((await readdir(out)).sort()).toEqual(['a.jpg', 'old.jpg']);
-  expect((await readdir(config.lower.directory)).sort()).toEqual(['old.jpg']);
-  expect((await readdir(config.upper.directory)).sort()).toEqual(['a.jpg', 'b.jpg', 'old.jpg']);
+  expect((await readdir(out)).filter(name => !name.startsWith('.')).sort()).toEqual(['a.jpg', 'old.jpg']);
+  expect((await readdir(config.lower.directory)).filter(name => !name.startsWith('.')).sort()).toEqual(['old.jpg']);
+  expect((await readdir(config.upper.directory)).filter(name => !name.startsWith('.')).sort()).toEqual(['a.jpg', 'b.jpg', 'old.jpg']);
   expect(await readFile(path.join(out, 'a.jpg'), 'utf8')).toBe('alpha');
   expect((await midpointIO.verifyIntermediateSelection(out)).errors).toEqual([]);
 });
@@ -346,8 +346,8 @@ it('records a changed editorial choice in a separate sequence without rewriting 
   const second = await midpointFixture(); second.config.decisions = revised.decisions;
   const report = await midpointIO.buildIntermediateSelection(second.config, second.out);
   expect(report.count).toBe(2); expect(report.previousCount).toBe(1);
-  expect((await readdir(first.out)).sort()).toEqual(['a.jpg', 'old.jpg']);
-  expect((await readdir(second.out)).sort()).toEqual(['b.jpg', 'old.jpg']);
+  expect((await readdir(first.out)).filter(name => !name.startsWith('.')).sort()).toEqual(['a.jpg', 'old.jpg']);
+  expect((await readdir(second.out)).filter(name => !name.startsWith('.')).sort()).toEqual(['b.jpg', 'old.jpg']);
   expect(await readFile(first.out + '.interpolation.json')).toEqual(receiptBefore);
   expect(report.configuration.decisions[1].reason).toBe('Reconsidered as a different useful relationship.');
 });

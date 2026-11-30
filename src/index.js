@@ -3,6 +3,7 @@
 import "dotenv/config";
 import "./errorHandler.js";
 
+import { copyPolicy } from './storage/materialize.js';
 import { Command } from "commander";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
@@ -118,7 +119,8 @@ program
     (value) => parseEnvFlag(value, true),
     true
   )
-  .option("--force-rebuild", "Ignore manifest; rebuild archive")
+  .option("--copy-policy <policy>", "require-clone or allow-copy (PHOTO_COPY_POLICY)", copyPolicy)
+  .option("--force-rebuild", "Explicitly refresh verified archive versions and preserve displaced files")
   .option(
     "--stage-concurrency <n>",
     "Maximum concurrent archive clones",
@@ -159,6 +161,8 @@ program
     parseEnvFlag(process.env.PHOTO_SELECT_REFRESH_PEOPLE_INDEX, false)
   )
   .parse(process.argv);
+
+if (program.opts().copyPolicy) process.env.PHOTO_COPY_POLICY = program.opts().copyPolicy;
 
 let {
   dir,

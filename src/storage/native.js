@@ -1,0 +1,146 @@
+// The OS operations in this module must either perform the requested operation
+// or return its real error. In particular, a best-effort copy cannot earn a clone receipt.
+import koffi from 'koffi';
+import { constants } from 'node:fs';
+import { copyFile, link, unlink } from 'node:fs/promises';
+import { getSystemErrorName } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const darwin = process.platform === 'darwin';
+const windows = process.platform === 'win32';
+const libc = windows ? null : koffi.load(null);
+const clonefile = darwin && libc.func('int clonefile(const char *, const char *, unsigned int)');
+const renamex = darwin && libc.func('int renamex_np(const char *, const char *, unsigned int)');
+const flock = !windows && libc.func('int flock(int, int)');
+let renameat2;
+if (process.platform === 'linux') {
+  try { renameat2 = libc.func('int renameat2(int, const char *, int, const char *, unsigned int)'); }
+  catch { /* Older libc has no renameat2. */ }
+}
+
+function check(result, operation) {
+  if (result === 0) return;
+  const errno = koffi.errno();
+  const code = getSystemErrorName(-errno);
+  throw Object.assign(new Error(operation + ' failed: ' + code), {code, errno});
+}
+
+export const unsupported = new Set(['EXDEV', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'ENOTTY', 'ERR_FS_COPYFILE_IMPL']);
+
+export async function strictClone(src, dest) {
+  if (darwin) {
+    check(clonefile(src, dest, 1), 'clonefile'); // CLONE_NOFOLLOW
+    return 'clonefile';
+  }
+  if (process.platform !== 'linux') throw Object.assign(new Error('Clone-only primitive unavailable'), {code: 'ENOTSUP'});
+  await copyFile(src, dest, constants.COPYFILE_FICLONE_FORCE | constants.COPYFILE_EXCL);
+  return 'COPYFILE_FICLONE_FORCE';
+}
+
+// The handle stays open for the transaction. Closing it, including on process
+// death, releases the lock. Nonblocking attempts leave libuv's I/O pool free.
+let win;
+function windowsCalls() {
+  if (!win) {
+    const kernel = koffi.load('kernel32.dll');
+    win = {
+      handle: koffi.load('ucrtbase.dll').func('intptr_t _get_osfhandle(int)'),
+      lock: kernel.func('int __stdcall LockFile(intptr_t, uint32_t, uint32_t, uint32_t, uint32_t)'),
+      move: kernel.func('int __stdcall MoveFileW(str16, str16)'),
+      lastError: kernel.func('uint32_t __stdcall GetLastError()'),
+    };
+  }
+  return win;
+}
+
+export async function lock(handle) {
+  for (;;) {
+    if (windows) {
+      const api = windowsCalls();
+      if (api.lock(api.handle(handle.fd), 0, 0, 1, 0)) return;
+      const error = api.lastError();
+      if (error !== 33) throw new Error('LockFile failed: ' + error);
+    } else {
+      const result = flock(handle.fd, 2 | 4); // LOCK_EX | LOCK_NB
+      if (result === 0) return;
+      const code = getSystemErrorName(-koffi.errno());
+      if (!['EAGAIN', 'EWOULDBLOCK', 'EINTR'].includes(code)) {
+        throw Object.assign(new Error('flock failed: ' + code), {code});
+      }
+    }
+    await delay(15);
+  }
+}
+
+export async function renameExclusive(src, dest) {
+  if (darwin) return check(renamex(src, dest, 4), 'renamex_np(EXCL)');
+  if (renameat2) {
+    const result = renameat2(-100, src, -100, dest, 1); // AT_FDCWD, RENAME_NOREPLACE
+    if (result === 0) return;
+    const code = getSystemErrorName(-koffi.errno());
+    if (!['ENOSYS', 'EINVAL', 'EOPNOTSUPP'].includes(code)) throw Object.assign(new Error('renameat2: ' + code), {code});
+  }
+  if (windows) {
+    const api = windowsCalls();
+    if (api.move(src, dest)) return;
+    const error = api.lastError();
+    const code = {17: 'EXDEV', 80: 'EEXIST', 183: 'EEXIST'}[error] || 'EIO';
+    throw Object.assign(new Error('MoveFileW failed: ' + error), {code});
+  }
+  // Only an atomic exclusive operation may publish an editable working file.
+  // On older Unix this links the *independent staged inode* before releasing
+  // its private name. Moves of user working files require true atomic rename.
+  throw Object.assign(new Error('No exclusive rename on this platform'), {code: 'ENOTSUP'});
+}
+
+export async function publishNew(stage, dest) {
+  try { await renameExclusive(stage, dest); }
+  catch (error) {
+    if (error.code !== 'ENOTSUP') throw error;
+    await link(stage, dest);
+    await unlink(stage);
+  }
+}
+
+// Preserve the displaced version even if a second program edited or replaced
+// it immediately before publication. The caller reconciles this stage on retry.
+export async function exchange(stage, dest) {
+  if (darwin) return check(renamex(stage, dest, 2), 'renamex_np(SWAP)');
+  if (renameat2) return check(renameat2(-100, stage, -100, dest, 2), 'renameat2(EXCHANGE)');
+  throw Object.assign(new Error('Atomic guarded refresh is unavailable'), {code: 'ENOTSUP'});
+}
+
+
+// Finder preserves this small rendition binding when it copies a tagged file.
+// File identities, local paths and application receipts stay in the directory.
+const attrName = darwin ? 'com.openhouse.photo-rendition' : 'user.openhouse.photo-rendition';
+const attrOS = darwin || process.platform === 'linux';
+const getAttr = attrOS && libc.func(darwin
+  ? 'intptr_t getxattr(const char *, const char *, void *, size_t, uint32_t, int)'
+  : 'intptr_t getxattr(const char *, const char *, void *, size_t)');
+const setAttr = attrOS && libc.func(darwin
+  ? 'int setxattr(const char *, const char *, const void *, size_t, uint32_t, int)'
+  : 'int setxattr(const char *, const char *, const void *, size_t, int)');
+
+export function readAssetTag(file) {
+  if (!getAttr) return null;
+  const buf = Buffer.alloc(4096);
+  const count = darwin ? getAttr(file, attrName, buf, buf.length, 0, 1) : getAttr(file, attrName, buf, buf.length);
+  if (count < 0) {
+    const errno = koffi.errno();
+    if ((darwin && errno === 93) || (!darwin && errno === 61)) return null;
+    const code = getSystemErrorName(-errno);
+    if (['ENOATTR', 'ENODATA', 'ENOTSUP', 'EOPNOTSUPP'].includes(code)) return null;
+    throw Object.assign(new Error('Cannot read rendition tag: ' + code), {code});
+  }
+  return JSON.parse(buf.subarray(0, Number(count)).toString());
+}
+
+export function writeAssetTag(file, rendition) {
+  if (!setAttr) return;
+  const data = Buffer.from(JSON.stringify(rendition));
+  if (data.length > 4096) throw new Error('Rendition tag exceeds 4096 bytes');
+  const result = darwin ? setAttr(file, attrName, data, data.length, 0, 1) : setAttr(file, attrName, data, data.length, 0);
+  if (result && unsupported.has(getSystemErrorName(-koffi.errno()))) return; // sidecar retains binding
+  check(result, 'setxattr');
+}

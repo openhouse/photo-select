@@ -180,7 +180,7 @@ describe("triageDirectory", () => {
     });
 
     expect(chatCompletion).toHaveBeenCalledTimes(2);
-    expect(await fs.readdir(path.join(tmpDir, "_keep"))).toHaveLength(11);
+    expect((await fs.readdir(path.join(tmpDir, "_keep"))).filter(name => name.endsWith(".jpg"))).toHaveLength(11);
   });
 
   it("recurses when separately unanimous batches make a mixed level", async () => {
@@ -580,7 +580,7 @@ describe("triageDirectory", () => {
         provider,
       })
     ).rejects.toMatchObject({ code: "BILLING_LIMIT" });
-    expect(await fs.readdir(path.join(tmpDir, "_keep"))).toHaveLength(10);
+    expect((await fs.readdir(path.join(tmpDir, "_keep"))).filter(name => name.endsWith(".jpg"))).toHaveLength(10);
     const pause = JSON.parse(await fs.readFile(
       path.join(tmpDir, "_level-001", ".batch", "billing-pause.json")));
     expect(pause.remainingImages).toBe(1);

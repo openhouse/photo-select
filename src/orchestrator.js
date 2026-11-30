@@ -854,6 +854,7 @@ export async function triageDirectory(options) {
       console.warn(
         `${indent}⚠️  ${archiveResult.failed.length} file(s) failed to archive; see ${listPath}`
       );
+      throw Object.assign(new Error('Archive incomplete. Working files held before model submission or sorting.'), {code: 'ARCHIVE_HELD'});
     }
 
     const peopleStart = Date.now();

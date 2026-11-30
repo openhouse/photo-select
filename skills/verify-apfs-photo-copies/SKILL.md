@@ -19,3 +19,13 @@ description: Check whether Finder, Photo Filter and Photo Select preserve indepe
 5. Use the [acceptance matrix](../../docs/specs/apfs-clone-materialization.md) for cross-volume fallback, collision, interrupted retry and re-export. Report each as passed, failed, or untested. A directory listing or sum of file sizes measures the apparent corpus. A private-byte measurement belongs to the observed file and time. Report free-space deltas only with their measurement window and concurrent disk activity.
 
 Save the case profile and original measurements privately. For public review, use the synthetic results and the two repository revisions. Keep real selections intact during diagnosis.
+
+## Run the full workflow
+
+Use the installed Select checkout, the installed Filter checkout, and an existing scratch parent on the target APFS volume. Set `other_volume` to a writable scratch parent on a different volume. Finder duplicates only the generated files. The local decision fixture needs a loopback port. The evaluator removes its synthetic folders.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 evals/apfs_workflow.py --scratch-parent "$scratch_parent" --filter-checkout "$filter_checkout" --other-volume "$other_volume" --finder
+```
+
+Read `staging`, `crossVolume`, `controls`, `codeSha256` and sibling counts in the output. Omitting `--finder` exercises macOS cp with its clone flag. Omitting a distinct volume leaves the cross-volume experiment unmeasured. A historical investigation can use `python3 evals/apfs_materialization.py --inventory "$project"`. It emits private JSONL with relative membership, digest, inode, link count and available private bytes. Redirect the stream outside the project. Read an existing selection when a conflict is reported. An explicit refresh can replace only the last verified, unedited destination and retains its former edition.

@@ -9,8 +9,8 @@ function expectEdge(from, type, to, layer) {
   expect(graph.edges).toContainEqual(expect.objectContaining({ from, type, to, layer }));
 }
 
-describe('APFS proposal graph', () => {
-  it('makes the proposed repair and its verification method reachable together', () => {
+describe('APFS implementation graph', () => {
+  it('makes the implemented repair and its verification method reachable together', () => {
     expectEdge(graph.rootId, 'related_to', rfc, 'semantic');
     expectEdge(graph.rootId, 'uses_method', method, 'semantic');
     expectEdge(rfc, 'uses_method', method, 'semantic');
@@ -20,6 +20,8 @@ describe('APFS proposal graph', () => {
   it('links the companion proposal and distinguishes it from the evidence for copy behavior', () => {
     expectEdge(rfc, 'related_to', 'source.photo-filter-rfc-0009', 'semantic');
     expectEdge(rfc, 'uses_source', 'source.photo-select-native-clone', 'evidence');
+    expectEdge(method, 'uses_source', 'source.apfs-workflow-observation', 'evidence');
+    expect(JSON.parse(readFileSync(new URL('../evals/reports/apfs-materialization.json', import.meta.url))).status).toBe('pass');
     expectEdge(method, 'uses_source', 'source.apple-clonefile', 'evidence');
     expectEdge(method, 'uses_source', 'source.node-file-copy-constants', 'evidence');
   });
