@@ -87,3 +87,19 @@ When quarantine differs, compare tagged and historical-state disposable JPEGs in
 If the operator asks for keeper quarantine on a named set, compare the exact keeper and staged values, including absence. Bind the decision to that set. For historical reads, supply Photo Filter’s private same-volume `PF_HISTORICAL_HASH_SCRATCH` and verify the keeper’s access time after a restarted export. An original in a separate Apple Photos library qualifies as a recovery image only after a full byte comparison with the selected rendition.
 
 In a later audit, keep both observations if an access date first advances after a verified release. Reopen the same file ID, rehash its complete data through a scratch clone, and compare the remaining dates, attributes and shared allocation. Preserve the newer recorded access as part of the file’s history.
+
+## Find all copies of indexed keepers
+
+1. Capture the volume UUID, device and export index. List every indexed rendition with its actual length. Capture a full physical directory inventory, including entries whose names have changed or lack an image suffix. Record mount boundaries and errors. Keep private evidence on the operator's machine.
+2. Emit a catalog row for each indexed asset and resource. Emit one downstream row for every same-length regular path. A file generation is an array of volume UUID, device, inode, data length, modification time in nanoseconds and change time in nanoseconds. Record a full SHA-256 against the exact generation read. Capture native clone ID, link count, flags, resource fork bytes, allocated data bytes and private bytes.
+3. Freeze the path and generation roster from the directory inventory and the edition roster from the index. Include the expected path count, both roster digests, coverage gaps, walk status and change-reconciliation status in the census record. The synthetic examples exercise the input shape and the canonical digest function. [Packet examples](../../evals/test_apfs_keeper_coverage.py)
+4. Run the command below. Inspect incomplete size buckets, ambiguous editions, protected files and old shared groups. Rank positive private allocations by the existing recovery and verification work each would require. Pass eligible paths through the historical repair procedure above.
+5. On later runs, rescan changed directories and reuse only generation-bound fingerprints. Repeat the complete walk after a lost event interval, and periodically as a coverage check.
+
+```sh
+python3 -B evals/apfs_keeper_coverage.py "$census_json" "$catalog_jsonl" "$candidate_jsonl"
+```
+
+For a historical level archive, read the stage manifest and the available working input. Bind a moved input through the recorded decisions. Set `PHOTO_SELECT_HISTORICAL_HASH_SCRATCH` to a private same-volume directory during verification. Register the already exchanged clone using the indexed edition resolver and replay `ensureClone` from a fresh process. Check the old and new Finder metadata and the other archive members before releasing the displaced original. [Archive registration test](../../tests/archiveHistoricalClone.test.js)
+
+When the recorded working path is empty, verify both old relative paths against the stage record and the archive manifest. Check the normal frozen-archive readback against both control digests, the current keeper and the new file identity. Record this outcome as a frozen readback. The returning-input fixture exercises normal staging separately.

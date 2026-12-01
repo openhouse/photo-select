@@ -10,6 +10,7 @@ const darwin = process.platform === 'darwin';
 const windows = process.platform === 'win32';
 const libc = windows ? null : koffi.load(null);
 const clonefile = darwin && libc.func('int clonefile(const char *, const char *, unsigned int)');
+const cloneHandleAt = darwin && libc.func('int fclonefileat(int, int, const char *, unsigned int)');
 const renamex = darwin && libc.func('int renamex_np(const char *, const char *, unsigned int)');
 const flock = !windows && libc.func('int flock(int, int)');
 let renameat2;
@@ -26,6 +27,11 @@ function check(result, operation) {
 }
 
 export const unsupported = new Set(['EXDEV', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'ENOTTY', 'ERR_FS_COPYFILE_IMPL']);
+
+export function cloneForHistoricalRead(sourceFd, directoryFd, name) {
+  if (!darwin) throw Object.assign(new Error('Historical reads require native APFS clones'), {code:'ENOTSUP'});
+  check(cloneHandleAt(sourceFd, directoryFd, name, 0), 'fclonefileat');
+}
 
 export async function strictClone(src, dest) {
   if (darwin) {
@@ -115,6 +121,7 @@ export async function exchange(stage, dest) {
 // File identities, local paths and application receipts stay in the directory.
 const attrName = darwin ? 'com.openhouse.photo-rendition' : 'user.openhouse.photo-rendition';
 const attrOS = darwin || process.platform === 'linux';
+const listAttr = darwin && libc.func('intptr_t listxattr(const char *, _Out_ void *, size_t, int)');
 const getAttr = attrOS && libc.func(darwin
   ? 'intptr_t getxattr(const char *, const char *, void *, size_t, uint32_t, int)'
   : 'intptr_t getxattr(const char *, const char *, void *, size_t)');
@@ -129,8 +136,15 @@ export function readAssetTag(file) {
   if (count < 0) {
     const errno = koffi.errno();
     if ((darwin && errno === 93) || (!darwin && errno === 61)) return null;
-    const code = getSystemErrorName(-errno);
+    const code = errno > 0 ? getSystemErrorName(-errno) : 'EIO';
     if (['ENOATTR', 'ENODATA', 'ENOTSUP', 'EOPNOTSUPP'].includes(code)) return null;
+    // Some macOS reads have returned an unrecognized error number for an
+    // untagged image. A successful listing can independently establish absence.
+    if (darwin && (errno === 0 || code.startsWith('Unknown system error'))) {
+      const names = Buffer.alloc(64 * 1024);
+      const length = Number(listAttr(file, names, names.length, 1)); // XATTR_NOFOLLOW
+      if (length >= 0 && !names.toString('utf8', 0, length).split('\0').includes(attrName)) return null;
+    }
     throw Object.assign(new Error('Cannot read rendition tag: ' + code), {code});
   }
   return JSON.parse(buf.subarray(0, Number(count)).toString());
@@ -143,4 +157,22 @@ export function writeAssetTag(file, rendition) {
   const result = darwin ? setAttr(file, attrName, data, data.length, 0, 1) : setAttr(file, attrName, data, data.length, 0);
   if (result && unsupported.has(getSystemErrorName(-koffi.errno()))) return; // sidecar retains binding
   check(result, 'setxattr');
+}
+
+// Darwin sys/attr.h packs returned attributes on four-byte boundaries.
+const fgetattrlist = darwin && libc.func('int fgetattrlist(int, const void *, _Out_ void *, size_t, unsigned long)');
+export function cloneAllocation(fd) {
+  if (!darwin) throw Object.assign(new Error('Historical adoption needs APFS allocation evidence'), {code:'ENOTSUP'});
+  const request = Buffer.alloc(24);
+  request.writeUInt16LE(5);                         // ATTR_BIT_MAP_COUNT
+  request.writeUInt32LE(0x80000000, 4);             // ATTR_CMN_RETURNED_ATTRS
+  const fields = 0x108;                             // ATTR_CMNEXT_PRIVATESIZE | ATTR_CMNEXT_CLONEID
+  request.writeUInt32LE(fields, 20);
+  const result = Buffer.alloc(40);
+  check(fgetattrlist(fd, request, result, result.length, 0x20), 'fgetattrlist');
+  if (result.readUInt32LE() !== result.length || (result.readUInt32LE(20) & fields) !== fields ||
+      result.readBigInt64LE(24) < 0n || result.readBigUInt64LE(32) === 0n) {
+    throw Object.assign(new Error('APFS did not return clone and private-byte evidence'), {code:'ENOTSUP'});
+  }
+  return {privateBytes:result.readBigInt64LE(24), cloneId:result.readBigUInt64LE(32)};
 }

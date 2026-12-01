@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import koffi from 'koffi';
 import * as fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
@@ -23,6 +24,17 @@ beforeEach(async () => {
 afterEach(() => fs.rm(root, {recursive:true, force:true}));
 
 describe('editable rendition protocol', () => {
+  it.skipIf(process.platform !== 'darwin')('confirms tag absence when the native error number is unrecognized', async () => {
+    const wrongErrno = vi.spyOn(koffi, 'errno').mockReturnValue(316);
+    try {
+      expect(readAssetTag(src)).toBeNull();
+      expect(() => readAssetTag(path.join(root, 'missing'))).toThrow('Cannot read rendition tag');
+      // An oversized but present attribute is an error, even with a stale errno.
+      const oversized = spawnSync('/usr/bin/xattr', ['-w', 'com.openhouse.photo-rendition', 'x'.repeat(4200), src]);
+      expect(oversized.status).toBe(0);
+      expect(() => readAssetTag(src)).toThrow('Cannot read rendition tag');
+    } finally { wrongErrno.mockRestore(); }
+  });
   it.each(['EXDEV','ENOTSUP'])('allows a full copy only under explicit fallback for %s', async code => {
     const opts = {...allowed, clone:failure(code)};
     await expect(materialize(src, dest, {...opts, policy:'require-clone'})).rejects.toMatchObject({code});

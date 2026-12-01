@@ -56,3 +56,13 @@ A historical destination’s quarantine state and APFS block sharing are separat
 With an explicit operator decision, a historical copy can inherit the indexed library rendition’s quarantine value. Check both the value and its absence on the named files. Photo Filter’s historical verification reads disposable APFS clones, which preserves the library keeper’s access date during registration and repeat export.
 
 A subsequent read can advance a verified JPEG’s last-access date. The receipt preserves the date measured at release. A later observation can establish that the access occurred afterward and that the same image bytes and other metadata survived. The timestamp alone does not identify the reader.
+
+## Finding a keeper anywhere on the volume
+
+A renamed Finder arrangement and a deep selection archive both enter the inventory by their actual file length. Full content comparisons identify the library edition. Album records resolve duplicate byte-identical renderings when they specify the asset and resource. An existing rendition tag on an independently arranged photo can also identify one of those editions when its asset, resource and digest match the index. Ambiguous copies remain open for review.
+
+The directory walk establishes which paths were examined. The keeper audit checks current file generations and counts measured private allocations eligible for preflight. Separate release receipts establish how many bytes were freed. Revisit changed folders and repeat the walk whenever the volume event history has a gap. [Keeper coverage audit](../evals/apfs_keeper_coverage.py) · [Synthetic coverage cases](../evals/test_apfs_keeper_coverage.py)
+
+A legacy archive can have an untagged working input and still match a specific Photo Filter edition. Photo Select records both, then reopens the existing archive through its normal staging call. The disposable test also checks an edited selection and a retry after the displaced original is released. [Archive registration test](../tests/archiveHistoricalClone.test.js)
+
+Some finished rounds retain an archived image after the working selection moved elsewhere. A frozen readback checks that image against its indexed keeper and both historical control records. When a working file returns to the original path, ordinary staging checks its full contents and any asset tag before reusing the archive.

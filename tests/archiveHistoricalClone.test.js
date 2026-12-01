@@ -1,0 +1,90 @@
+import {createHash} from 'node:crypto';
+import * as fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {expect, it, vi} from 'vitest';
+import {ensureClone} from '../src/archive/ensureClone.js';
+import {adoptHistoricalArchive,verifyFrozenArchive} from '../src/storage/materialize.js';
+import {strictClone} from '../src/storage/native.js';
+
+async function identity(file) {
+  const st = await fs.lstat(file, {bigint:true});
+  return {dev:String(st.dev), ino:String(st.ino)};
+}
+
+it.skipIf(process.platform !== 'darwin')('binds an untagged legacy archive to its actual input and indexed keeper', async () => {
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'level-storage-')));
+  const input = path.join(temp, 'work', 'photo.jpg');
+  const archive = path.join(temp, '_level-001', 'photo.jpg');
+  const keeper = path.join(temp, 'render-A.jpg');
+  const parked = path.join(temp, 'old.jpg');
+  const bytes = Buffer.alloc(2 * 1024 * 1024, 37);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  vi.stubEnv('PHOTO_SELECT_HISTORICAL_HASH_SCRATCH', temp);
+  vi.stubEnv('PHOTO_COPY_POLICY','require-clone');
+  try {
+    for (const dir of [path.dirname(input),path.dirname(archive)]) await fs.mkdir(dir);
+    for (const file of [input,keeper,parked]) await fs.writeFile(file,bytes);
+    await strictClone(keeper,archive);
+    const proof = {assetId:'fixture-A',resource:'editions/render-A.jpg',sha256,keeperPath:keeper,
+      inputId:await identity(input),keeperId:await identity(keeper),destinationId:await identity(archive),
+      displaced:{path:parked,id:await identity(parked)}};
+    const lookup = async () => ({assetId:proof.assetId,resource:proof.resource,path:keeper});
+    const adopt = (p=proof, resolve=lookup) => adoptHistoricalArchive(input,archive,p,resolve);
+    await expect(adopt({...proof,assetId:'fixture-B'})).rejects.toThrow(/index/);
+    await expect(adopt({...proof,inputId:proof.destinationId})).rejects.toThrow(/differs/);
+    const first = await adopt();
+    expect(first).toMatchObject({role:'level-archive',assetId:null,resource:'photo.jpg',
+      source:proof.inputId,library:{assetId:'fixture-A',resource:proof.resource,id:proof.keeperId}});
+    expect(await ensureClone(input,archive)).toBe('skipped');
+    await fs.unlink(parked);
+    expect((await adopt()).operationId).toBe(first.operationId);
+    const f = await fs.open(archive,'r+');
+    try { await f.write(Buffer.from([12]),0,1,0); } finally { await f.close(); }
+    await expect(ensureClone(input,archive)).rejects.toThrow(/Edited/);
+    for (const file of [keeper,input]) {
+      expect(createHash('sha256').update(await fs.readFile(file)).digest('hex')).toBe(sha256);
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    await fs.rm(temp,{recursive:true,force:true});
+  }
+});
+
+it.skipIf(process.platform !== 'darwin')('reopens a frozen selection and verifies a later returning working input', async () => {
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'frozen-storage-')));
+  const working=path.join(temp,'photo.jpg'), stored=path.join(temp,'_level-002','photo.jpg');
+  const keeper=path.join(temp,'render.jpg'), parked=path.join(temp,'retained.jpg');
+  const bytes=Buffer.alloc(1024*1024,18), hash=value=>createHash('sha256').update(value).digest('hex');
+  const sha256=hash(bytes);
+  vi.stubEnv('PHOTO_SELECT_HISTORICAL_HASH_SCRATCH',temp);
+  vi.stubEnv('PHOTO_COPY_POLICY','require-clone');
+  try {
+    await fs.mkdir(path.dirname(stored));
+    for (const file of [keeper,parked]) await fs.writeFile(file,bytes);
+    await strictClone(keeper,stored);
+    const proof={inputAbsent:true,inputId:null,assetId:'fixture-F',resource:'index/F.jpg',sha256,
+      keeperPath:keeper,keeperId:await identity(keeper),destinationId:await identity(stored),
+      displaced:{path:parked,id:await identity(parked)}};
+    const index=async()=>({assetId:proof.assetId,resource:proof.resource,path:keeper});
+    const stage={sourcePath:working,destinationPath:stored,size:bytes.length,
+      manifestSha256:hash('manifest'),stageSha256:hash('staged')};
+    const lookup=async()=>stage;
+    await expect(adoptHistoricalArchive(working,stored,proof,index,async()=>({...stage,size:1}))).rejects.toThrow(/differs/);
+    const registered=await adoptHistoricalArchive(working,stored,proof,index,lookup);
+    expect(registered).toMatchObject({workingPath:working,sourcePath:keeper,source:proof.keeperId,primitive:'verified-frozen-library-clone'});
+    expect((await verifyFrozenArchive(stored,lookup)).outcome).toBe('verified-frozen');
+    await expect(verifyFrozenArchive(stored,async()=>({...stage,stageSha256:hash('changed')}))).rejects.toThrow(/readback/);
+    await fs.unlink(parked);
+    expect((await adoptHistoricalArchive(working,stored,proof,index,lookup)).operationId).toBe(registered.operationId);
+    await fs.writeFile(working,bytes);
+    await expect(verifyFrozenArchive(stored,lookup)).rejects.toThrow(/working input changed/);
+    expect(await ensureClone(working,stored)).toBe('skipped');
+    await fs.writeFile(working,'an edited version');
+    await expect(ensureClone(working,stored)).rejects.toThrow(/Returning archive input differs/);
+    expect(hash(await fs.readFile(stored))).toBe(sha256);
+  } finally {
+    vi.unstubAllEnvs();
+    await fs.rm(temp,{recursive:true,force:true});
+  }
+});
