@@ -27,6 +27,7 @@ describe('APFS implementation graph', () => {
     expectEdge(method, 'uses_source', 'source.apfs-library-adoption', 'evidence');
     expectEdge(method, 'uses_source', 'source.apfs-keeper-coverage-eval', 'evidence');
     expectEdge(method, 'uses_source', 'source.apfs-indexed-archive-registration', 'evidence');
+    expectEdge(method, 'uses_source', 'source.apfs-album-chain-accounting', 'evidence');
     const adoption = JSON.parse(readFileSync(new URL('../evals/reports/apfs-library-adoption.json', import.meta.url)));
     expect(adoption).toMatchObject({keeperReadDatesPreserved:true, keeperQuarantineInherited:true, laterReadAdvancedOnlyAccessDate:true});
     expect(JSON.parse(readFileSync(new URL('../evals/reports/apfs-materialization.json', import.meta.url))).status).toBe('pass');

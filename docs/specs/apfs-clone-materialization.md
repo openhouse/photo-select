@@ -122,6 +122,12 @@ After the first replacement reopens at its original path, measure the remaining 
 
 An occupied historical album filename can still be served when the current album catalog omits it. Require one exact indexed keeper, a stable catalog or verified absence, and the existing path’s normal image URL. After exchange, retrieve the full JPEG through that URL and verify its digest. Preserve album membership, filename, sibling roster, Finder metadata and independent editability. A file without an established edition stays in the inventory.
 
+## Album parents of shared exports
+
+An album image can occupy a full private allocation while its export and a working copy share a second allocation. Record the indexed edition, the three paths and original file IDs, both distinct allocations and the two native references on the downstream pair. Verify the album’s membership and independently reopen its replacement through Photo Filter. Bind the export to that exact reopened album file ID before proceeding with the pair.
+
+Several chains with the same workflow folders can share a batch. Reopen each file through its own workflow and pin the full-file and recovery readbacks. Attribute the album’s measured private bytes to the parent stage, zero to the first member of the old pair, and the measured remainder to the last member. Reconcile every path and displaced ID with exactly one batch release. Record volume free space once per measurement window. [Chain receipt evaluator](../../evals/apfs_album_chains.py)
+
 ## Numbered integration rounds
 
 An integrated selection records its image names, full digests, byte lengths, source directories and curatorial decisions. Bind the saved receipt to its original output directory. Use `verifyIntegration` on a numbered round and `verifyIntermediateSelection` on a midpoint. Run the appropriate verifier for the output and each recorded round that reads that output. Preserve the decisions, source lists, receipt contents and sibling filenames.

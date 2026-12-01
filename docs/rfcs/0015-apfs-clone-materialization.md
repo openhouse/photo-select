@@ -7,7 +7,7 @@ stage: implemented
 rfc: 0015
 visibility: public-safe
 sensitivity: low
-last_reviewed: 2026-11-30
+last_reviewed: 2026-12-01
 canonical_path: docs/rfcs/0015-apfs-clone-materialization.md
 summary: Preserve editable Finder selections while verifying when exported images share storage.
 relations: [{type: uses_method, target: photo-select-apfs-clone-verification, href: ../../wiki/apfs-clone-verification.md, context: Verify sharing and edit isolation.}]
@@ -54,6 +54,8 @@ Use the [continuation criteria](../specs/apfs-clone-materialization.md#continuin
 Use an inventory of the entire mounted volume to find copies outside the original project trees. Resolve the keeper from the producer index, compare the full file and measure private allocation. Reuse verified content observations across unchanged file generations. The coverage report distinguishes scanned paths, unresolved editions and eligible allocations from releases. [Whole-volume keeper coverage](../specs/apfs-clone-materialization.md#whole-volume-keeper-coverage)
 
 An older Finder or album copy can already share blocks with a second downstream copy. Recover the group once both paths have a verified library keeper and an independent reopening procedure. The first replacement can release zero bytes. Credit the last original only after APFS reports how much of its allocation has become private. [Two-copy acceptance procedure](../specs/apfs-clone-materialization.md#older-clone-pairs)
+
+When an export depends on an independently stored album image, verify and repair that parent first. Photo Filter can then reopen the export against its registered album source. If a working copy shares the export’s old allocation, measure what remains after the export is repaired. Across multiple photos, reconcile all three stages with their individual file records. [Album parents of shared exports](../specs/apfs-clone-materialization.md#album-parents-of-shared-exports)
 
 An archive can outlive the particular working file used to make it. Preserve its creation record and record the current working file separately when normal staging reopens it. For older private curation runs, the committed filename and content digests identify the reviewed inputs. Verify that the existing working path still produces the same curation image. [Working files and their archives](../specs/apfs-clone-materialization.md#working-files-and-their-archives)
 
