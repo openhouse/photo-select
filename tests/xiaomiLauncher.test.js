@@ -1,11 +1,11 @@
 import { afterEach, expect, it } from 'vitest';
 import fs from 'node:fs/promises'; import path from 'node:path'; import os from 'node:os';
 import { createHash } from 'node:crypto';
-import { fileURLToPath } from 'node:url'; import { execFile } from 'node:child_process'; import { promisify } from 'node:util'; import sharp from 'sharp';
+import { fileURLToPath, pathToFileURL } from 'node:url'; import { execFile } from 'node:child_process'; import { promisify } from 'node:util'; import sharp from 'sharp';
 const exec = promisify(execFile), roots = [], launcher = fileURLToPath(new URL('../photo-select-here.sh',import.meta.url));
 afterEach(async()=>{await Promise.all(roots.splice(0).map(root=>fs.rm(root,{recursive:true,force:true})));});
 it.each(['none','image','context','template','image-after-actII','image-no-diff'])('runs the real Xiaomi launcher with frozen inputs (mutation: %s)',async mutation=>{
-  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'xiaomi-launcher-')));roots.push(root);
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'xiaomi launcher-')));roots.push(root);
   const source=path.join(root,'photos'),audit=path.join(root,'audit'),calls=path.join(root,'calls.jsonl'),preload=path.join(root,'fetch-preload.mjs'),contextPath=path.join(root,'brief.txt'),templatePath=path.join(root,'custom.hbs'),changedImage=path.join(root,'changed.jpg');await fs.mkdir(source);
   await fs.writeFile(templatePath,'Custom exhibition template.\n{{context}}\nCurators: {{curators}}\n{{#each images}}- {{this}}\n{{/each}}{{#if hasFieldNotes}}Notebook: {{fieldNotes}}{{/if}}');
   await sharp({create:{width:24,height:24,channels:3,background:'#cc2040'}}).jpeg().toFile(changedImage);
@@ -29,7 +29,7 @@ it.each(['none','image','context','template','image-after-actII','image-no-diff'
       }
       return new Response(JSON.stringify({id:'synthetic-completion',object:'chat.completion',created:1,model:'mimo-v2.6-pro',choices:[{index:0,message:{role:'assistant',content:JSON.stringify(json)},finish_reason:'stop'}],usage:{prompt_tokens:100,completion_tokens:20,total_tokens:120,prompt_tokens_details:{cached_tokens:0,cache_write_tokens:0,image_tokens:40},completion_tokens_details:{reasoning_tokens:5}}}),{status:200,headers:{'content-type':'application/json'}});
     };`);
-  const env={...process.env,PATH:path.dirname(process.execPath)+':'+process.env.PATH,NVM_DIR:path.join(root,'absent-nvm'),DOTENV_CONFIG_PATH:path.join(root,'absent.env'),NODE_OPTIONS:'--import='+preload,NODE_NO_WARNINGS:'1',MIMO_API_KEY:'synthetic-mimo-key',MIMO_BASE_URL:'',OPENAI_API_KEY:'',DEEPINFRA_API_KEY:'',PHOTO_SELECT_HOSTED_BASE:audit,PHOTO_SELECT_DISABLE_PEOPLE:'1',PHOTO_SELECT_PROVIDER:'',PHOTO_SELECT_MODEL:'',PHOTO_SELECT_VERBOSITY:'',PHOTO_SELECT_REASONING_EFFORT:'',PHOTO_SELECT_ADAPTIVE_WORKERS:'0',PHOTO_SELECT_RETRY_NEEDS_REVIEW:'0',PHOTO_SELECT_DEBUG_DIR:root,TEST_CALLS:calls,TEST_MUTATION:mutation,TEST_SOURCE:source,TEST_CONTEXT:contextPath,TEST_TEMPLATE:templatePath,TEST_CHANGED_IMAGE:changedImage};
+  const env={...process.env,PATH:path.dirname(process.execPath)+':'+process.env.PATH,NVM_DIR:path.join(root,'absent-nvm'),DOTENV_CONFIG_PATH:path.join(root,'absent.env'),NODE_OPTIONS:'--import='+pathToFileURL(preload).href,NODE_NO_WARNINGS:'1',MIMO_API_KEY:'synthetic-mimo-key',MIMO_BASE_URL:'',OPENAI_API_KEY:'',DEEPINFRA_API_KEY:'',PHOTO_SELECT_HOSTED_BASE:audit,PHOTO_SELECT_DISABLE_PEOPLE:'1',PHOTO_SELECT_PROVIDER:'',PHOTO_SELECT_MODEL:'',PHOTO_SELECT_VERBOSITY:'',PHOTO_SELECT_REASONING_EFFORT:'',PHOTO_SELECT_ADAPTIVE_WORKERS:'0',PHOTO_SELECT_RETRY_NEEDS_REVIEW:'0',PHOTO_SELECT_DEBUG_DIR:root,TEST_CALLS:calls,TEST_MUTATION:mutation,TEST_SOURCE:source,TEST_CONTEXT:contextPath,TEST_TEMPLATE:templatePath,TEST_CHANGED_IMAGE:changedImage};
   const args=[launcher,'--provider','xiaomi','--model','mimo-v2.6-pro','--batch-size','10','--workers','1','--reasoning-effort','auto','--curators',curators.join(','),'--context',contextPath,'--field-notes','--target-level-size','10','--no-recurse','--disable-photo-filter'];if(mutation==='template')args.push('--prompt',templatePath);
   const result=await exec('bash',args,{cwd:source,env,timeout:25000,maxBuffer:2*1024*1024}).then(result=>({...result,code:0}),error=>error);
   if(mutation!=='none'){

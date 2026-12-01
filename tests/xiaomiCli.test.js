@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 const exec = promisify(execFile), roots = [];
@@ -10,7 +10,7 @@ const cli = fileURLToPath(new URL('../src/index.js', import.meta.url));
 const launcher = fileURLToPath(new URL('../photo-select-here.sh', import.meta.url));
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => fs.rm(root, { recursive: true, force: true }))); });
 async function run(args = [], { provider = 'xiaomi', env: overrides = {}, throughLauncher = false, observe = false } = {}) {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'xiaomi-cli-')); roots.push(root);
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'xiaomi cli-')); roots.push(root);
   const brief = path.join(root, 'brief.txt'); await fs.writeFile(brief, 'Complete exhibition context.\nKeep every paragraph.');
   const loader = path.join(root, 'loader.mjs');
   const stub = `import fs from 'node:fs/promises';export async function triageDirectory(options){console.log('OBSERVED='+JSON.stringify({...options,provider:options.provider.name,effectiveBatchSize:Number(process.env.PHOTO_SELECT_BATCH_SIZE),context:options.contextPath?await fs.readFile(options.contextPath,'utf8'):null}));}`;
@@ -18,7 +18,7 @@ async function run(args = [], { provider = 'xiaomi', env: overrides = {}, throug
   const env = { ...process.env, PATH: path.dirname(process.execPath) + ':' + process.env.PATH, NVM_DIR: path.join(root, 'absent-nvm'), DOTENV_CONFIG_PATH: path.join(root, 'absent.env'), NODE_NO_WARNINGS: '1', OPENAI_API_KEY: '', DEEPINFRA_API_KEY: 'synthetic-deepinfra-key', MIMO_API_KEY: 'synthetic-mimo-key', MIMO_BASE_URL: '', DEEPINFRA_BASE_URL: '', PHOTO_SELECT_MODEL: '', PHOTO_SELECT_PROVIDER: '', PHOTO_SELECT_REASONING_EFFORT: '', PHOTO_SELECT_VERBOSITY: '', PHOTO_SELECT_RETRY_NEEDS_REVIEW: '0', PHOTO_SELECT_ADAPTIVE_WORKERS: '0', PHOTO_SELECT_DISABLE_PEOPLE: '1', PHOTO_SELECT_HOSTED_BASE: path.join(root, 'audit'), ...overrides };
   const flags = ['--provider', provider, ...args.map(arg => arg === '$BRIEF' ? brief : arg)];
   let command, commandArgs;
-  if (throughLauncher) { command = 'bash'; commandArgs = [launcher, ...flags]; if (observe) env.NODE_OPTIONS = '--loader=' + loader; }
+  if (throughLauncher) { command = 'bash'; commandArgs = [launcher, ...flags]; if (observe) env.NODE_OPTIONS = '--loader=' + pathToFileURL(loader).href; }
   else { command = process.execPath; commandArgs = [...(observe ? ['--loader', loader] : []), cli, '--dir', root, ...flags]; }
   try { return { ...await exec(command, commandArgs, { cwd: root, env, timeout: 15000 }), code: 0, root }; }
   catch (error) { return { stdout: error.stdout, stderr: error.stderr, code: error.code, root }; }
