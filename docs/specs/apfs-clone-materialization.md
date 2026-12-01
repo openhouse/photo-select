@@ -62,6 +62,8 @@ The [read-only receipt evaluator](../../evals/apfs_historical_repair.py) checks 
 
 The unit of release is a named set in one directory. The next operator starts with the private comparison inventory and an observation of the mounted volume taken after the last release. Reconcile the exact inventory bytes, completed receipts, and current file identities before adding private bytes across sets. [Read-only reconciliation evaluator](../../evals/apfs_continuation.py)
 
+To choose which eligible workflow gets the next turn, compare verified private bytes per minute under the release procedure in use. Divide the sum of released bytes by the sum of elapsed batch times, including independent readback. The reference comparison uses up to eight recent batches of at least 32 photos, with two completed batches per workflow. Keep the historical series available for comparison. Smaller pilots and workflows with less timing evidence retain their normal eligibility. [Scheduling tests](../../evals/test_apfs_continuation.py)
+
 | Evidence | Treatment |
 | --- | --- |
 | Prior whole-file hash and matching metadata | Reopen both paths without following links. Match volume, device, inode, change time, length, historical metadata fingerprints and clone identity. Observe a fully private, single-link, fork-free target. Reserve keepers and backup allocations across sets. Count the distinct original allocation once as a candidate for fresh preflight only in a named downstream JPEG directory. Preserve library packages, hidden workflow trees and sidecars. |

@@ -1,10 +1,11 @@
 """Reconcile private historical comparisons with later observations. This tool reads evidence files only."""
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 import gzip
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
+from statistics import median
 import sys
 
 from apfs_historical_repair import assess, is_digest, require, unique_keys
@@ -39,6 +40,38 @@ def label(text):
 
 def parse(data):
     return json.loads(data, object_pairs_hook=unique_keys)
+
+
+def recent_release_rates(records, method, window=8, minimum_files=32):
+    """Compare recent verified work performed with the same release procedure."""
+    require(isinstance(method, str) and method and type(window) is int and window >= 2
+            and type(minimum_files) is int and minimum_files > 0, "invalid comparison window")
+    by_workflow = defaultdict(list)
+    seen = set()
+    for row in records:
+        if row.get("method") != method or row.get("independentlyVerified") is not True:
+            continue
+        receipt = row["independentSHA256"]
+        require(is_digest(receipt) and receipt not in seen, "repeated or missing independent release")
+        seen.add(receipt)
+        require(all(type(row[k]) is int for k in ("files", "privateBytes", "startedNs", "finishedNs"))
+                and row["files"] > 0 and row["privateBytes"] >= 0 and 0 < row["startedNs"] < row["finishedNs"]
+                and isinstance(row["workflow"], str) and row["workflow"], "invalid batch size or timing")
+        if row["files"] >= minimum_files:
+            by_workflow[row["workflow"]].append(row)
+    result = []
+    for workflow, candidates in by_workflow.items():
+        sample = sorted(candidates, key=lambda r: (r["finishedNs"], r["independentSHA256"]))[-window:]
+        if len(sample) < 2:
+            continue
+        amounts = [r["privateBytes"] for r in sample]
+        seconds = [(r["finishedNs"] - r["startedNs"]) / 1e9 for r in sample]
+        result.append(dict(workflow=workflow, batches=len(sample), files=sum(r["files"] for r in sample),
+                           privateBytes=sum(amounts), batchSeconds=sum(seconds),
+                           decimalMBPerMinute=round(60 * sum(amounts) / sum(seconds) / 1e6, 1),
+                           medianBatchMBPerMinute=round(median(60*b/s/1e6 for b,s in zip(amounts, seconds)), 1),
+                           independentReceipts=[r["independentSHA256"] for r in sample]))
+    return sorted(result, key=lambda r: (-r["decimalMBPerMinute"], r["workflow"]))
 
 
 def load_completed(directories, volume, device):

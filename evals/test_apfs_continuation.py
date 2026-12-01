@@ -11,6 +11,35 @@ import apfs_continuation as rollout
 import test_apfs_historical_repair as pilot_fixtures
 
 
+class ReleaseRates(unittest.TestCase):
+    def row(self, number, seconds, amount, **changes):
+        end = (number+10)*1000*10**9
+        row = dict(workflow="archive", files=96, privateBytes=amount, startedNs=end-seconds*10**9,
+                   finishedNs=end, independentlyVerified=True, method="current",
+                   independentSHA256=hashlib.sha256(str(number).encode()).hexdigest())
+        return {**row, **changes}
+
+    def test_current_method_and_latest_completed_batches_determine_the_weighted_rate(self):
+        rows = [self.row(1, 240, 100_000_000), self.row(2, 30, 100_000_000), self.row(3, 60, 200_000_000),
+                self.row(4, 400, 1, method="earlier"), self.row(5, 1, 900_000_000, independentlyVerified=False),
+                self.row(6, 1, 400_000_000, files=2), self.row(7, 1, 400_000_000, workflow="single pilot")]
+        rates = rollout.recent_release_rates(list(reversed(rows)), "current", window=2)
+        self.assertEqual(len(rates), 1)
+        result = rates[0]
+        self.assertEqual((result["files"], result["privateBytes"], result["batchSeconds"]), (192, 300_000_000, 90))
+        self.assertEqual(result["independentReceipts"], [r["independentSHA256"] for r in rows[1:3]])
+        self.assertEqual(result["decimalMBPerMinute"], 200)
+        rows[2]["privateBytes"] = 100_000_000
+        self.assertEqual(rollout.recent_release_rates(rows, "current", window=2)[0]["decimalMBPerMinute"], 133.3)
+
+    def test_a_duplicate_receipt_or_invalid_measurement_cannot_raise_priority(self):
+        row = self.row(1, 5, 100)
+        for bad in ([row,row], [dict(row, finishedNs=row["startedNs"])], [dict(row, privateBytes=-1)],
+                    [dict(row, files=True)], [dict(row, independentSHA256="missing")]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                rollout.recent_release_rates(bad, "current")
+
+
 class Continuation(unittest.TestCase):
     def setUp(self):
         fixture = pilot_fixtures.HistoricalRepair()
