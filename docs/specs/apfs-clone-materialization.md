@@ -14,6 +14,8 @@ Implemented with [RFC 0015](../rfcs/0015-apfs-clone-materialization.md). The uni
 
 Record attempted operation, policy, source/destination volume and file identities, result, logical payload size, evidence method and error if any. Keep any budget estimate separate from measured private bytes. A conflict, lack of space, permission error or interrupted write leaves the item incomplete. A fallback is allowed only for a recognized capability or cross-volume condition and an explicit copy-permitted policy.
 
+For an explicitly permitted byte copy, use the source file’s fractional access and modification times when setting the destination dates. Verify positive and pre-1970 modification times using the precision supported by the timestamp writer. Historical native repairs compare the complete set of recorded Mac dates. [Fallback regressions](../../tests/apfsMaterialization.test.js)
+
 ## Acceptance through the workflow
 
 | Case | Pass condition for an implementation |

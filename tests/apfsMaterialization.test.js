@@ -24,6 +24,14 @@ beforeEach(async () => {
 afterEach(() => fs.rm(root, {recursive:true, force:true}));
 
 describe('editable rendition protocol', () => {
+  it.each(['1700000000.123789','-86400.456789'])('preserves fractional modification time %s during an allowed byte copy', async time => {
+    await fs.utimes(src,time,time);
+    const original = await fs.stat(src,{bigint:true});
+    const receipt = await materialize(src,dest,{...allowed,clone:failure('EXDEV')});
+    expect(receipt.outcome).toBe('copied');
+    const copied = await fs.stat(dest,{bigint:true});
+    expect(Math.abs(Number(copied.mtimeNs-original.mtimeNs))).toBeLessThanOrEqual(2000);
+  });
   it.skipIf(process.platform !== 'darwin')('confirms tag absence when the native error number is unrecognized', async () => {
     const wrongErrno = vi.spyOn(koffi, 'errno').mockReturnValue(316);
     try {

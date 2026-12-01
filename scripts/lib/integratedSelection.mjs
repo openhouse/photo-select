@@ -26,7 +26,7 @@ async function copiedInventory(directory, photos, sourceDirectory) {
   for (const photo of photos) {
     const source = await lstat(path.join(sourceDirectory(photo), photo.filename));
     const copy = await lstat(path.join(directory, photo.filename));
-    // A permitted byte copy restores timestamps to millisecond precision.
+    // Accept the timestamp precision supported by older permitted copies.
     if (Math.abs(copy.mtimeMs - source.mtimeMs) > 1) throw new Error('Copy modification time differs from its source: ' + photo.filename);
   }
 }

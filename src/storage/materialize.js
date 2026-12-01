@@ -77,7 +77,7 @@ async function inspect(file, withAllocation = false) {
     if (hashes.size >= 1024) hashes.delete(hashes.keys().next().value);
     hashes.set(key, sha256);
     return {id: objectId(st), stamp: key, sha256, allocation: withAllocation ? cloneAllocation(h.fd) : null, logicalBytes: Number(st.size), links: Number(st.nlink),
-      mode: Number(st.mode & 0o777n), mtime: st.mtime, atime: st.atime};
+      mode: Number(st.mode & 0o777n), mtimeNs: st.mtimeNs, atimeNs: st.atimeNs};
   } finally { await h.close(); }
 }
 
@@ -190,7 +190,8 @@ async function makeStage(src, stage, source, policy, clone) {
     await fs.rm(stage, {force:true});
     await pipeline(createReadStream(src), createWriteStream(stage, {flags:'wx', mode:source.mode}));
     await fs.chmod(stage, source.mode);
-    await fs.utimes(stage, source.atime, source.mtime);
+    // Numeric strings preserve fractional seconds and support dates before the Unix epoch.
+    await fs.utimes(stage, String(Number(source.atimeNs) / 1e9), String(Number(source.mtimeNs) / 1e9));
     return {outcome: 'copied', primitive: 'read/write', reason: err.code};
   }
 }
