@@ -1,0 +1,17 @@
+{
+  "scope": "disposable-synthetic-files",
+  "files": 2,
+  "beforeReferences": 2,
+  "remainingReferences": 1,
+  "releasedPerStep": [
+    0,
+    4194304
+  ],
+  "recoveredBytes": 4194304,
+  "macOS": "15.7.2",
+  "sourceSha256": {
+    "apfs_shared_pair.py": "f0b1ecb6dfb56dbd5afa4fe5fa9ed152fb529579ab5cb24c3673cc12001b6fee",
+    "apfs_materialization.py": "51f76197285da6dfab29f0a90cebf2527c29a6b2428a205de2dd90d8efb28fa9",
+    "apfs_historical_repair.py": "f0dc0ff71f48c8326efd82e1114a0fa121fd882c41b175666f5b93be12ff3a7f"
+  }
+}

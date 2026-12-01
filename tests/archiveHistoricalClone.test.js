@@ -39,6 +39,25 @@ it.skipIf(process.platform !== 'darwin')('binds an untagged legacy archive to it
     expect(await ensureClone(input,archive)).toBe('skipped');
     await fs.unlink(parked);
     expect((await adopt()).operationId).toBe(first.operationId);
+    const key = createHash('sha256').update(path.basename(archive)).digest('hex');
+    const file = path.join(path.dirname(archive),'.photo-materialization',key.slice(0,2),key+'.json');
+    const record = async () => JSON.parse(await fs.readFile(file,'utf8'));
+    const creation = (await record()).current;
+    // Simulate recovery upstream while keeping the historical input available as a witness.
+    await fs.rename(input, parked);
+    await strictClone(keeper,input);
+    const successor = await identity(input);
+    expect(successor).not.toEqual(creation.source);
+    const other = path.join(temp,'photo.jpg');
+    await strictClone(keeper,other);
+    await expect(ensureClone(other,archive)).rejects.toThrow(/registered working path/);
+    expect(await ensureClone(input,archive)).toBe('skipped');
+    const reopened = await record();
+    expect(reopened.current).toEqual(creation);
+    expect(reopened.lastAttempt).toMatchObject({operationId:first.operationId,outcome:'reused',verifiedInput:successor});
+    expect(await identity(archive)).toEqual(proof.destinationId);
+    expect(await ensureClone(input,archive)).toBe('skipped');
+    expect((await record()).lastAttempt).toEqual(reopened.lastAttempt);
     const f = await fs.open(archive,'r+');
     try { await f.write(Buffer.from([12]),0,1,0); } finally { await f.close(); }
     await expect(ensureClone(input,archive)).rejects.toThrow(/Edited/);

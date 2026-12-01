@@ -114,9 +114,11 @@ async function withRecord(dest, request, fn) {
     try {
       await reconcile(record);
       const result = await fn(record);
+      const inputChanged = result.verifiedInput && !sameId(state.lastAttempt?.verifiedInput, result.verifiedInput);
       if (result.outcome === 'reused' && (state.lastAttempt?.outcome !== 'reused' ||
-          state.lastAttempt?.requested !== result.requested || state.lastAttempt.operationId !== result.operationId)) {
+          state.lastAttempt?.requested !== result.requested || state.lastAttempt.operationId !== result.operationId || inputChanged)) {
         state.lastAttempt = {outcome:'reused', requested:result.requested, operationId:result.operationId, at:result.reusedAt};
+        if (result.verifiedInput) state.lastAttempt.verifiedInput = result.verifiedInput;
         await writeState(file, state);
       }
       return result;
@@ -215,6 +217,10 @@ export async function materialize(srcPath, destPath, options = {}) {
         return {...prior, outcome:'reused', creationOutcome:'cloned', requested:policy,
           reusedAt:new Date().toISOString()};
       }
+      const registeredArchive = prior?.primitive === 'verified-library-archive-clone';
+      if (registeredArchive && (src !== prior.sourcePath || source.links !== 1)) {
+        throw held('Historical archive needs its registered working path and one independent file: ' + src);
+      }
       if (existing.links !== 1 || sameId(existing.id, source.id) ||
           !prior || !sameId(prior.destination, existing.id) || prior.role !== role || prior.assetId !== rendition.assetId ||
           prior.sha256 !== existing.sha256) throw held('Edited, aliased or unverified destination: ' + dest);
@@ -223,8 +229,11 @@ export async function materialize(srcPath, destPath, options = {}) {
         throw held('Changing the selected resource requires a verified asset and explicit refresh: ' + dest);
       }
       if (sameResource && source.sha256 === existing.sha256 && (policy !== 'require-clone' || prior.outcome === 'cloned')) {
+        if (registeredArchive && (source.stamp !== stamp(await statFile(src)) || existing.stamp !== stamp(await statFile(dest)))) {
+          throw held('Historical archive or its working input changed during reuse: ' + dest);
+        }
         return {...prior, creationOutcome: prior.outcome, outcome: 'reused', requested: policy,
-          reusedAt: new Date().toISOString()};
+          reusedAt: new Date().toISOString(), ...(registeredArchive ? {verifiedInput:source.id} : {})};
       }
       if (!options.refresh) throw held('A different rendition or copy policy requires explicit refresh: ' + dest);
     }

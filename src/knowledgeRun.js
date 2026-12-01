@@ -16,6 +16,10 @@ import { LiveKnowledgeProvider } from './providers/knowledge.js';
 import { knowledgeError, sha256 } from './core/knowledgeLive.js';
 const exec=promisify(execFile);
 const codeRoot=fileURLToPath(new URL('..',import.meta.url));
+export function encodeCurationImage(file) {
+  return sharp(file).rotate().resize({width:1600, height:1600, fit:'inside', withoutEnlargement:true})
+    .jpeg({quality:75}).toBuffer();
+}
 export async function loadLiveProfile(value) {
   if(value===true || value===undefined) return {};
   const text=await fs.readFile(path.resolve(value),'utf8');
@@ -115,7 +119,7 @@ export async function startLiveKnowledge({profile={},source,brief,model,discover
     await exec('git',['-C',run.root,'-c','user.name=Photo Select','-c','user.email=photo-select@localhost','-c','commit.gpgsign=false','commit','--quiet','-m',`Record curation ${saved.length} with source receipt`]);
   };
   const provider=new LiveKnowledgeProvider({context,respond,save,assertCurrent:()=>github.assertCurrent(),
-    encodeImage:file=>sharp(file).rotate().resize({width:1600,height:1600,fit:'inside',withoutEnlargement:true}).jpeg({quality:75}).toBuffer(),
+    encodeImage:encodeCurationImage,
     assertDirectory:async dir=>{const actual=await fs.realpath(dir);if(actual!==run.images&&!actual.startsWith(run.images+path.sep)) throw knowledgeError('Curation output escaped the private run.');}
   });
   return {...run,context,provider};
