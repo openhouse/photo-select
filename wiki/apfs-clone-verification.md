@@ -5,7 +5,7 @@ kind: method
 status: maintained
 visibility: public-safe
 sensitivity: low
-last_reviewed: 2026-11-30
+last_reviewed: 2026-12-01
 canonical_path: wiki/apfs-clone-verification.md
 summary: Measure APFS sharing and independent edits across exports, selection rounds and historical archive repairs.
 relations: [{type: related_to, target: photo-select-rfc-0015, href: ../docs/rfcs/0015-apfs-clone-materialization.md, context: Implemented cross-project copy contract.}]
@@ -74,3 +74,5 @@ An earlier album JPEG may match another indexed rendering of the same Photos ass
 An older pair may occupy one image allocation even though both names initially report zero private bytes. After one copy moves to its library keeper, the other copy can become the sole owner of the old data. Record the two measured releases in order and check both original locations. An unlisted historical album image also needs a full read through its existing URL. [Native pair rehearsal](../evals/apfs_shared_pair.py) · [Acceptance procedure](../docs/specs/apfs-clone-materialization.md#older-clone-pairs)
 
 Follow the source path in each dependent archive before repairing its working image. The archive’s original file ID and its latest verified input ID answer different questions. Private curation runs also have a committed list of the files presented to the curators. Their working images must still produce the same orientation, scale and JPEG bytes. [Archive reuse test](../tests/archiveHistoricalClone.test.js) · [Curation image test](../tests/knowledgeRun.test.js)
+
+A numbered integration round records the files and decisions used to assemble it. Later rounds may read the same folder as a preceding selection or a midpoint endpoint. Follow those references and reopen the affected rounds through the normal integration verifier. A temporary, private read clone lets the verifier check each photo without advancing its historical access date. [Integration acceptance criteria](../docs/specs/apfs-clone-materialization.md#numbered-integration-rounds) · [Integration readback tests](../tests/integratedSelection.test.js)

@@ -1,5 +1,5 @@
-import { it, expect, afterEach } from 'vitest';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink, lstat, utimes } from 'node:fs/promises';
+import { it, expect, afterEach, vi } from 'vitest';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, realpath, rm, symlink, lstat, utimes } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
@@ -226,6 +226,22 @@ it('reports the game state only after successful file verification', async () =>
   await writeFile(path.join(out, 'a.jpg'), 'tampered');
   const report = await verifyIntegration(out);
   expect(report.errors.length).toBeGreaterThan(0); expect(report.gameStatus).not.toBe('complete');
+});
+it.skipIf(process.platform !== 'darwin')('reopens an integration inventory without advancing a source photo’s historical access date',async()=>{
+  const {config,out,root}=await fixture();
+  await buildIntegration(config,out);
+  const file=path.join(config.sources[0].directory,'a.jpg');
+  const original=await lstat(file,{bigint:true});
+  await utimes(file,'946684800.123456',String(Number(original.mtimeNs)/1e9));
+  const before=await lstat(file,{bigint:true});
+  const scratchDirectory=await realpath(await mkdtemp(path.join(root,'private-hash-')));
+  vi.stubEnv('PHOTO_SELECT_HISTORICAL_HASH_SCRATCH',scratchDirectory);
+  try {
+    expect((await verifyIntegration(out)).errors).toEqual([]);
+    expect((await lstat(file,{bigint:true})).atimeNs).toBe(before.atimeNs);
+    await writeFile(file,'wrong');
+    expect((await verifyIntegration(out)).errors.length).toBeGreaterThan(0);
+  } finally {vi.unstubAllEnvs();}
 });
 it('refuses a new round after a completed 500-photo level without creating output', async () => {
   const { root } = await fixture();

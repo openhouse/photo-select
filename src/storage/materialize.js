@@ -87,6 +87,11 @@ async function syncDirectory(dir) {
   try { await h.sync(); } finally { await h.close(); }
 }
 
+// Integration inventories use the same generation-pinned full reads as storage receipts.
+export async function photoFileSha256(file) {
+  return (await inspect(file)).sha256;
+}
+
 async function writeState(file, state) {
   // One writer holds the shard lock. An interrupted temp is safe to overwrite.
   const temp = file + '.tmp';

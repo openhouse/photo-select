@@ -1,5 +1,5 @@
 import { readFile, writeFile, readdir, lstat, realpath, mkdir, rm } from 'node:fs/promises';
-import { materialize } from '../../src/storage/materialize.js';
+import { materialize, photoFileSha256 } from '../../src/storage/materialize.js';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { planIntegratedSelection, isIntegrationImage, integrationGameStatus, planIntermediateSelection } from '../../src/core/planIntegratedSelection.js';
@@ -18,7 +18,7 @@ async function inventory(directory, rows) {
   for (const row of rows) {
     const file = path.join(directory, row.filename); const stat = await lstat(file);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Image must be regular, not a symlink: ' + row.filename);
-    if (stat.size !== row.bytes || hash(await readFile(file)) !== row.sha256) throw new Error('Image changed from frozen hash: ' + row.filename);
+    if (stat.size !== row.bytes || await photoFileSha256(file) !== row.sha256) throw new Error('Image changed from frozen hash: ' + row.filename);
   }
 }
 async function copiedInventory(directory, photos, sourceDirectory) {
