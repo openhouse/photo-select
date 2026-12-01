@@ -56,6 +56,21 @@ def changed_provenance(previous, current, allowed):
     return True
 
 
+def archived_provenance(history, previous, replacement, decision_digest):
+    """Verify a recoverable private copy of both OS records for this exact exchange."""
+    require(is_digest(decision_digest) and isinstance(history, dict)
+            and history.get("decisionSha256") == decision_digest, "private provenance decision differs")
+    require(history.get("oldID") == previous["inode"] and history.get("newID") == replacement["inode"]
+            and previous["inode"] != replacement["inode"] and previous["device"] == replacement["device"]
+            and history.get("oldCtime") == previous["changeTimeNs"], "private provenance identities differ")
+    for key, observation in (("oldHex", previous), ("newHex", replacement)):
+        value = history.get(key)
+        require(isinstance(value, str) and re.fullmatch(r"(?:[0-9a-f]{2})+", value),
+                "missing private provenance bytes")
+        require(hashlib.sha256(bytes.fromhex(value)).hexdigest() == observation["xattrs"].get(PROVENANCE),
+                "private provenance digest differs")
+
+
 def assess(baseline, baseline_digest, before, after=None, decision=None):
     files = baseline["files"]
     require(isinstance(files, dict) and files and all(
@@ -114,6 +129,8 @@ def assess(baseline, baseline_digest, before, after=None, decision=None):
             require(same(source, keeper, (*EDITION, *IDENTITY, "xattrs")), "retained source changed")
             require(same(target, live, EDITION), "replacement edition, dates or permissions changed")
             changed += changed_provenance(target["xattrs"], live["xattrs"], decision is not None)
+            if decision and decision.get("archiveOriginalProvenance") and target["xattrs"].get(PROVENANCE) != live["xattrs"].get(PROVENANCE):
+                archived_provenance(row.get("originHistory"), target, live, decision.get("historyDecisionSha256"))
             require(live["cloneID"] == keeper["cloneID"] and live["private"] == keeper["private"] == 0
                     and live["allocated"] == keeper["allocated"] > 0, "shared payload unverified")
             inode = live["inode"]

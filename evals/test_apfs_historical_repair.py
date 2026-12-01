@@ -46,6 +46,21 @@ class HistoricalRepair(unittest.TestCase):
         self.assertEqual(self.evaluate()["releasedPrivateBytes"], 0)
         self.assertEqual(self.evaluate(post=self.post)["releasedPrivateBytes"], 4096)
 
+    def test_private_provenance_history_survives_both_phases(self):
+        decision = dict(self.decision, archiveOriginalProvenance=True, historyDecisionSha256=digest("choice"))
+        for receipt in (self.pre, self.post):
+            row = receipt["files"][0]
+            row["observations"]["replacement"]["xattrs"][PROVENANCE] = digest("assigned")
+            row["originHistory"] = dict(oldHex=b"historical".hex(), newHex=b"assigned".hex(),
+                                        oldID=20, newID=30, oldCtime=140, decisionSha256=digest("choice"))
+        self.assertEqual(self.evaluate(post=self.post, decision=decision)["provenanceChanges"], 1)
+        for key, value in (("oldHex", "00"), ("newHex", ""), ("oldID", 30), ("newID", 20),
+                           ("oldCtime", 141), ("decisionSha256", digest("other"))):
+            post = copy.deepcopy(self.post)
+            post["files"][0]["originHistory"][key] = value
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "private provenance"):
+                self.evaluate(post=post, decision=decision)
+
     def test_authorization_is_one_attribute_and_one_cohort(self):
         for receipt in (self.pre, self.post):
             receipt["files"][0]["observations"]["replacement"]["xattrs"][PROVENANCE] = digest("assigned")
