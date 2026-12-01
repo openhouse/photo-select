@@ -25,6 +25,26 @@ def is_digest(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
+def preserved_keeper_fork(keeper, reopened_keeper, original, replacement):
+    """Check the actual bytes of a keeper's extra fork and a forkless destination on both sides."""
+    key = "com.apple.ResourceFork"
+    length = keeper.get("resourceForkBytes")
+    fingerprint = keeper.get("xattrs", {}).get(key)
+    require(type(length) is int and length > 0 and is_digest(fingerprint), "unverified keeper resource fork")
+    require(all(k in keeper and keeper[k] == reopened_keeper.get(k)
+                for k in ("device", "inode", "changeTimeNs", "resourceForkBytes"))
+            and reopened_keeper.get("xattrs", {}).get(key) == fingerprint, "keeper resource fork changed")
+    for target in (original, replacement):
+        require(target.get("device") == keeper["device"] and target.get("resourceForkBytes") == 0
+                and isinstance(target.get("xattrs"), dict) and key not in target["xattrs"],
+                "destination has a resource fork of its own")
+    require(len({keeper["inode"], original.get("inode"), replacement.get("inode")}) == 3
+            and all(type(r.get("inode")) is int and r["inode"] > 0 for r in (keeper,original,replacement))
+            and replacement.get("cloneID") == keeper.get("cloneID")
+            and type(keeper.get("cloneID")) is int and keeper["cloneID"] > 0
+            and replacement.get("private") == 0, "data-fork sharing or distinct identity unverified")
+
+
 def same(left, right, keys):
     return all(left[k] == right[k] for k in keys)
 

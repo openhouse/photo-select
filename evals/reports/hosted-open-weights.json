@@ -8,7 +8,7 @@
     "README.md": "0b608dd9997132c88fa2b49062115bcd5893adf19b26b012799ef4925350cd75",
     "docs/rfcs/0013-hosted-open-weights.md": "0b8380edc5de15aa55b7b8678da9819fbda40de584032cae26c4f7c0fcfa380b",
     "docs/rfcs/0014-xiaomi-batch.md": "6dbbf094037226ab6f3c017870378097876cb704fe7d1e335fd57d5e081297e0",
-    "docs/rfcs/0015-apfs-clone-materialization.md": "eb4f05ab493c6adc0fdcbef6fd6572844e63ffa11af088aaa5a1e8013d355429",
+    "docs/rfcs/0015-apfs-clone-materialization.md": "ff91b1d10283b547c7c0de7bafd792f29c9b3767b93c7e48ce7e582a8ff00f7e",
     "evals/hosted-open-weights.json": "c45e1da58a7b3f7a38aad703b88c79c290effd64e389c443453c00ddd373a075",
     "evals/reports/xiaomi-direct-compatibility-pilot-2026-10-26.json": "402d892a8e45af9e9a29e358ccd878565a84cd50ebfe4440746c440025a260d7",
     "evals/xiaomi-open-weights.json": "a93e5e36822f609f75784405118177888924443a6a4a7599b7772f88ffa8ce94",
@@ -108,15 +108,15 @@
     "tests/xiaomiParallelLauncher.test.js": "642d691cbd9e65419c46e47ca173ad132c93b273017bada0a8cc6cbc1152d502",
     "tests/xiaomiProvider.test.js": "c28f5d1a0b1782c32ffe74386690578d54330a446ab83ae8706d3f4ff388e369",
     "tests/xiaomiWorkflow.test.js": "e7b392b7548f7d8108087073670b13bccf8b0218de25e7217d0010cc83507362",
-    "wiki/apfs-clone-verification.md": "81a70c423b7444b1835ac5f6667d495fe005e7e7702d5c040320ec43fe621bda",
-    "wiki/graph.json": "e6436e04715b155c8826fc822ef54146b1ea8db771a9728687efb9659e9a6c7e",
+    "wiki/apfs-clone-verification.md": "fd99de2fe4768ff9a6a12bae95ab987c3795752c08a3820ae523e0f43ba291af",
+    "wiki/graph.json": "3da1632b19512f3e65d8fadfc41442b50376485037b579c8d433422775020e90",
     "wiki/hosted-open-weights.md": "5604198756590032da36f387ca8ffa56e31366a52c4fc13312933f670ab31fd9",
     "wiki/index.md": "7653c154931b92034e6f306595e12f209c8d813a7db1efc6aac5eddc8cc25569",
     "wiki/xiaomi-batch.md": "3f01654fa618cf521bb2735bce721e2e5b8cf0817b5e03d5571782612cc5eca1"
   },
   "graph": {
-    "nodes": 35,
-    "edges": 43
+    "nodes": 36,
+    "edges": 44
   },
   "tests": {
     "passed": 330,

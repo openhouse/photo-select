@@ -88,6 +88,7 @@ class Catalog:
         if not sha:
             return "awaiting a full comparison", 0
         matches = self.byteseq.get((size, sha), ())
+        retained = False
         require(type(row.get("requiresBinding")) is bool, "missing producer classification")
         tag = row["observation"].get("renditionTag")
         if tag is not None:
@@ -104,9 +105,19 @@ class Catalog:
             key = tuple(b)
             if key not in matches:
                 bound = self.editions.get(key)
-                if bound and bound.get("generation") and digest(bound, generation(bound)):
+                if not bound or not bound.get("generation") or not digest(bound, generation(bound)):
+                    return "awaiting producer edition", 0
+                history = row.get("retainedEdition")
+                older = [edition for edition in matches if edition[0] == key[0]]
+                if (not complete or digest(bound, generation(bound)) == sha
+                        or not isinstance(history, dict) or len(older) != 1
+                        or history.get("generation") != list(g)
+                        or history.get("resource") != older[0][1] or history.get("selectedResource") != key[1]
+                        or history.get("role") not in ("retained-album", "retained-export-all")
+                        or not is_digest(history.get("albumMetadataSha256"))):
                     return "producer edition differs", 0
-                return "awaiting producer edition", 0
+                key = older[0]
+                retained = True
         else:
             if not complete:
                 return "incomplete size bucket", 0
@@ -131,7 +142,7 @@ class Catalog:
             return "already shares with keeper", 0
         if private != allocated or not private:
             return "shared allocation needs group review", 0
-        return "candidate for preflight", private
+        return ("retained edition candidate for preflight" if retained else "candidate for preflight"), private
 
 
 def summarize(catalog, rows, census):

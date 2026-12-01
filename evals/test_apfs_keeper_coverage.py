@@ -100,6 +100,24 @@ class Coverage(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "multiple paths"):
             summarize(self.catalog, rows, self.census(rows))
 
+    def test_retained_edition_requires_same_asset_and_both_generation_bound_resources(self):
+        prior = source(1)
+        active = dict(source(2, sha="b"), asset=prior["asset"])
+        catalog = Catalog([prior, active], "volume-a")
+        row = candidate("album/images/frozen.jpg")
+        row.update(requiresBinding=True, binding=[active["asset"], active["resource"]])
+        proof = dict(role="retained-album", resource=prior["resource"], selectedResource=active["resource"],
+                     generation=row["generation"].copy(), albumMetadataSha256="d"*64)
+        self.assertEqual(catalog.match(row), ("producer edition differs", 0))
+        self.assertEqual(catalog.match(dict(row, retainedEdition=proof)), ("retained edition candidate for preflight", 4096))
+        for changes in [dict(resource=active["resource"]), dict(selectedResource="stale"), dict(generation=[]),
+                        dict(albumMetadataSha256="invalid"), dict(role="album")]:
+            self.assertEqual(catalog.match(dict(row, retainedEdition={**proof, **changes})), ("producer edition differs", 0))
+        ambiguous = Catalog([prior, active, dict(source(3), asset=prior["asset"])], "volume-a")
+        self.assertEqual(ambiguous.match(dict(row, retainedEdition=proof)), ("producer edition differs", 0))
+        other = Catalog([dict(prior,asset="other asset"),active], "volume-a")
+        self.assertEqual(other.match(dict(row, retainedEdition=proof)), ("producer edition differs", 0))
+
     def test_roster_rejects_substitution_even_if_count_agrees(self):
         rows = [candidate("file")]
         truth = self.census(rows)

@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-from apfs_historical_repair import changed_provenance
+from apfs_historical_repair import changed_provenance, preserved_keeper_fork
 from apfs_materialization import physical, SIZE
 
 # Darwin sys/attr.h stores timespecs in attribute-bit order, at four-byte alignment.
@@ -43,6 +43,37 @@ def attributes(path):
     names = subprocess.check_output(["/usr/bin/xattr", path], text=True).splitlines()
     return {name: hashlib.sha256(bytes.fromhex(subprocess.check_output(
         ["/usr/bin/xattr", "-px", name, path], text=True))).hexdigest() for name in names}
+
+def probe_keeper_fork(lib, root):
+    source, original, clone = (root / name for name in ("source-with-fork", "forkless-original", "forkless-clone"))
+    data, extra = os.urandom(256 * 1024), os.urandom(16 * 1024)
+    source.write_bytes(data)
+    original.write_bytes(data)
+    fork = source / "..namedfork" / "rsrc"
+    fork.write_bytes(extra)
+
+    def observe(file):
+        info = file.stat()
+        attrs = attributes(file)
+        payload = (file / "..namedfork" / "rsrc").read_bytes() if "com.apple.ResourceFork" in attrs else b""
+        storage = physical(file)
+        return dict(device=info.st_dev, inode=info.st_ino, changeTimeNs=info.st_ctime_ns,
+                    cloneID=storage["cloneId"], private=storage["privateBytes"],
+                    resourceForkBytes=len(payload), xattrs=attrs)
+
+    keeper = observe(source)
+    checked(lib.clonefile(os.fsencode(source), os.fsencode(clone), 0))
+    if (clone / "..namedfork" / "rsrc").read_bytes() != extra:
+        raise ValueError("disposable clone did not inherit its keeper's fork")
+    with original.open("rb") as old, clone.open("r+b") as staged:
+        checked(lib.fcopyfile(old.fileno(), staged.fileno(), None, 7))  # ACL, stat and xattrs
+        os.fsync(staged.fileno())
+    replacement = observe(clone)
+    preserved_keeper_fork(keeper, observe(source), observe(original), replacement)
+    if fork.read_bytes() != extra or any(p.read_bytes() != data for p in (source, original, clone)):
+        raise ValueError("fork or JPEG data changed")
+    return {"keeperForkBytes":len(extra), "destinationForkBytes":replacement["resourceForkBytes"],
+            "replacementPrivateBytes":replacement["private"]}
 
 
 def probe(scratch):
@@ -79,6 +110,7 @@ def probe(scratch):
         if keeper.read_bytes() != data or archive.read_bytes() == data or not edited or not 0 < edited["privateBytes"] <= SIZE:
             raise ValueError("independent edit unverified")
         return {"scope": "disposable-synthetic-files", "datesMatched": 5, "finderTagsMatched": True,
+                "extraKeeperFork":probe_keeper_fork(lib,Path(directory)),
                 "provenanceChanged": provenance_changed, "originalPrivateBytes": original_allocation["privateBytes"],
                 "replacementPrivateBytes": shared["privateBytes"], "privateBytesAfterEdit": edited["privateBytes"]}
 

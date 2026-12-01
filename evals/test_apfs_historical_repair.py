@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from apfs_historical_repair import assess, DECISION, PROVENANCE
+from apfs_historical_repair import assess, DECISION, PROVENANCE, preserved_keeper_fork
 
 
 def digest(text):
@@ -16,6 +16,25 @@ def digest(text):
 
 
 class HistoricalRepair(unittest.TestCase):
+    def test_extra_keeper_fork_is_verified_without_adding_it_to_a_forkless_target(self):
+        key = "com.apple.ResourceFork"
+        source = dict(device=7, inode=11, cloneID=123, changeTimeNs=55,
+                      resourceForkBytes=32, xattrs={key:digest("original fork")})
+        old = dict(device=7, inode=12, resourceForkBytes=0, xattrs={})
+        new = dict(old, inode=13, cloneID=123, private=0)
+        preserved_keeper_fork(source, source, old, new)
+        for current, earlier, fresh in [
+            (dict(source, xattrs={key:digest("edited")}), old, new),
+            (dict(source, resourceForkBytes=31), old, new),
+            (dict(source, inode=20), old, new),
+            (source, dict(old,xattrs={key:digest("historical")}), new),
+            (source, old, dict(new,resourceForkBytes=1)),
+            (source, old, dict(new,inode=old["inode"])),
+            (source, old, dict(new,private=4096)),
+        ]:
+            with self.assertRaises(ValueError):
+                preserved_keeper_fork(source, current, earlier, fresh)
+
     def setUp(self):
         source = dict(device=7, inode=10, links=1, cloneID=10, private=4096, allocated=4096,
                       resourceForkBytes=0, dataBytes=4000, birth=100, modified=120, added=101,
@@ -146,6 +165,7 @@ class HistoricalRepair(unittest.TestCase):
         for name in sources:
             self.assertEqual(hashlib.sha256((folder / name).read_bytes()).hexdigest(), report["sourceSha256"][name])
         self.assertTrue(report["finderTagsMatched"])
+        self.assertEqual(report["extraKeeperFork"],dict(keeperForkBytes=16*1024,destinationForkBytes=0,replacementPrivateBytes=0))
         self.assertEqual((report["datesMatched"], report["replacementPrivateBytes"]), (5, 0))
         self.assertLess(0, report["privateBytesAfterEdit"])
         self.assertLess(report["privateBytesAfterEdit"], report["originalPrivateBytes"])
