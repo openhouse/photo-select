@@ -64,3 +64,5 @@ An archive can outlive the particular working file used to make it. Preserve its
 A numbered integration round can be an output of one selection and an input to the next. Verify the producing round and the rounds that read those photos while the displaced originals remain recoverable. Photo Select can read historical inventories through temporary APFS clones so verification preserves the source photos’ access dates. [Integration round acceptance criteria](../specs/apfs-clone-materialization.md#numbered-integration-rounds)
 
 The closing survey discovers late arrivals and renames after the work queues drain and binds the outcome of each current path to a volume event cutoff. [Closing acceptance criteria](../specs/apfs-clone-materialization.md#closing-the-volume-survey)
+
+A filtered source mirror can have the same directory name as a Photo Select level archive. Its saved producer inventory and consuming round determine how to reopen it. Preserve any original file ID explicitly referenced by the producer. [Filtered integration source mirrors](../specs/apfs-clone-materialization.md#filtered-integration-source-mirrors)
