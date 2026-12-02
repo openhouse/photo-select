@@ -41,6 +41,17 @@ def shares_with_keeper(target, keeper, target_group, keeper_group, private, link
             and type(private) is int and private == 0 and type(links) is int and links == 1)
 
 
+def private_curation_route(folder, documented_runs):
+    """A managed Photo Select image can have a separately verified repair workflow."""
+    parts = folder.split("/")
+    if len(parts) < 4 or parts[:2] != [".photo-select", "runs"] or parts[3] != "images":
+        return None
+    if parts[2] in documented_runs and (len(parts) == 4 or
+            len(parts) == 5 and parts[4] in ("_keep", "_level-001")):
+        return "documented private workflow"
+    return "needs workflow evidence"
+
+
 def decision(proof, counts):
     allowed = {"sharing", "different", "protected", "held", "pending"}
     if counts.keys() - allowed or any(type(n) is not int or n < 0 for n in counts.values()):

@@ -1,6 +1,6 @@
 import unittest
 
-from apfs_closing_survey import decision, differences, shares_with_keeper, verify_report
+from apfs_closing_survey import decision, differences, private_curation_route, shares_with_keeper, verify_report
 
 
 class ClosingSurvey(unittest.TestCase):
@@ -44,6 +44,15 @@ class ClosingSurvey(unittest.TestCase):
         self.assertEqual(decision(dict(self.proof, gaps=1), self.counts), "accounted with exceptions")
         self.assertEqual(decision(self.proof, {"protected": 1}), "verified through cutoff")
         self.assertEqual(decision(self.proof, {"different": 1}), "verified through cutoff")
+
+    def test_known_managed_workflow_returns_to_preflight(self):
+        documented = {"run-example"}
+        root = ".photo-select/runs/run-example/images"
+        for folder in (root, root + "/_keep", root + "/_level-001"):
+            self.assertEqual(private_curation_route(folder, documented), "documented private workflow")
+        for folder in (root + "/_aside", root + "/_keep/_keep", ".photo-select/runs/run-new/images"):
+            self.assertEqual(private_curation_route(folder, documented), "needs workflow evidence")
+        self.assertIsNone(private_curation_route("backup/unrelated", documented))
 
     def test_report_cannot_promote_pending_paths_to_verified(self):
         report = dict(proof=self.proof, counts={"pending": 1}, decision="work remains")
