@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { appendFile, mkdir, rename, writeFile, rm } from "node:fs/promises";
 import readline from "node:readline";
@@ -37,7 +38,8 @@ export class Manifest {
       if (!line) continue;
       const rec = lineToRecord(line);
       if (rec && rec.rel) {
-        this.map.set(rec.rel, { size: rec.size, mtimeMs: rec.mtimeMs });
+        const {rel, ...fingerprint} = rec;
+        this.map.set(rel, fingerprint);
       }
     }
   }
@@ -54,7 +56,8 @@ export class Manifest {
 
   set(rel, fp) {
     if (!rel) return;
-    this.map.set(rel, { size: fp.size, mtimeMs: fp.mtimeMs });
+    if (JSON.stringify(this.map.get(rel)) === JSON.stringify(fp)) return;
+    this.map.set(rel, fp);
     this._buffer.push(JSON.stringify({ rel, ...fp }) + "\n");
   }
 
@@ -68,7 +71,7 @@ export class Manifest {
   async writeSnapshot(target = ".manifest.json") {
     await mkdir(this.root, { recursive: true });
     const out = path.join(this.root, target);
-    const tmp = `${out}.tmp`;
+    const tmp = `${out}.${randomUUID()}.tmp`;
     const payload = Object.fromEntries(this.map.entries());
     await writeFile(tmp, JSON.stringify(payload, null, 2));
     await rename(tmp, out);

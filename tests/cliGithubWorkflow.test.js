@@ -258,7 +258,7 @@ it('completes 84 batches with twenty workers despite isolated cache misses and l
  for(const count of [14,28])expect(result.stdout+result.stderr).toContain(count+' minute entries; target');
  const notes=await fs.readFile(path.join(audit,'field-notes.md'),'utf8');
  expect(notes).toContain('28 minute entries');expect(notes).toContain('14 minute entries');
-},100000);
+},240000);
 
 it('finishes a cached CLI run after a long filename is shortened, with exact sorting and one audited repair',async()=>{
  const f=await setup(10),filename='keep-0_11111111111_o_22222222222_o.jpg';

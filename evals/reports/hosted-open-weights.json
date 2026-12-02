@@ -1,0 +1,285 @@
+{
+  "schemaVersion": 1,
+  "scope": "offline-hosted-provider-runtime-graph-and-cost-contract",
+  "status": "passed",
+  "inputSha256": {
+    ".env.example": "b1e357d257c82e94394f391bb9c3a50ba3d521a1cd69f580894c1e8b08bc229b",
+    "AGENTS.md": "4191930343fcddbaa1b8c7557cc72ae2ef1be26268d1e197c41529d9f0f15a4c",
+    "README.md": "0b608dd9997132c88fa2b49062115bcd5893adf19b26b012799ef4925350cd75",
+    "docs/rfcs/0013-hosted-open-weights.md": "0b8380edc5de15aa55b7b8678da9819fbda40de584032cae26c4f7c0fcfa380b",
+    "docs/rfcs/0014-xiaomi-batch.md": "6dbbf094037226ab6f3c017870378097876cb704fe7d1e335fd57d5e081297e0",
+    "docs/rfcs/0015-apfs-clone-materialization.md": "27af31f7d99a93da8ae823b810ebc81960046f88c144f5af4198274c823b19e4",
+    "evals/hosted-open-weights.json": "c45e1da58a7b3f7a38aad703b88c79c290effd64e389c443453c00ddd373a075",
+    "evals/reports/xiaomi-direct-compatibility-pilot-2026-10-26.json": "402d892a8e45af9e9a29e358ccd878565a84cd50ebfe4440746c440025a260d7",
+    "evals/xiaomi-open-weights.json": "a93e5e36822f609f75784405118177888924443a6a4a7599b7772f88ffa8ce94",
+    "package-lock.json": "df416a656c649d27253902014c35586c00da38c3a71e8d086dfce040eb37bfaa",
+    "package.json": "7a50afb2c3855746f6490e38beac15ad081aae5cba4d000c786eb23677414b7b",
+    "prompts/default_prompt.hbs": "023f46922a720fa796b504bb682562fb5788457d0ebf2fac125f83a9f57963f2",
+    "prompts/default_prompt.txt": "6f0f19a16928c8297dc86edb6021cf5fabb6dd1c0a00b2b9c669bc46630b581b",
+    "prompts/default_prompt_olympia.txt": "eae668be8281a775e39cacf992d5098e922d8753fbdfdbf4b01bac73d6fb7134",
+    "prompts/github_prompt.hbs": "96268c149a6773fa44b6675bed8a1b254275c0f4ad749387f34ce81b2c3350d5",
+    "prompts/knowledge_prompt.hbs": "8d53b86c6d2818385736f167048546497c292d299ee8312a9ff14bc0036495b6",
+    "scripts/eval-hosted-open-weights.mjs": "0be241dd271e430af0efc13373cfaf822b56f2684ea89af0bbd7a72f74e51a4c",
+    "src/archive/ensureArchiveLevel.js": "b31c2ec460384155299c8f20af400bb16333d97e98c5d2e5e481b1d9a64fc6e5",
+    "src/archive/ensureClone.js": "1379af0c97d5d21fad6bff728a141d4905330f241342a0d99ace5d17e5fac927",
+    "src/archive/manifest.js": "5c2468722a667ece6152f473f64aeb3ad1e301c3ec0b2d4ef2d1d6b0e7809360",
+    "src/archive/stageTracker.js": "cb50a3afc9ae525fe361155ef24fc8eeea3986148c639233a3b81c8ba419c407",
+    "src/batchContext.js": "b7b8254f2d4afc50f9f96bdf0ea53a43947d040a110e8e6f821b7097dc38b2d2",
+    "src/chatClient.js": "bd5fedfe5277a89a55aaea21c15d81d7b0f31e98682917a16ed611faf058b79e",
+    "src/config.js": "5d906d7038fab7a9204af2e5c754eb1f37a02a6e12f957cba9d32591e5deea9c",
+    "src/core/adaptiveConcurrency.js": "38da270ea2f178199abf262d032353b5c1f41740f97249d44b6f868f574de37d",
+    "src/core/batchAggregation.js": "829b2f8e11566fded17fc4907e01d27b79873a789d1d594040a735fc342224cd",
+    "src/core/contextLinks.js": "eaddaefdfaa5b97975ca3eb1f8c5322cf737cec907c618e74d72e2181890d44d",
+    "src/core/curatorialContext.js": "9a06e0731bee28ab0e7ab47b10299ec7f02c3390a86984483f259410420c8246",
+    "src/core/curatorialPacket.js": "ff9b760c5348cc8a3856afce268d9d86fd4e76b3a7ec8bf151d4003541ab569c",
+    "src/core/deepinfra.js": "61f587ec7394dcaa3b4b4852b982cdeb717385dad0b637b39f2f6be190895d25",
+    "src/core/evaluateLevelOutcome.js": "8fbe15ac3fe8c4342381de01ce5111b3f3f8bcfff8d4ed856643495e47f29987",
+    "src/core/finalizeCurators.js": "0aaca3d97bf479966d6c9c26574e80c74365c235e722b0a04366ceadfc345d07",
+    "src/core/finalizeCurators.js.js": "1062b03ddf9484198e7b99d441d4b24bfdb4d349e189bd73287c45f96f408503",
+    "src/core/githubBatchErrors.js": "0ff73aaf9be5f265922180147eb08460ceb658e8f130fe761044a205e37e7ada",
+    "src/core/githubBridge.js": "d931e98eac7224486f893c0e719b9afd44c62b6c8f866b2cddaaeb71b31e1312",
+    "src/core/githubBrief.js": "39230995b6cd0dc7ad796662085c25c9e498e4d1a016dd1154f2e540de2e76e7",
+    "src/core/githubCuration.js": "fca5e21ba795eab25c330062aaef37667f4e89f76553e16f78617f176eaff399",
+    "src/core/githubPromptCache.js": "917bcee3364b0c32c581385d6cb7e504596d647120c82c4f6874bc1d3260080c",
+    "src/core/githubResponse.js": "da2f787cf27e40bf7286a1d9ce5847c3644e566d30709b4d5ba8401ec642af41",
+    "src/core/hostedConcurrency.js": "15573f64aaf71c9e8fccc767e41ff72d430179a5205f4369f8abde00eb493051",
+    "src/core/hostedJournal.js": "17e05a2eb81b59b9795b328475354ab1c334e0f791fd4b42fecae61b5f3e8806",
+    "src/core/hostedOpenWeights.js": "6901286c8b1c13ca06a748234ca5adfe994ecdb6a471bf1e572a49e1c907918f",
+    "src/core/knowledgeContext.js": "11128a72500f345d0004f3ae9e09c0fcb3ceb1508796ed6405d249ac9bbdb9a5",
+    "src/core/knowledgeLive.js": "a2b8f8f442a5fdfcfa4e0ae0a47a2485bbb8887e9dd0f72a289b37799afd1775",
+    "src/core/parsePositiveInteger.js": "6f84f02fc3a9e1ee2835c614592f867285868effee7b58d316b0dc58d2435ca2",
+    "src/core/planIntegratedSelection.js": "9d4ca541f097f6d572110d8397bf408b600b2f9c2ae928423d1a9772861cddd6",
+    "src/core/planNeedsReviewRetry.js": "0b2fb12c5c86aab449d72616cfbf521efa7198751a9dc16a88d4da663051f3e0",
+    "src/core/promptCaching.js": "9c061faf950a80d9e714b7c6af7b8bd5aa7120c3b0ebb5b931394c309b7cd482",
+    "src/core/providerErrors.js": "e0a845150aa8561d71105589d0ce2bd21b88f52611503c98b67c53517af5e920",
+    "src/core/reconcileDecisionFilenames.js": "3bb359200b3fa6565577b15053300ecdb21bdd9a2bdc871e7c3616c951f62390",
+    "src/core/xiaomi.js": "669cd81a5707ef628406c8c52f31a15a5d78a9c9d11549ed00901c4bb4b50416",
+    "src/effortGuard 2.js": "fdf633e2a8a85068b0641529a03890a03ee5b9896dfdfe1bcf12930a3169d117",
+    "src/effortGuard.js": "dae027923f01abc07256f1e71c75d030815557719d6f5b274ed653073535435b",
+    "src/errorHandler.js": "423c866403036d2b1d2933e0645759dc45fc074ba071679e39d99352c007ad31",
+    "src/fieldNotesWriter.js": "9cc6d96d98f4c1590c20e71c1263c778dd763802f8feba67106901eac9b702cd",
+    "src/formatOverride.js": "945e299669c1e118f8ea015427df0a0305ced5436ae052d185e5dd6e46c85395",
+    "src/fs-clone.js": "fe7053f671808facd0e5f5fa7867a2bd70897d68a0fa04192a277f1ea9b36d15",
+    "src/fsx.js": "d987b47f141dd1fdadde3143b1837a9abec25e787a0833b237c16d104970a383",
+    "src/githubBatch.js": "1a620b919881eb8e4d29f2778a660fe46f4dc9e82a68cebaee703ef091524ae2",
+    "src/githubBridge.js": "d0dcc8b12d1e1bd23c1374cd57fc298240f29f203b5ed545ce2df5a754edb45c",
+    "src/githubCacheScheduler.js": "1ae00842b5a1c839c1b980d510fc8d72d8a3c6439cfa688c338d2b65c9546ec7",
+    "src/githubRun.js": "0a3d7295dded269fbed51c48636c853f1d66d54ac6464c692bc76215812c099b",
+    "src/githubTunnel.js": "c9d139abef39e6b7a058b36dcbf00667d641ce88005f4d8579985a3c72533d6d",
+    "src/hostedRun.js": "03632151724f88e15d892669d52e9ef53b2ea0024071dd074519d29e06e5daaf",
+    "src/imagePreprocessor.js": "875263fff936e3e93f8c8a624b028ca503520c7c2b87f9bc8956c0eb3006b8a4",
+    "src/imageSelector.js": "b179ad7b1bdceee43f7dc7756955e6820d1c026dc3af41f7d3882fffa4543b40",
+    "src/index.js": "50be245dec8073f6af5458457fe44faa02047125735d7a9fe177ae89eeb6307e",
+    "src/knowledgeGithub.js": "c7740f12319c04bc578362608d8ba381b8c74b58d4bc57b0bbe873a85fbdcf16",
+    "src/knowledgeResearch.js": "eb880514fafbcaf171cc3f06c178e2d21e5d0d286a549d3fc1bbce8d76bb6961",
+    "src/knowledgeRun.js": "98042c3c92bb2081a914e3bf19229557c18bfd7515f8bdc749fc30baf114e6b0",
+    "src/lib/people.js": "32e477a167491b982de4b2ed7849c0a4ca69ff10ca220fd4589b24a6bf6147cb",
+    "src/lib/semaphore.js": "2699dd98bff0e5ab81e78a83953d744013ceaa520d3fe81d595623a4fab97933",
+    "src/net 2.js": "3fd434986a6cf974b767f5c8adac99b664587a779118c53411ca00b0b6a8a7f3",
+    "src/net.js": "02c1ecb637f6506865fc767878fdaf7d0a5f6ea48cf52fd5b3c1d9b2ef49d021",
+    "src/orchestrator.js": "77c668851788184eabc746ed1b30f23085623ee86736084f4abf514ada65bfaa",
+    "src/peoplePrefetch.js": "babc17f4846179dfe18a073ac0f6ff668e863e785b0a250cd5cc16a03ebfd501",
+    "src/providers/deepinfra.js": "07359d91b1556f5d5c2c81fd7d9232da9362097ea6acd3ebb2e75ae3d060dc08",
+    "src/providers/github.js": "59ae2b4ca6c55422b928bda126b37a8a9c896a14f91f8c72af4aed02943f1ca8",
+    "src/providers/index.js": "c39cc2fd6a885cf7a6ed13d0bd4cbab3fa23f78f01c873702e343ec545ae5c7d",
+    "src/providers/knowledge.js": "722e1b168229f42a2decc9757b89583ecbbf0de59a6028532d25460c1c628e45",
+    "src/providers/ollama.js": "a912ccee141356710e9ea38328637a476f59ff3c0ef6a71520796a16f5d932a5",
+    "src/providers/openai-batch.js": "792260df07c7c6b0fc5ea964d56b1c3c117e68b0945f81545ca7973ccd1e90fc",
+    "src/providers/openai.js": "f8ed9b4b523527220c1a5caf6de5d75d4041fff244455c296d982878da66fe78",
+    "src/providers/xiaomi.js": "9bb704ba2a1c48ef5ceda59be783b21ed34828c79f3e48fb002b486e5ee8598f",
+    "src/replySchema.js": "f463f99166e48f7cf83a640eaa89a3197c9571947efae53219fcd477570c3ce0",
+    "src/scheduler 2.js": "533dde08650c9f61a0b1d68232fcfc3fa27af33259d3f10cd1f32f169474eef5",
+    "src/scheduler.js": "7d7a20361abfe54a7232646af7847f12da9cc407331c08881a0852024c9180cd",
+    "src/storage/materialize.js": "8bc2178ea3134e1391ed0dff3d6e012ea15f4c20a3beff6bea38585481e67f84",
+    "src/storage/native.js": "8e300be6829da6d650f851c4037f064173235853fcb9e7cc0b5ba769fa7cb216",
+    "src/templates.js": "14d7ed5d83a8f145be8e8e3458a92760d5c849934e8421433b6831bbb93b259f",
+    "src/tokenEstimate 2.js": "261ac538d29e8db071e086f62d4b9217556e06026fda04669fa292eeed54015a",
+    "src/tokenEstimate.js": "db4baa104138a6b57480a267172d0f78a67c250534f8f2d2c9053e501448d395",
+    "tests/deepinfraCli.test.js": "935c76748a307fc1a5c4523009b16d3a57d78d3a44de8b4646432e3993302df8",
+    "tests/deepinfraErrors.test.js": "33528a23ca34230c874962510118876ec16fc65ab313633b899767ba26f6ac8b",
+    "tests/deepinfraProvider.test.js": "2a681444ae47a9475e24567669f7bdc024218a0d21d857559ab0015c9fe46fbc",
+    "tests/deepinfraWorkflow.test.js": "6e9123bd1a71a72ba1bbd25aea90f2f83f0ce0cdcd711f74d98f191e3cf40cf5",
+    "tests/hostedConcurrency.test.js": "acb0daaec588ffabb4660be21132959c720f350682ed14510f77686110944cf8",
+    "tests/hostedEvalRunner.test.js": "7289d9053e7a4eb38f829dde17883a50b9c62b37fd943ff763439dd143fc14dc",
+    "tests/hostedOpenWeights.test.js": "0157461f95bfc764eb0040cf7880ec16020f3988e13aeaaf90fa7796c4ea12d3",
+    "tests/hostedRun.test.js": "b2a94e4f1d58a956a7d61408fb017d8784af6d2817828a558d036aebc166f11a",
+    "tests/xiaomiCli.test.js": "475a1e6bd3bd3d6661aa366bf6bbadb288cb811a72fc4b9501afb24805e4755b",
+    "tests/xiaomiLauncher.test.js": "cabecbdd8d934bcb142c7866b909fbd6273a7cbfa1469a4893a586ddb58e6a9d",
+    "tests/xiaomiParallelLauncher.test.js": "642d691cbd9e65419c46e47ca173ad132c93b273017bada0a8cc6cbc1152d502",
+    "tests/xiaomiProvider.test.js": "c28f5d1a0b1782c32ffe74386690578d54330a446ab83ae8706d3f4ff388e369",
+    "tests/xiaomiWorkflow.test.js": "e7b392b7548f7d8108087073670b13bccf8b0218de25e7217d0010cc83507362",
+    "wiki/apfs-clone-verification.md": "d6b4ed1ad6749125924a70fcee8ef0cf33bf8301959f423a4da4268d81048c00",
+    "wiki/graph.json": "618285d0b04a2a10d3970b2a3413592922647dea6ab76119f2f19cb3372e74ae",
+    "wiki/hosted-open-weights.md": "5604198756590032da36f387ca8ffa56e31366a52c4fc13312933f670ab31fd9",
+    "wiki/index.md": "7653c154931b92034e6f306595e12f209c8d813a7db1efc6aac5eddc8cc25569",
+    "wiki/xiaomi-batch.md": "3f01654fa618cf521bb2735bce721e2e5b8cf0817b5e03d5571782612cc5eca1"
+  },
+  "graph": {
+    "nodes": 38,
+    "edges": 46
+  },
+  "tests": {
+    "passed": 330,
+    "failed": 0,
+    "skipped": 0
+  },
+  "stage": "proposed",
+  "implementation": {
+    "status": "implemented",
+    "verification": "mock-tested",
+    "liveAcceptance": "pending"
+  },
+  "ready": false,
+  "modelRequests": 0,
+  "sourceAccess": false,
+  "xiaomi": {
+    "provider": "xiaomi",
+    "model": "mimo-v2.6-pro",
+    "implementation": {
+      "status": "implemented",
+      "verification": "mock-tested",
+      "liveAcceptance": "pending"
+    },
+    "maxImages": 10,
+    "responseMode": "json_object",
+    "concurrency": {
+      "minWorkers": 1,
+      "maxWorkers": 50,
+      "sharedRequestPool": true,
+      "phases": [
+        "triage",
+        "repair",
+        "actII"
+      ],
+      "adaptiveGrowthAfterValid": 2,
+      "fieldNotesSessions": "serial",
+      "fatalHold": "stop-queued-finish-active-receipts",
+      "transportRetries": 0,
+      "verifiedHostConcurrency": null
+    },
+    "ready": false,
+    "historicalPilot": {
+      "path": "evals/reports/xiaomi-direct-compatibility-pilot-2026-10-26.json",
+      "sha256": "402d892a8e45af9e9a29e358ccd878565a84cd50ebfe4440746c440025a260d7"
+    }
+  },
+  "syntheticContractChecks": [
+    {
+      "file": "tests/deepinfraCli.test.js",
+      "passed": 24,
+      "jsonAndRepairCases": []
+    },
+    {
+      "file": "tests/deepinfraErrors.test.js",
+      "passed": 6,
+      "jsonAndRepairCases": []
+    },
+    {
+      "file": "tests/deepinfraProvider.test.js",
+      "passed": 47,
+      "jsonAndRepairCases": [
+        " DeepInfra submission and resumable holds repairs a malformed JSON reply once with frozen images, roster and targeted diagnostics",
+        " DeepInfra submission and resumable holds emits a terminal repair suggestion and never retries the held result on restart",
+        " DeepInfra submission and resumable holds holds ambiguous truncation without automatic submission",
+        " DeepInfra submission and resumable holds bounds repeated definite rate-limit rejections without a repair attempt",
+        " DeepInfra submission and resumable holds holds a valid JSON contract failure then preserves all valid minutes after its single repair"
+      ]
+    },
+    {
+      "file": "tests/deepinfraWorkflow.test.js",
+      "passed": 16,
+      "jsonAndRepairCases": [
+        " hosted workflow isolation and safe stopping does not run the generic decisions-only paid repair after a hosted validation failure"
+      ]
+    },
+    {
+      "file": "tests/hostedConcurrency.test.js",
+      "passed": 15,
+      "jsonAndRepairCases": []
+    },
+    {
+      "file": "tests/hostedEvalRunner.test.js",
+      "passed": 3,
+      "jsonAndRepairCases": []
+    },
+    {
+      "file": "tests/hostedOpenWeights.test.js",
+      "passed": 103,
+      "jsonAndRepairCases": []
+    },
+    {
+      "file": "tests/hostedRun.test.js",
+      "passed": 12,
+      "jsonAndRepairCases": []
+    },
+    {
+      "file": "tests/xiaomiCli.test.js",
+      "passed": 31,
+      "jsonAndRepairCases": []
+    },
+    {
+      "file": "tests/xiaomiLauncher.test.js",
+      "passed": 6,
+      "jsonAndRepairCases": []
+    },
+    {
+      "file": "tests/xiaomiParallelLauncher.test.js",
+      "passed": 5,
+      "jsonAndRepairCases": []
+    },
+    {
+      "file": "tests/xiaomiProvider.test.js",
+      "passed": 51,
+      "jsonAndRepairCases": [
+        " Xiaomi submission with real durable journal repairs a closing-question failure once and preserves the frozen original messages",
+        " Xiaomi submission with real durable journal repairs mixed minutes/string output with the complete frozen phase schema and root-level decision directions",
+        " Xiaomi submission with real durable journal preserves a billing pause even when the 402 error body is not JSON",
+        " Xiaomi submission with real durable journal holds returned model another-model without repair",
+        " Xiaomi submission with real durable journal holds returned model undefined without repair",
+        " Xiaomi submission with real durable journal holds a truncated reply without repair",
+        " Xiaomi submission with real durable journal rechecks image hashes before a repair rather than submitting changed source bytes",
+        " Xiaomi submission with real durable journal rechecks context/template inputs before the one permitted repair",
+        " Xiaomi submission with real durable journal admits every paid repair through the shared request controller and records capacity provenance"
+      ]
+    },
+    {
+      "file": "tests/xiaomiWorkflow.test.js",
+      "passed": 11,
+      "jsonAndRepairCases": []
+    }
+  ],
+  "json_validity_rate": null,
+  "retry_recovery_rate": null,
+  "visualUsefulness": "unmeasured",
+  "illustrativeCost": {
+    "provider": "deepinfra",
+    "model": "XiaomiMiMo/MiMo-V2.6-Pro",
+    "usage": {
+      "inputTokens": 100000,
+      "cachedInputTokens": 0,
+      "cacheWriteTokens": 0,
+      "outputTokens": 10000,
+      "reasoningTokens": null,
+      "outputIncludesReasoning": true
+    },
+    "usd": 0.0517,
+    "unknown": []
+  },
+  "xiaomiIllustrativeCost": {
+    "provider": "xiaomi",
+    "model": "mimo-v2.6-pro",
+    "usage": {
+      "inputTokens": 100000,
+      "cachedInputTokens": 0,
+      "cacheWriteTokens": 0,
+      "outputTokens": 10000,
+      "reasoningTokens": null,
+      "outputIncludesReasoning": true
+    },
+    "usd": 0.0522,
+    "unknown": []
+  },
+  "actualUsage": null,
+  "actualCostUsd": null,
+  "limitation": "Named synthetic contract checks exercise local runtime behavior. Their pass counts are not model JSON-validity or retry-recovery samples. This offline receipt does not measure live acceptance, cache behavior, visual usefulness or savings; bounded live results are recorded separately."
+}

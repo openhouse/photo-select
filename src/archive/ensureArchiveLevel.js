@@ -1,4 +1,4 @@
-import { writeFile, mkdir } from "node:fs/promises";
+import { writeFile, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { ensureClone } from "./ensureClone.js";
 import { Manifest } from "./manifest.js";
@@ -34,9 +34,9 @@ export async function ensureArchiveLevel({
 }) {
   const concurrency = computeConcurrency({ cliValue: stageConcurrency });
   if (!didLogStrategy) {
-    const apfs = process.platform === "darwin" ? "yes" : "no";
+
     console.log(
-      `staging: mode=clone-if-missing stage_concurrency=${concurrency} apfs_clone=${apfs}`
+      `staging: mode=clone-if-missing stage_concurrency=${concurrency}`
     );
     didLogStrategy = true;
   }
@@ -47,19 +47,11 @@ export async function ensureArchiveLevel({
   const manifest = new Manifest(levelDir);
   const tracker = new StageTracker(levelDir);
 
-  if (forceRebuild) {
-    await tracker.reset();
-    manifest.clear();
-    await manifest.removeFiles();
-  } else {
-    // Even when .ok exists, load the append-only tracker/manifest before
-    // deciding what to skip.  A level archive can be complete for the files
-    // seen in an earlier pass while still needing to accept late arrivals.
-    await manifest.load();
-    await tracker.load();
-  }
+  // Previous completion markers and v1 name/mtime records cannot establish
+  // the identity or sharing of the files present on this run.
+  await Promise.all([manifest.load(), tracker.load()]);
+  await rm(tracker.okFile, {force: true});
 
-  const skipSet = new Set(tracker.completed);
   const counters = { created: 0, refreshed: 0, skipped: 0, errors: 0 };
   const failedFiles = [];
   const queue = new SimpleSemaphore(concurrency);
@@ -69,7 +61,7 @@ export async function ensureArchiveLevel({
 
   const levelName = path.basename(levelDir);
   if (verbose) {
-    const remaining = Math.max(files.length - skipSet.size, 0);
+    const remaining = files.length;
     console.log(
       `${levelName} resume: cloned=${tracker.counters.cloned} copied=${tracker.counters.copied} skipped=${tracker.counters.skipped} failed=${tracker.counters.failed} remaining=${remaining}`
     );
@@ -77,29 +69,12 @@ export async function ensureArchiveLevel({
 
   const tasks = files.map(async (src) => {
     const dest = path.join(levelDir, path.basename(src));
-    const rel = path.relative(levelDir, dest);
     tracker.incrementQueued();
-
-    if (update && !forceRebuild && skipSet.has(rel)) {
-      counters.skipped++;
-      tracker.recordSkip();
-      processed++;
-      if (processed % DEFAULT_PROGRESS_INTERVAL === 0 && verbose) {
-        console.log(
-          `archive progress: level=${levelName} processed=${processed}/${files.length}`
-        );
-      }
-      if (processed - flushed >= 250) {
-        flushed = processed;
-        await tracker.updateRunFile();
-      }
-      return;
-    }
 
     await queue.run(async () => {
       try {
-        const outcome = await ensureClone(src, dest, {
-          manifest: update ? manifest : undefined,
+        await ensureClone(src, dest, {
+          manifest,
           root: levelDir,
           update,
           force: forceRebuild || !update,
@@ -110,7 +85,8 @@ export async function ensureArchiveLevel({
                 src,
                 dest,
                 status: "created",
-                mode: info?.mode === "copy" ? "copy" : "clone",
+                mode: info.mode,
+                receipt: info.receipt,
               });
             },
             refreshed: (_, info) => {
@@ -119,7 +95,8 @@ export async function ensureArchiveLevel({
                 src,
                 dest,
                 status: "refreshed",
-                mode: info?.mode === "copy" ? "copy" : "clone",
+                mode: info.mode,
+                receipt: info.receipt,
               });
             },
             skipped: () => {
@@ -128,9 +105,6 @@ export async function ensureArchiveLevel({
             },
           },
         });
-        if (outcome === "skipped") {
-          skipSet.add(rel);
-        }
       } catch (err) {
         counters.errors++;
         tracker.recordFailure();
@@ -147,7 +121,7 @@ export async function ensureArchiveLevel({
         }
         if (processed - flushed >= 250) {
           flushed = processed;
-          await Promise.all([tracker.flush(), manifest.flush(), tracker.updateRunFile()]);
+          await tracker.updateRunFile();
         }
       }
     });

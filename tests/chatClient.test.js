@@ -48,24 +48,35 @@ let parseReply,
   buildPhotoSelectSchema,
   schemaForBatch,
   useResponses;
+let cacheWorkspace;
+let replyCache;
 beforeAll(async () => {
+  cacheWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), 'ps-chat-client-'));
+  replyCache = path.join(cacheWorkspace, '.cache');
   process.env.OPENAI_API_KEY = 'test-key';
   global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ data: [] }) }));
-  ({
-    parseReply,
-    buildMessages,
-    buildInput,
-    chatCompletion,
-    curatorsFromTags,
-    cacheKey,
-    buildPhotoSelectSchema,
-    schemaForBatch,
-    useResponses,
-  } = await import('../src/chatClient.js'));
+  // Both reply and image caches resolve their working directory at module load.
+  const cwd = vi.spyOn(process, 'cwd').mockReturnValue(cacheWorkspace);
+  try {
+    ({
+      parseReply,
+      buildMessages,
+      buildInput,
+      chatCompletion,
+      curatorsFromTags,
+      cacheKey,
+      buildPhotoSelectSchema,
+      schemaForBatch,
+      useResponses,
+    } = await import('../src/chatClient.js'));
+  } finally {
+    cwd.mockRestore();
+  }
 });
 
-afterAll(() => {
+afterAll(async () => {
   global.fetch = undefined;
+  if (cacheWorkspace) await fs.rm(cacheWorkspace, { recursive: true, force: true });
 });
 
 const files = [
@@ -637,7 +648,7 @@ describe("useResponses", () => {
 
 describe("cache guards", () => {
   beforeEach(async () => {
-    await fs.rm('.cache', { recursive: true, force: true });
+    await fs.rm(replyCache, { recursive: true, force: true });
     responsesSpy.mockReset();
   });
 
@@ -651,15 +662,15 @@ describe("cache guards", () => {
       model: "gpt-5",
       cache: true,
     });
-    const files = await fs.readdir('.cache').catch(() => []);
+    const files = await fs.readdir(replyCache).catch(() => []);
     expect(files.length).toBe(0);
   });
 
   it("evicts zero-decision cache entries", async () => {
     const key = await cacheKey({ prompt: "p", images: [], model: "gpt-5" });
-    await fs.mkdir('.cache', { recursive: true });
+    await fs.mkdir(replyCache, { recursive: true });
     await fs.writeFile(
-      path.join('.cache', `${key}.txt`),
+      path.join(replyCache, `${key}.txt`),
       JSON.stringify({ minutes: [], decisions: [] }),
       'utf8'
     );

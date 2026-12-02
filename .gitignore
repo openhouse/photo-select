@@ -6,3 +6,6 @@
 
 # Runtime replies and image derivatives stay outside source control
 /.cache/
+
+# Local Python evaluator bytecode
+/evals/__pycache__/

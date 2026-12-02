@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "scope": "offline-contract-and-implementation",
   "candidate": {
-    "sha256": "4af48c1259573d6be90e226896b87e95f1e7769e526775aae71f75a8381e7b21",
-    "files": 200
+    "sha256": "c1962ab8f0cda691b49cc9488c12c0062667989a22fa5f25c6f9fc8bbaf179fa",
+    "files": 265
   },
   "behaviorPreservation": {
     "status": "passed",
@@ -28,7 +28,7 @@
     "status": "pending",
     "evidence": "evals/probes/2026-09-11-github-minutes-cache.json"
   },
-  "passed": 472,
+  "passed": 473,
   "failed": 0,
   "skipped": 0,
   "sourceAccess": false,
