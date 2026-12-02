@@ -98,6 +98,14 @@ Use the volume UUID, device, file ID, data length, modification time and change 
 
 Record the volume's event-journal identity and cursor. A changed folder triggers a fresh listing and comparison of its file generations, including edits made under an existing name. A dropped event, changed journal or unavailable history requires a new walk. Retain unresolved gaps in the coverage report. Periodic full walks also discover changes outside an incremental observation window.
 
+### Closing the volume survey
+
+After the repair queues drain, start an independent walk with the volume event stream attached. Pin the producer index and the complete keeper roster. Revisit directories changed during the walk and account for their descendants, including removed or renamed trees. Record the volume, journal and event cutoff. Retry a dropped window with a fresh census. A changed keeper or producer control requires a fresh binding before an affected path can close.
+
+Compare the new roster with previous results by full relative path and file generation. Enroll each new or changed eligible generation through its ordinary repair workflow and retain prior receipts. A removal belongs to the historical record. For every current exact match reported as sharing, reopen the target and its bound keeper and obtain separate file IDs, the same positive native clone ID and zero private target payload. Compare the complete ordered outcome roster to the independently enumerated roster.
+
+Run the survey again after further repairs. An empty worker queue alone leaves the audit open. Report outstanding work, explicit scope exclusions, unreadable locations and ambiguous editions separately. A clean volume-wide result requires a continuous cutoff, current keepers, equal path-and-generation rosters, and zero pending or unresolved entries. A pass that made no further progress retains the outstanding paths and their reasons in the private report. [Closing survey evaluator](../../evals/apfs_closing_survey.py)
+
 An existing rendition tag on the same observed generation can distinguish two byte-identical library editions. Verify its asset, resource and full digest against the producer index and the photo. A current album copy must agree with the album's selected edition.
 
 An earlier rendering of the same asset can remain at an album or Export All path. Record the current album metadata digest, the selected resource and the one exact stored edition of that asset. Confirm both producer records and their different full-content digests. Register the historical file under a retained role and reopen it through Photo Filter’s retained-edition reader. Ordinary export must preserve the occupied path during a refresh. Missing membership or an ambiguous version remains a distinct coverage result.
