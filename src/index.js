@@ -78,6 +78,7 @@ program
     "Reasoning effort (minimal|low|medium|high|xhigh|auto)",
     process.env.PHOTO_SELECT_REASONING_EFFORT
   )
+  .option("--preflight", "Check local OpenAI Batch inputs and costs without submitting or moving images")
   .option("--no-recurse", "Process a single directory only")
   .option(
     "--target-level-size <n>",
@@ -338,7 +339,7 @@ if (!finalModel) {
 
 let finalReasoningEffort = reasoningEffort?.toLowerCase();
 if (!finalReasoningEffort) {
-  finalReasoningEffort = hostedSpec ? 'auto' : /^gpt-5/.test(finalModel) ? 'low' : 'minimal';
+  finalReasoningEffort = hostedSpec ? 'auto' : /^gpt-5/.test(finalModel) || (provider === 'openai-batch' && /^gpt-6/.test(finalModel)) ? 'low' : 'minimal';
 }
 if (hostedSpec) {
   const configuration = await import(hostedSpec.module);
@@ -352,6 +353,24 @@ process.env.PHOTO_SELECT_USER_EFFORT = finalReasoningEffort;
 (async () => {
   let liveRun;
   try {
+    if (program.opts().preflight && (provider !== 'openai-batch' || privateEnabled)) {
+      program.error('--preflight requires local openai-batch.');
+    }
+    let batchContext;
+    if (provider === 'openai-batch' && !privateEnabled) {
+      const { checkBatchModel } = await import('./core/openaiProfiles.js');
+      const profile = checkBatchModel(finalModel, finalReasoningEffort);
+      if (program.opts().preflight || profile?.transport === 'batch') {
+        const { previewBatch } = await import('./providers/openai-batch.js');
+        batchContext = contextPath ? await readFile(path.resolve(contextPath), 'utf8') : '';
+        if (contextPath && !batchContext.trim()) program.error('Empty context file.');
+        const plan = await previewBatch({dir:path.resolve(dir), promptPath, contextText:batchContext,
+          curators, workers, batchSize:Number(process.env.PHOTO_SELECT_BATCH_SIZE),
+          model:finalModel, reasoningEffort:finalReasoningEffort, verbosity});
+        console.log(JSON.stringify(plan));
+        if (program.opts().preflight) return;
+      }
+    }
     if (privateEnabled) {
       const { reuseRepositoryEnvironment } = await import('./knowledgeRun.js');
       await reuseRepositoryEnvironment();
@@ -408,6 +427,7 @@ process.env.PHOTO_SELECT_USER_EFFORT = finalReasoningEffort;
       console.log(`${provider}: private audit saved in ${journal.root}`);
     }
     const driver = liveRun?.provider || await getProvider(provider, { journal, requestController });
+    if (batchContext !== undefined) driver.contextText = batchContext;
     await triageDirectory({
       dir: absDir,
       promptPath,

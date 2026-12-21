@@ -1,4 +1,10 @@
 import { OpenAI } from 'openai';
+import { queuedResponses, resumeOrder } from './openaiQueue.js';
+import { openAIProfile, checkBatchModel, verifiedRead, prefixEstimate } from '../core/openaiProfiles.js';
+import { countGithubTextTokens } from '../core/githubBrief.js';
+import { sha256, CURATORS } from '../core/knowledgeLive.js';
+import { buildPrompt } from '../templates.js';
+import { listImages } from '../imageSelector.js';
 import { mkdir, writeFile, appendFile, readFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { AsyncResource } from 'node:async_hooks';
@@ -40,7 +46,7 @@ const FALLBACK_ENDPOINT = '/v1/chat/completions';
 const FLEX_SERVICE_TIER = 'flex';
 const FLEX_TIMEOUT_MS = Number(process.env.PHOTO_SELECT_FLEX_TIMEOUT_MS || 15 * 60 * 1000);
 
-const TERMINAL_FAILURE = new Set(['failed', 'expired', 'canceled']);
+const TERMINAL_FAILURE = new Set(['failed', 'expired', 'cancelled', 'canceled']);
 const ALLOWED_REASONING_EFFORT = new Set(['auto', 'minimal', 'low', 'medium', 'high', 'xhigh']);
 
 const MAX_SAFE_ID_LENGTH = 200;
@@ -281,6 +287,9 @@ async function streamToText(resp) {
 
 export default class OpenAIBatchProvider {
   name = 'openai-batch';
+  queuedBatch = model => openAIProfile(model)?.transport === 'batch';
+  resumeOrder = resumeOrder;
+  seeded = new Set();
   supportsAsync = true;
   supportsDeferredPreparation = true;
 
@@ -326,6 +335,8 @@ export default class OpenAIBatchProvider {
       model = 'gpt-5',
       reasoningEffort,
     } = options;
+    checkBatchModel(model, reasoningEffort);
+    if (this.queuedBatch(model) && this.completionWindow !== '24h') throw Error('Batch requires a 24h window.');
     if (!levelDir) throw new Error('levelDir is required for openai-batch provider');
     if (reasoningEffort && !ALLOWED_REASONING_EFFORT.has(reasoningEffort)) {
       throw new Error(`invalid reasoningEffort: ${reasoningEffort}`);
@@ -358,8 +369,9 @@ export default class OpenAIBatchProvider {
       ) {
         throw new Error(`invalid reasoningEffort: ${preparedReasoningEffort}`);
       }
+      checkBatchModel(model, preparedReasoningEffort);
       const dirs = await ensureDirs(levelDir);
-      const responsesRequest = await this.#buildResponsesRequest({
+      const responsesRequest = await this.buildResponsesRequest({
         prompt,
         promptCachePrefix,
         images,
@@ -372,7 +384,7 @@ export default class OpenAIBatchProvider {
         baseCuratorCount,
         dynamicCuratorCount,
       });
-      const customId = computeCustomId({
+      const requestId = computeCustomId({
         levelDir,
         prompt,
         model,
@@ -383,6 +395,7 @@ export default class OpenAIBatchProvider {
         reasoningEffort: preparedReasoningEffort,
         verbosity,
       });
+      const customId = this.queuedBatch(model) ? 'ps-' + sha256(requestId).slice(0,48) : requestId;
       return {
         dirs,
         customId,
@@ -417,16 +430,19 @@ export default class OpenAIBatchProvider {
       group.items.push({ ...item, resolve, reject });
       if (!group.timer) {
         group.timer = setTimeout(() => {
-          void this.#flushSubmissionGroup(groupKey);
+          this.pendingSubmissionGroups.delete(groupKey);
+          const flush = () => this.#flushSubmissionGroup(group);
+          this.flushing = (this.flushing || Promise.resolve()).then(flush);
         }, this.aggregationWindowMs);
       }
     });
   }
 
-  async #flushSubmissionGroup(groupKey) {
-    const group = this.pendingSubmissionGroups.get(groupKey);
-    if (!group) return;
-    this.pendingSubmissionGroups.delete(groupKey);
+  async #flushSubmissionGroup(group) {
+    if (this.held) {
+      for (const item of group.items) item.reject(this.held);
+      return;
+    }
     let items = [];
     const completedHandles = new Map();
     const resolved = new Set();
@@ -450,10 +466,12 @@ export default class OpenAIBatchProvider {
             reject: queued.reject,
           };
         } catch (err) {
+          if (this.queuedBatch(queued.model)) group.error ??= err;
           queued.reject(err);
           return null;
         }
       }))).filter(Boolean);
+      if (group.error) throw group.error;
       if (items.length === 0) return;
       const partitionable = items.map((item) => ({
         ...item,
@@ -468,10 +486,17 @@ export default class OpenAIBatchProvider {
           body: item.responsesRequest.body,
         }) + '\n',
       }));
-      const plan = planCacheSeededBatches(partitionable, {
-        maxRequests: this.maxBatchRequests,
-        maxBytes: this.maxBatchInputBytes,
-      });
+      const limits = { maxRequests:this.maxBatchRequests, maxBytes:this.maxBatchInputBytes };
+      const plan = planCacheSeededBatches(partitionable, limits);
+      if (this.queuedBatch(items[0].model)) {
+        const handles = await queuedResponses(partitionable, {
+          limits, ledger:appendLedger, seeded:this.seeded,
+          submit:(rows, save) => this.#submitPreparedGroup(rows, save),
+          collect:(rows, id) => this.#collectQueued(rows, id),
+        });
+        handles.forEach(resolveHandle);
+        return;
+      }
       if (!plan.seeded) {
         const handles = [];
         for (const partition of plan.batches) {
@@ -485,11 +510,15 @@ export default class OpenAIBatchProvider {
 
       const seedHandles = await this.#submitPreparedFlexGroup(
         plan.batches[0], 'seed', recordHandle);
+      const seedRequired = plan.batches[0][0].responsesRequest.requiredCachedTokens;
+      if (!verifiedRead(seedHandles[0].completedResult.usage, seedRequired, true)) {
+        throw Object.assign(Error('Flex seed did not verify the prefix.'), {code:'PROMPT_CACHE_SEED_MISS'});
+      }
       const probeHandles = await this.#submitPreparedFlexGroup(
         plan.batches[1], 'probe', recordHandle);
-      if (!promptCacheHitFromUsage(probeHandles[0].completedResult.usage)) {
+      if (!probeHandles[0].adaptiveObservation.cacheHit) {
         const err = new Error(
-          'OpenAI prompt-cache probe completed without reporting cached tokens; reader fanout was stopped'
+          'OpenAI prompt-cache probe did not verify the shared prefix; reader fanout was stopped'
         );
         err.code = 'PROMPT_CACHE_PROBE_MISS';
         err.usage = probeHandles[0].completedResult.usage;
@@ -527,6 +556,7 @@ export default class OpenAIBatchProvider {
       ];
       handles.forEach(resolveHandle);
     } catch (err) {
+      if (this.queuedBatch(group.items[0]?.model) || err.code?.startsWith?.('PROMPT_CACHE_')) this.held = err;
       if (isBillingLimitError(err)) {
         for (const handle of completedHandles.values()) resolveHandle(handle);
       }
@@ -578,6 +608,11 @@ export default class OpenAIBatchProvider {
         throw err;
       }
       const rateLimits = readRateLimitSnapshot(responseHeaders);
+      if (response?.service_tier !== FLEX_SERVICE_TIER) {
+        await appendLedger(item.dirs.base, { event:'tier_mismatch', custom_id:item.customId,
+          actual:response?.service_tier ?? null, usage:response?.usage });
+        throw Object.assign(Error('Flex response tier unverified. Stopping.'), {code:'PROMPT_CACHE_TIER'});
+      }
       const parsed = extractStructured(response, { customId: item.customId });
       const completedAt = new Date().toISOString();
       const ticketPath = path.join(item.dirs.tickets, `${item.safe}.ticket.json`);
@@ -640,7 +675,7 @@ export default class OpenAIBatchProvider {
           usage: response.usage,
         },
         adaptiveObservation: {
-          cacheHit: promptCacheHitFromUsage(response.usage),
+          cacheHit: verifiedRead(response.usage, item.responsesRequest.requiredCachedTokens),
           headers: responseHeaders,
           estimatedTokens: estimatedRateLimitTokens(item),
         },
@@ -677,7 +712,38 @@ export default class OpenAIBatchProvider {
     }, { cacheKey });
   }
 
-  async #submitPreparedGroup(items) {
+  async #collectQueued(rows, batchId) {
+    const handles = rows.map(row => ({
+      provider:this.name, batchId, customId:row.customId, model:row.model, levelDir:row.levelDir,
+      safeId:row.safe, used:row.responsesRequest.used, endpoint:DEFAULT_ENDPOINT,
+      ticketPath:path.join(row.dirs.tickets,row.safe+'.ticket.json'),
+      statusPath:path.join(row.dirs.status,row.safe+'.status.json'),
+      requiredCachedTokens:row.responsesRequest.requiredCachedTokens,
+    }));
+    const saved = path.join(rows[0].dirs.results, batchId + '.jsonl');
+    let text;
+    try { text = await readFile(saved,'utf8'); }
+    catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+      await this.collect(handles[0]);
+      text = await readFile(saved,'utf8');
+    }
+    const lines = new Map();
+    for (const line of text.split(/\r?\n/).filter(Boolean)) {
+      const id = JSON.parse(line).custom_id;
+      if (lines.has(id)) throw Error('Duplicate Batch result ID');
+      lines.set(id,line);
+    }
+    for (const handle of handles) {
+      const parsed = this.#parseOutput(lines.get(handle.customId) || '', handle.customId, handle.model);
+      handle.completedResult = {raw:parsed.text,json:parsed.json,usage:parsed.usage};
+      await this.#updateTicket(handle.ticketPath, { status:'completed',batch_id:batchId,usage:parsed.usage });
+      await writeFile(handle.statusPath, JSON.stringify({id:batchId,status:'completed',usage:parsed.usage}));
+    }
+    return handles;
+  }
+
+  async #submitPreparedGroup(items, saveJob) {
     const first = items[0];
     const groupDigest = crypto
       .createHash('sha256')
@@ -688,7 +754,7 @@ export default class OpenAIBatchProvider {
       first.dirs.inputs,
       items.length === 1 ? `${first.safe}.jsonl` : `batch-${groupDigest}.jsonl`
     );
-    const endpoints = this.enableFallback
+    const endpoints = this.enableFallback && !saveJob
       ? [DEFAULT_ENDPOINT, FALLBACK_ENDPOINT]
       : [DEFAULT_ENDPOINT];
     let batch;
@@ -723,7 +789,7 @@ export default class OpenAIBatchProvider {
         inputFile = await this.client.files.create({
           file: createReadStream(jsonlPath),
           purpose: 'batch',
-        });
+        }, ...(saveJob ? [{maxRetries:0}] : []));
         batch = await this.client.batches.create({
           input_file_id: inputFile.id,
           endpoint,
@@ -734,9 +800,10 @@ export default class OpenAIBatchProvider {
               : `ps-group:${groupDigest}`,
             request_count: String(items.length),
             model: first.model,
-            level: levelKey(first.levelDir),
+            level: saveJob ? sha256(levelKey(first.levelDir)) : levelKey(first.levelDir),
           },
-        });
+        }, ...(saveJob ? [{maxRetries:0}] : []));
+        if (saveJob) await saveJob(batch.id);
         endpointUsed = endpoint;
         break;
       } catch (err) {
@@ -749,7 +816,7 @@ export default class OpenAIBatchProvider {
           ...summary,
         })));
         if (isBillingLimitError(err)) throw err;
-        if (!this.enableFallback || endpoint === FALLBACK_ENDPOINT) throw err;
+        if (saveJob || !this.enableFallback || endpoint === FALLBACK_ENDPOINT) throw err;
       }
     }
 
@@ -863,7 +930,7 @@ export default class OpenAIBatchProvider {
           }
           console.error(`⚠️  Batch ${handle.batchId} completed without output${rootCause ? `: ${rootCause}` : ''}`);
           try {
-            await debugBatch(handle.batchId);
+            if (!this.queuedBatch(handle.model)) await debugBatch(handle.batchId);
           } catch (diagErr) {
             const scope = inferMissingScope(diagErr);
             if (scope) {
@@ -928,7 +995,7 @@ export default class OpenAIBatchProvider {
     }
   }
 
-  async #buildResponsesRequest({ prompt, promptCachePrefix, images, curators, model, minutesMin, minutesMax, reasoningEffort, verbosity, baseCuratorCount = curators.length, dynamicCuratorCount }) {
+  async buildResponsesRequest({ prompt, promptCachePrefix, images, curators, model, minutesMin, minutesMax, reasoningEffort, verbosity, baseCuratorCount = curators.length, dynamicCuratorCount }) {
     const { instructions, input, used } = await this.helpers.buildInput(
       prompt,
       images,
@@ -940,13 +1007,20 @@ export default class OpenAIBatchProvider {
     });
     const effort = reasoningEffort && reasoningEffort !== 'auto' ? reasoningEffort : '';
     const schemaJson = JSON.stringify(schema?.schema || schema || {}, null, 0);
-    const estInputTokens = estimateInputTokens({
-      instructions,
-      schemaJson,
-      imageCount: used.length,
-      imageDetail: 'high',
-      extraText: '',
-    });
+    const profile = openAIProfile(model);
+    const prefix = promptCachePrefix && instructions.startsWith(promptCachePrefix) ? promptCachePrefix : '';
+    if (this.queuedBatch(model) && (used.length !== images.length || (promptCachePrefix && !prefix))) {
+      throw Error('Incomplete image set or changed context. Batch held.');
+    }
+    const prefixTokens = this.#countPrefix(prefix);
+    if (this.queuedBatch(model) && this.contextText && !instructions.includes(this.contextText)) {
+      throw Error('Context changed or omitted before submission.');
+    }
+    const suffix = instructions.slice(prefix.length);
+    const metadata = input.flatMap(m=>Array.isArray(m.content) ? m.content : []).map(p=>p.text || '').join('');
+    const estInputTokens = profile
+      ? prefixTokens + countGithubTextTokens(suffix + schemaJson + metadata) + 4096 * used.length
+      : estimateInputTokens({ instructions, schemaJson, imageCount:used.length, imageDetail:'high' });
     const budget = computeOutputBudget({
       model,
       effort: effort || 'low',
@@ -962,6 +1036,11 @@ export default class OpenAIBatchProvider {
       schemaChars: schemaJson.length,
       verbosity,
     });
+    if (profile && (estInputTokens + budget.details.contextSafetyMargin > profile.maxInput ||
+        !Number.isSafeInteger(budget.maxOutputTokens) || budget.maxOutputTokens < budget.minUseful ||
+        !Number.isFinite(budget.limits.contextWindow) || budget.limits.contextWindow <= 0)) {
+      throw Error('Batch input or output budget exceeds usable model limits. No context was truncated.');
+    }
     if (process.env.PHOTO_SELECT_VERBOSE === '1' || budget.warnings.length) {
       console.log(
         `🧮 output_budget batch model=${model} effort=${budget.inputs.effort} input≈${estInputTokens} minutes=${minutesMin}..${minutesMax} curators=${curators.length} base=${baseCuratorCount} dynamic=${budget.inputs.dynamicCuratorCount} images=${used.length} max_output_tokens=${budget.maxOutputTokens} hard_cap=${budget.hardCap}`
@@ -973,6 +1052,7 @@ export default class OpenAIBatchProvider {
       instructions,
       input,
       promptCachePrefix,
+      prefixTokens: profile ? prefixTokens : undefined,
     });
     const responseSchema = promptFields.prompt_cache_options?.mode === 'explicit'
       ? stabilizeResponseSchemaForPromptCache(schema.schema)
@@ -994,7 +1074,20 @@ export default class OpenAIBatchProvider {
     if (effort) {
       body.reasoning = { effort };
     }
-    return { body, used, budget };
+    if (promptFields.prompt_cache_key && profile?.transport === 'batch') {
+      body.prompt_cache_key = 'photo-select:v3:' + sha256([promptFields.prompt_cache_key,body.text,body.reasoning]).slice(0,32);
+    }
+    if (this.queuedBatch(model) && prefixTokens >= 1024 && !body.prompt_cache_key) {
+      throw Error('Cacheable prefix has no stable breakpoint. Check the prompt before submitting.');
+    }
+    return { body, used, budget, prefixTokens,
+      requiredCachedTokens: Math.ceil(prefixTokens * 0.95) };
+  }
+
+  #countPrefix(text) {
+    if (!text) return 0;
+    if (this.prefix?.text !== text) this.prefix = {text, tokens:countGithubTextTokens(text)};
+    return this.prefix.tokens;
   }
 
   async #buildChatCompletionsRequest({ prompt, images, curators, model, minutesMin, minutesMax, verbosity }, used) {
@@ -1061,7 +1154,7 @@ export default class OpenAIBatchProvider {
     await writeFile(ticketPath, JSON.stringify(next, null, 2));
   }
 
-  #parseOutput(text, customId) {
+  #parseOutput(text, customId, model) {
     const lines = text.split(/\r?\n/).filter(Boolean);
     for (const line of lines) {
       let obj;
@@ -1080,9 +1173,39 @@ export default class OpenAIBatchProvider {
       }
       const response = obj.response || {};
       const body = typeof response.body === 'string' ? JSON.parse(response.body) : response.body;
+      if (model && (response.status_code !== 200 || body?.status !== 'completed' ||
+          !(body.model === model || (body.model?.startsWith(model + '-') && /^-\d{4}-\d{2}-\d{2}$/.test(body.model.slice(model.length)))) ||
+          (body.service_tier && !['batch','default','auto'].includes(body.service_tier)))) {
+        throw Error('Unexpected Batch model, status or service tier. Verify the saved receipt.');
+      }
       const { text, json } = extractStructured(body, { customId });
       return { text, json, usage: response.usage || body?.usage };
     }
     throw new Error(`No output found for custom_id ${customId}`);
   }
+}
+
+// Estimate the first request using the production renderer and budget. A
+// synthetic input builder keeps image bytes, people lookup and API calls out.
+export async function previewBatch({dir, promptPath, contextText, curators, workers, batchSize, model, reasoningEffort, verbosity}) {
+  const profile = checkBatchModel(model, reasoningEffort);
+  if (!profile) throw Error('No reviewed Batch preflight profile for ' + model);
+  const files = await listImages(dir);
+  const images = files.slice(0,batchSize);
+  const base = curators.length ? curators : CURATORS;
+  const rendered = await buildPrompt(promptPath,{images,curators:base,contextText});
+  if (contextText && !rendered.prompt.includes(contextText)) throw Error('Template omitted the supplied context.');
+  const provider = new OpenAIBatchProvider({client:{},helpers:{
+    buildInput:async instructions=>({instructions,input:[],used:images}),
+  }});
+  const {body,budget,prefixTokens} = await provider.buildResponsesRequest({
+    ...rendered, images, curators:base, model, reasoningEffort, verbosity,
+  });
+  const requests = Math.ceil(files.length / batchSize);
+  const transport = body.prompt_cache_key && requests >= 3 && workers >= 3 ? profile.transport : 'batch';
+  return {model,transport,workers,images:files.length,baseCurators:base.length,effort:reasoningEffort,
+    batchSize,firstLevelRequests:requests,prefixTokens,estimatedInputTokens:budget.inputs.estimatedInputTokens,
+    maxOutputTokens:budget.maxOutputTokens,cacheable:Boolean(body.prompt_cache_key),
+    prefixOnlyUSD:body.prompt_cache_key ? prefixEstimate(model,prefixTokens,budget.inputs.estimatedInputTokens,requests) : undefined,
+    requestsSent:0};
 }

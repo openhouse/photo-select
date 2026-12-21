@@ -5,13 +5,15 @@ kind: index
 status: maintained
 visibility: public-safe
 sensitivity: low
-last_reviewed: 2026-11-30
+last_reviewed: 2026-12-21
 canonical_path: wiki/index.md
 summary: Read proposals, methods and their bounded evidence without importing private curation records.
-relations: [{type: uses_method, target: photo-select-hosted-open-weights, href: hosted-open-weights.md, context: Hosted-provider method.}, {type: uses_method, target: photo-select-xiaomi-batch, href: xiaomi-batch.md, context: Proposed asynchronous curation method.}, {type: uses_method, target: photo-select-apfs-clone-verification, href: apfs-clone-verification.md, context: Verify independent copies and storage sharing.}]
+relations: [{type: uses_method, target: photo-select-openai-batch, href: openai-batch.md, context: Check the local OpenAI Batch route.}, {type: uses_method, target: photo-select-hosted-open-weights, href: hosted-open-weights.md, context: Hosted-provider method.}, {type: uses_method, target: photo-select-xiaomi-batch, href: xiaomi-batch.md, context: Proposed asynchronous curation method.}, {type: uses_method, target: photo-select-apfs-clone-verification, href: apfs-clone-verification.md, context: Verify independent copies and storage sharing.}]
 ---
 
 # Photo Select Knowledge Wiki
+
+For GPT-6.3 Astra, read the [local Batch checks](openai-batch.md) and [RFC 0016](../docs/rfcs/0016-openai-model-upgrade.md).
 
 Start with [hosted open weights](hosted-open-weights.md) and
 [RFC 0013](../docs/rfcs/0013-hosted-open-weights.md). Existing related work includes

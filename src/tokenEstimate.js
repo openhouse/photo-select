@@ -1,4 +1,4 @@
-// src/tokenEstimate.js
+import { openAIProfile } from './core/openaiProfiles.js';
 
 const def = (name, fallback) => {
   const v = process.env[name];
@@ -13,6 +13,8 @@ const normalizeEffort = (effort) => String(effort || "low").toLowerCase();
 
 function modelLimits(model = "") {
   const id = String(model || "").toLowerCase();
+  const profile = openAIProfile(id);
+  if (profile) return { ...profile, matched: id };
   if (id.startsWith("gpt-5.4")) {
     return {
       contextWindow: def("PHOTO_SELECT_CONTEXT_WINDOW_GPT54", 1_000_000),
@@ -105,7 +107,8 @@ export function computeOutputBudget({
   const dynamicCount = Math.max(0, Number(dynamicCuratorCount ?? addedCuratorCount ?? (finalCount - baseCount)));
   const inputTokens = Math.max(0, Number(estimatedInputTokens) || 0);
   const limits = modelLimits(model);
-  const contextWindow = Number(modelContextWindow || process.env.PHOTO_SELECT_MODEL_CONTEXT_WINDOW || limits.contextWindow || 0);
+  const configuredWindow = Number(modelContextWindow || process.env.PHOTO_SELECT_MODEL_CONTEXT_WINDOW || limits.contextWindow || 0);
+  const contextWindow = limits.maxInput ? Math.min(configuredWindow, limits.contextWindow) : configuredWindow;
   const contextSafetyMargin = def("PHOTO_SELECT_CONTEXT_SAFETY_MARGIN", 8000);
 
   const visible = estimateVisibleTokens({ minutesMax, decisionsCount, verbosity });
@@ -123,7 +126,8 @@ export function computeOutputBudget({
   const minUseful = minUsefulForEffort(normalizedEffort);
   const recommendedBeforeClamp = Math.max(computed, minUseful);
   const envHardCap = process.env.PHOTO_SELECT_MAX_OUTPUT_TOKENS_CAP;
-  const hardCap = def("PHOTO_SELECT_MAX_OUTPUT_TOKENS_CAP", envHardCap == null || envHardCap === "" ? limits.maxOutputTokens : Number(envHardCap));
+  const configuredCap = def("PHOTO_SELECT_MAX_OUTPUT_TOKENS_CAP", envHardCap == null || envHardCap === "" ? limits.maxOutputTokens : Number(envHardCap));
+  const hardCap = limits.maxInput ? Math.min(configuredCap, limits.maxOutputTokens) : configuredCap;
   const contextRemaining = contextWindow ? Math.max(0, contextWindow - inputTokens - contextSafetyMargin) : null;
   const effectiveHardCap = contextRemaining == null ? hardCap : Math.min(hardCap, contextRemaining);
   const maxOutputTokens = Math.max(0, Math.min(recommendedBeforeClamp, effectiveHardCap));

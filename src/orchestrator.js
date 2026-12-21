@@ -596,6 +596,7 @@ export async function triageDirectory(options) {
     const m = await import('./providers/openai.js');
     provider = new m.default();
   }
+  const queued = provider.queuedBatch?.(model);
   const hosted = provider.hostedCuration || (provider.name === 'deepinfra' ? {
     provider: 'deepinfra', maxImages: DEEPINFRA_MAX_IMAGES, credentialEnv: 'DEEPINFRA_API_KEY', label: 'DeepInfra',
   } : null);
@@ -633,7 +634,7 @@ export async function triageDirectory(options) {
   let notesWriter;
 
   function isPromptCacheSafetyError(err) {
-    return err?.code === "PROMPT_CACHE_PROBE_MISS";
+    return err?.code?.startsWith?.("PROMPT_CACHE_");
   }
 
   let dynamicWorkers = hosted?.provider === 'xiaomi' && fieldNotes ? 1 : workers;
@@ -873,6 +874,7 @@ export async function triageDirectory(options) {
 
     console.log(`${indent}📊  ${images.length} unclassified image(s) found`);
     let queue = pickRandom(images, images.length);
+    if (queued) queue = await provider.resumeOrder(levelDir, queue, batchSize);
     let hostedPlanKey;
     let hostedPlanBinding;
     if (provider.journal?.workflowSnapshot) {
@@ -1053,7 +1055,7 @@ export async function triageDirectory(options) {
                   const first = await buildPrompt(promptPath, {
                     curators: finalCurators,
                     contextPath,
-                    contextText: provider.preservePrompt ? provider.brief : hosted?.provider === 'xiaomi' ? frozenInputs.contextText : undefined,
+                    contextText: queued ? provider.contextText : provider.preservePrompt ? provider.brief : hosted?.provider === 'xiaomi' ? frozenInputs.contextText : undefined,
                     images: batch,
                     hasFieldNotes: hosted && fieldNotes,
                     fieldNotes: fieldNotesText,
@@ -1163,7 +1165,7 @@ export async function triageDirectory(options) {
                   keep,
                   aside,
                   batch,
-                  requireComplete: Boolean(firstResult?.json),
+                  requireComplete: queued || Boolean(firstResult?.json),
                 });
                 if (hosted && fieldNotes) {
                   const triageJson = firstResult.json || extractJsonBlock(reply);
@@ -1272,7 +1274,7 @@ export async function triageDirectory(options) {
                   );
                 }
               } catch (err) {
-                if (provider.knowledge || provider.preventAutomaticResubmit) { abortProcessing = true; queue.length = 0; if (hosted?.provider === 'xiaomi') provider.requestController?.stop(err); throw err; }
+                if (queued || provider.knowledge || provider.preventAutomaticResubmit) { abortProcessing = true; queue.length = 0; if (hosted?.provider === 'xiaomi') provider.requestController?.stop(err); throw err; }
                 if (isGatewayError(err)) noteGatewayError();
                 bar.update(4, { stage: "error" });
                 bar.stop();
@@ -1307,7 +1309,7 @@ export async function triageDirectory(options) {
                   abortProcessing = true;
                   queue.length = 0;
                   if (!alreadyAborting) {
-                    log(`${indent}🛑  Prompt-cache probe missed; stopping remaining batches to prevent uncached fanout.`);
+                    log(`${indent}🛑  Prompt-cache verification failed. Stopping remaining batches to prevent uncached fanout.`);
                   }
                   throw err;
                 }

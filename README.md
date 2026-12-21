@@ -192,9 +192,25 @@ verify a hosted quota of fifty or editorial reliability.
 
 Run `photo-select --help` to see all options.
 
-The OpenAI providers both generate multimodal, structured responses; the batch
-transport simply defers collection until the job completes. Use `photo-select
-batch watch` to poll for finished jobs and apply their minutes/decisions.
+### Local OpenAI Batch and GPT-6.3 Astra
+
+The checkout launcher uses the local source. Append `--preflight` for a read-only
+estimate before committing a large collection.
+
+```sh
+./photo-select-here.sh --dir "/path/to/working copies" --provider openai-batch \
+  --model gpt-6.3-astra --reasoning-effort xhigh --workers 20 --verbose \
+  --context "/path/to/context.md" --curators "First reader, Second reader" --preflight
+```
+
+Removing `--preflight` starts paid work and moves working files. The preview
+estimates only shared prefix costs on the initial level. See [RFC 0016](docs/rfcs/0016-openai-model-upgrade.md)
+and the [operator guide](wiki/openai-batch.md). This applies to local context,
+without `--github-all`. Astra 6.3 and the 6.2 Astra and Sol models use queued
+Batch Responses. Cacheable groups on eligible older models can use Flex.
+The running command polls for results. On interruption keep the private
+`.batch` directory. A cache miss or uncertain submission can halt progress.
+Run `npm run evals:openai-upgrade` for the offline regression suite.
 
 The Ollama provider uses the official `ollama` JavaScript library. Images are
 sent by file path so no base64 encoding step is required.

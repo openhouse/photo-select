@@ -1,0 +1,31 @@
+---
+name: verify-openai-batch
+description: Check a local Photo Select openai-batch model upgrade, estimate shared-context cost, and reconcile an interrupted queued Responses job.
+---
+
+# Verify a local OpenAI Batch run
+
+Start from the selected checkout. Run the exact launcher with `--print-checkout`
+and confirm which source tree handles this invocation. Preserve the actual
+directory, context, model, effort, ordered names, workers and heap option.
+
+1. Read [RFC 0016](../../docs/rfcs/0016-openai-model-upgrade.md) and the
+   [specification](../../docs/specs/openai-model-upgrade.md). Verify the current
+   model card, service eligibility and prices before adding a profile. A model's
+   presence in an account cannot establish its tier or image capabilities.
+2. Append `--preflight` to the local command. Inspect the final JSON line. Check
+   the image count, first-level requests, prefix size, useful output and actual
+   transport plan. Quote prefix-only costs separately from images, ordinary
+   text, reasoning, replies, retries and subsequent levels. Never launch paid
+   curation as a side effect of verification.
+3. For an upgrade, first demonstrate a failing behavior on synthetic input.
+   Run `npm run evals:openai-upgrade`, then `npm run hillclimb`. Use the local
+   checkout through the same script. The separate prompt-cache pilot scripts
+   can incur real costs.
+4. If interrupted, verify the active process and inspect the level’s private
+   `.batch` directory. Match the frozen order, claims, job IDs, results and
+   ledger. A known job can be retrieved with unchanged inputs. Leave an
+   uncertain create or partial move held for reconciliation. Never delete a
+   claim to force progress or retry on a more expensive tier.
+5. Report simulated coverage, real billing and human editorial review separately.
+   Keep names, images, briefs, keys and request bodies out of public evidence.

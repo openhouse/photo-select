@@ -26,6 +26,7 @@ export function stabilizeResponseSchemaForPromptCache(schema) {
 }
 
 function isGpt56OrLater(model = '') {
+  if (/^gpt-6-(?:sol|luna|astra)$/.test(model)) return true;
   const match = String(model).match(/^gpt-(\d+)\.(\d+)(?:$|[-.])/i);
   if (!match) return false;
   const major = Number(match[1]);
@@ -57,12 +58,13 @@ export function buildCacheableResponsesPrompt({
   instructions,
   input,
   promptCachePrefix,
+  prefixTokens,
 }) {
   const legacy = { instructions, input };
   if (
     !isGpt56OrLater(model) ||
     typeof promptCachePrefix !== 'string' ||
-    promptCachePrefix.length < MIN_CACHE_PREFIX_CHARS ||
+    (prefixTokens == null ? promptCachePrefix.length < MIN_CACHE_PREFIX_CHARS : prefixTokens < 1024) ||
     !String(instructions).startsWith(promptCachePrefix)
   ) {
     return legacy;
