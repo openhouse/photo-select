@@ -22,15 +22,24 @@ changing text, generation and deeper rounds. A cache hit is never guaranteed.
 [Model support](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
 and [tier pricing](https://developers.openai.com/api/docs/pricing) answer
 different questions. Astra 6.3 uses queued Responses. A worker count of twenty
-allows twenty requests in a group. The first request can write the shared
-prefix and the second checks reuse. Remaining requests wait for the receipt.
-A failed check stops future work. Requests already accepted can still cost money.
+can prepare twenty photo groups. The first group seeds the cache and the
+second checks reuse. For large inputs, the next job holds at most two groups,
+then up to four at a time. More jobs can take longer. Each accepted group
+can still cost a full write.
+
+If the first group reads an existing entry and the next rewrites that exact
+amount within 30 minutes, Photo Select warns and keeps both validated results.
+It records a failed read. The next requested group, if any, must show a real
+read before the queue expands. A second miss stops the run. The allowance
+applies once per level and cache key. There is no additional paid test group.
+A successful offline replay cannot predict the hit rate for a large run.
 
 The private `.batch` directory holds the queue, requests and receipts. Keep
 it with the level. After interrupted polling, run the same command with
 unchanged inputs to collect an accepted job. If the job ID is unknown, reconcile
-it against the service before proceeding. A cache miss is a cost hold even if
-the model returned useful decisions.
+it against the service before proceeding. Keep the recovery records with the level even after files move. Check the
+per-request usage and the diagnostic reason, if available. A read and a write
+can produce equally useful decisions at very different costs.
 
 Read [RFC 0016](../docs/rfcs/0016-openai-model-upgrade.md),
 the [acceptance cases](../docs/specs/openai-model-upgrade.md) and

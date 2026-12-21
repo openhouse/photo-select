@@ -15,7 +15,7 @@ const usage = (read, total = shared) => ({
   input_tokens: total + 500, output_tokens: 42,
   input_tokens_details: { cached_tokens: read, cache_write_tokens: total - read },
 });
-let root, files, jobs, client, observed;
+let root, files, jobs, client, observed, responseExtra;
 const helpers = { buildInput: async (instructions, used) => ({
   instructions, used, input: [{role:'user', content: used.map(() =>
     ({type:'input_image', image_url:'data:image/jpeg;base64,AA==', detail:'high'}))}],
@@ -31,9 +31,9 @@ function submit(p, n = 4, overrides = {}) {
 }
 beforeEach(async () => {
   root = await mkdtemp(path.join(tmpdir(), 'ps-generation-'));
-  files = []; jobs = []; observed = [];
+  files = []; jobs = []; observed = []; responseExtra = [];
   const reply = (body, i, tier) => ({
-    id:'resp_'+i, status:'completed', model:body.model, service_tier:tier,
+    id:'resp_'+i, created_at:Math.floor(Date.now()/1000)-Math.max(0,162-i*162), ...responseExtra[i], status:'completed', model:body.model, service_tier:tier,
     usage:observed[i] ?? usage(i ? shared : 0),
     output_text:JSON.stringify({minutes:[],decisions:[{filename:i+'.jpg',decision:'keep',reason:'Test'}]}),
   });
@@ -61,6 +61,149 @@ beforeEach(async () => {
 afterEach(async () => { vi.unstubAllEnvs(); await rm(root,{recursive:true,force:true}); });
 
 describe('local OpenAI model upgrade',()=>{
+
+  const cold = (tokens = shared) => ({
+    ...usage(0, tokens), input_tokens_details: {
+      cached_tokens:0, cache_write_tokens:tokens,
+      cache_write_tokens_details:{ttl_30m_tokens:tokens, ttl_12h_tokens:0},
+    },
+  });
+  async function ledger() {
+    return (await readFile(path.join(root,'.batch/jobs.ndjson'),'utf8')).trim().split('\n')
+      .map(JSON.parse).filter(e=>e.event==='completed');
+  }
+
+  it('retains a warm read followed by a full 30m rewrite and never buys a dummy third job',async()=>{
+    observed=[usage(shared), cold()];
+    const results=await submit(driver(),2);
+    expect(results.map(r=>r.status)).toEqual(['fulfilled','fulfilled']);
+    expect(jobs).toHaveLength(2);
+    expect((await ledger()).map(e=>[e.cache_role,e.verified,e.cache_result])).toEqual([
+      ['seed',true,'read'],['probe',false,'rewrite'],
+    ]);
+    expect((await submit(driver(),2)).every(r=>r.status==='fulfilled')).toBe(true);
+    expect(await ledger()).toHaveLength(2);
+    expect(jobs).toHaveLength(2);
+  });
+  it('rejoins a lost recheck and gets a fresh single read before releasing more work',async()=>{
+    observed=[usage(shared), cold()];
+    const retrieve=client.batches.retrieve.getMockImplementation();
+    client.batches.retrieve.mockImplementationOnce(retrieve).mockImplementationOnce(retrieve)
+      .mockRejectedValueOnce(Error('lost poll'));
+    expect((await submit(driver(),6))[0].reason.message).toContain('lost poll');
+    expect(jobs.map(j=>j.length)).toEqual([1,1,1]);
+    const finished=await submit(driver(),6);
+    expect(finished.every(r=>r.status==='fulfilled')).toBe(true);
+    expect(jobs.map(j=>j.length)).toEqual([1,1,1,1,2]);
+    expect((await ledger()).map(e=>e.cache_role)).toEqual(['seed','probe','recheck','probe','reader','reader']);
+    expect(jobs.map(j=>j[0].body.prompt_cache_options.comparison_response_id))
+      .toEqual([undefined,'resp_0','resp_1','resp_2','resp_3']);
+    expect(new Set(jobs.flat().map(row=>row.body.prompt_cache_key)).size).toBe(1);
+  });
+  it('releases readers only after an independently billed read, without skipping the original filenames',async()=>{
+    observed=[usage(shared),cold(),usage(shared)];
+    const results=await submit(driver(),6);
+    expect(jobs.map(group=>group.length)).toEqual([1,1,1,3]);
+    expect(results.map(r=>JSON.parse(r.value.completedResult.raw).decisions[0].filename))
+      .toEqual(['0.jpg','1.jpg','2.jpg','3.jpg','4.jpg','5.jpg']);
+    expect((await ledger()).map(e=>e.cache_role)).toEqual(['seed','probe','recheck','reader','reader','reader']);
+  });
+  it('can still collect the rewritten group after the validated seed group has moved',async()=>{
+    observed=[usage(shared),cold()];
+    await submit(driver(),2);
+    const [remaining]=await submit(driver(),1,{images:['1.jpg'],prompt:prefix+'\nReview 1.jpg'});
+    expect(remaining.status).toBe('fulfilled');
+    expect(jobs).toHaveLength(2);
+  });
+  it('won’t release readers from an expired read, even if its counters were high',async()=>{
+    responseExtra[1]={created_at:Math.floor(Date.now()/1000)-1801};
+    observed=[cold(),usage(shared),usage(1)];
+    const results=await submit(driver(),9);
+    expect(jobs.map(group=>group.length)).toEqual([1,1,1]);
+    expect(results.at(-1).reason?.code).toBe('PROMPT_CACHE_PROBE_MISS');
+  });
+  it('rejects contradictory paid lifetime breakdowns before further work',async()=>{
+    observed=[cold()];
+    observed[0].input_tokens_details.cache_write_tokens_details.ttl_30m_tokens=1;
+    expect((await submit(driver()))[0].reason?.code).toBe('PROMPT_CACHE_SEED_MISS');
+    expect(jobs).toHaveLength(1);
+  });
+  it('never allows a different group to replace an uncertain recheck, even on a fresh provider',async()=>{
+    observed=[usage(shared),cold()];
+    const create=client.batches.create.getMockImplementation();
+    client.batches.create.mockImplementationOnce(create).mockImplementationOnce(create)
+      .mockRejectedValueOnce(Error('uncertain recheck'));
+    expect((await submit(driver(),4))[0].reason?.message).toContain('uncertain recheck');
+    const [next]=await submit(driver(),1,{images:['4.jpg'],prompt:prefix+'next'});
+    expect(next.reason?.message).toContain('Reconcile the original cache recheck');
+    expect(files).toHaveLength(3);
+  });
+  it('holds a malformed rewrite and never spends on a recheck for the wrong photo',async()=>{
+    observed=[usage(shared),cold()];
+    const content=client.files.content.getMockImplementation();
+    client.files.content.mockImplementation(async id=>{
+      const file=await content(id);
+      return {text:async()=>(await file.text()).replace('1.jpg','wrong.jpg')};
+    });
+    expect((await submit(driver(),6))[0].reason?.code).toBe('INVALID_DECISIONS');
+    expect(jobs).toHaveLength(2);
+  });
+  it('holds a second rewrite on replay without a fourth charge',async()=>{
+    observed=[usage(shared), cold(), cold()];
+    for(let i=0;i<2;i++){
+      expect((await submit(driver(),20))[3].reason?.code).toBe('PROMPT_CACHE_RECHECK_MISS');
+    }
+    expect(jobs).toHaveLength(3);
+    expect(await ledger()).toHaveLength(3);
+  });
+  it('keeps the rewrite limit after a fresh provider starts with the next group',async()=>{
+    observed=[usage(shared),cold(),cold()];
+    await submit(driver(),2);
+    const [next]=await submit(driver(),1,{images:['2.jpg'],prompt:prefix+'next'});
+    expect(next.reason?.code).toBe('PROMPT_CACHE_RECHECK_MISS');
+    expect(jobs).toHaveLength(3);
+  });
+  it.each(['cold start','expired','short write','wrong lifetime','settings changed','missing breakdown'])(
+    'stops on an ineligible probe write (%s)',async reason=>{
+      observed=[reason==='cold start'?cold():usage(shared),cold(reason==='short write'?shared-1:shared)];
+      if(reason==='expired') responseExtra[1]={created_at:Math.floor(Date.now()/1000)+1800};
+      if(reason==='settings changed') responseExtra[1]={prompt_cache_diagnostics:{type:'cache_miss',reason:'model_changed'}};
+      if(reason==='missing breakdown') observed[1]=usage(0);
+      if(reason==='wrong lifetime') observed[1].input_tokens_details.cache_write_tokens_details={ttl_12h_tokens:shared,ttl_30m_tokens:0};
+      expect((await submit(driver()))[3].reason?.code).toBe('PROMPT_CACHE_PROBE_MISS');
+      expect(jobs).toHaveLength(2);
+    });
+  it('trusts response usage over envelope counters and a diagnostic hit, records the whole accepted job',async()=>{
+    const content=client.files.content.getMockImplementation();
+    client.files.content.mockImplementation(async id=>{
+      const file=await content(id);
+      return {text:async()=>(await file.text()).split('\n').map(line=>{
+        const row=JSON.parse(line);
+        if(row.response.body.id==='resp_2'){
+          row.response.usage=usage(shared);
+          row.response.body.usage=usage(0);
+          row.response.body.prompt_cache_diagnostics={type:'cache_hit'};
+        }
+        return JSON.stringify(row);
+      }).join('\n')};
+    });
+    expect((await submit(driver({maxBatchRequests:2}),8))[6].reason?.code).toBe('PROMPT_CACHE_READER_MISS');
+    expect((await ledger()).map(e=>e.verified)).toEqual([true,true,false,true]);
+    expect(jobs).toHaveLength(3);
+  });
+  it('caps long-context exposure while preserving the complete photo groups and changing people',async()=>{
+    const large=' gallery'.repeat(273000);
+    observed=[cold(273000),...Array(10).fill(usage(273000,273000))];
+    const p=driver();
+    const results=await Promise.all(Array.from({length:11},(_,i)=>p.submit({
+      model,levelDir:root,curators:[...curators,'Guest '+i],images:[i+'.jpg'],
+      promptCachePrefix:large,prompt:large+' Guest '+i,
+    })));
+    expect(results).toHaveLength(11);
+    expect(jobs.map(j=>j.length)).toEqual([1,1,2,4,3]);
+    expect(jobs.flat().map(j=>j.body.input[0].content[1].text)).toEqual(Array.from({length:11},(_,i)=>' Guest '+i));
+  },30000);
+
   it('keeps room for xhigh and clamps oversized configuration to the published limits',()=>{
     vi.stubEnv('PHOTO_SELECT_MAX_OUTPUT_TOKENS_CAP','500000');
     vi.stubEnv('PHOTO_SELECT_MODEL_CONTEXT_WINDOW','5000000');

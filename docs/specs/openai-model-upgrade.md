@@ -14,7 +14,7 @@ specification is `npm run evals:openai-upgrade`. All fixtures are synthetic.
 | Reviewed Flex model, compatible cohort | Keep Flex and verify the returned tier. The earlier 5.6 Terra key stays stable. |
 | Unknown GPT-6 or later, missing file, invalid effort or unusable budget | Fail before submission. Never truncate or pick another model. |
 | Stable prefix | Explicit 30m breakpoint after rendered context. Bind the queued key to model, prefix, schema, verbosity and effort. Keep variable content after the breakpoint. |
-| Seed, probe and readers | Allow a write or read on the seed. Verify at least `ceil(0.95 × local prefix tokens)` in billed reads on the probe and readers. Check integral, nonnegative counts against input. Stop on missing proof. |
+| Seed, probe and readers | Allow a write or read on the seed. Verify at least `ceil(0.95 × local prefix tokens)` in billed reads on the probe and readers. Check integral, nonnegative counts against input. Stop on missing proof. The one documented rewrite exception preserves valid work and requires a single recheck before readers. |
 | Pause and restart | Preserve randomized image groups. Rejoin the known remote job or reuse local results for the matching request digest. Hold changed inputs, ambiguous creates and partial moves. Reuse does not add paid completion events. |
 | Cancelled or expired job | Stop polling on a terminal status. Keep the job ID and any partial output reference for manual reconciliation. |
 | Output | Match by custom ID even in reversed outputs. Require complete filename coverage before moving the group. Retain JSONL, usage and tickets privately. |
@@ -24,6 +24,33 @@ exclusions or recursive levels. It uses the first group and base panel. Each rea
 request is checked after the final panel and image metadata are known. The local
 o200k_base count is an estimate. Service tokenization, queue limits, cache lifetime,
 availability, output volume and final cost require live evidence.
+
+## Queued cache recovery
+
+Use the individual Responses body's `usage.input_tokens_details`. A Batch total,
+an envelope count or a diagnostics label cannot stand in for a billed read.
+Require safe integer counters within the reported input. When supplied, the
+write breakdown must agree with the total and the 30-minute policy. Check
+every filename before using a receipt to proceed. Never change the prefix,
+people metadata, model, lifetime or service to rescue a miss.
+
+| Receipt sequence | Expected work |
+| --- | --- |
+| Warm seed read, equal 30-minute rewrite, end of queue | Return both valid results. Record the probe as `verified:false`, `cache_result:rewrite`. No extra job. |
+| Same sequence, more requested work | Attempt the next distinct group alone as `recheck`. Its read must cover at least 95% before releasing any readers. |
+| Cold seed then rewrite, unequal write, partial read below threshold, missing lifetime breakdown on rewrite, changed settings or two writes in succession | Hold before the next submission. Never resubmit a finished photo group. |
+| Recheck acknowledgment lost | Keep the exact claim and reject any replacement group. If only polling failed, rejoin by known job ID. |
+| Reader miss in a multi-row job | Record usage for all returned valid rows in that job. Stop later partitions. |
+| Long input above 272,000 estimated tokens | After a successful singleton check, admit up to two readers, then up to four per job. Apply byte and request limits to the final wire bytes. A receipt aged 30 minutes triggers a new singleton check. |
+
+A rewrite requires a fully read seed with zero writes, distinct response IDs,
+the same returned model and tier, start times less than 30 minutes apart,
+zero probe reads, and exactly as many confirmed 30-minute write tokens as the
+seed read. A reported diagnostic mismatch disqualifies recovery. Bind the
+allowance to the level, cache key, exact paid request and receipt. Preserve it
+through restarts. Recheck success permits a fresh probe on restart, never
+unverified parallel work. A recheck can cost another write. This protection
+bounds requests in flight and provides no absolute spending guarantee.
 
 ## Hill climb
 

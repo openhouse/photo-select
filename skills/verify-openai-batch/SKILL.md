@@ -27,5 +27,17 @@ directory, context, model, effort, ordered names, workers and heap option.
    ledger. A known job can be retrieved with unchanged inputs. Leave an
    uncertain create or partial move held for reconciliation. Never delete a
    claim to force progress or retry on a more expensive tier.
-5. Report simulated coverage, real billing and human editorial review separately.
+5. For a cache hold, inspect each result's `response.body.usage` and match it
+   by custom ID. Compare the rendered prefix and request settings locally.
+   Check `cache_result` and `cache_diagnostic` in `jobs.ndjson`. The label
+   `rewrite` means billed write and failed reuse. Preserve the level's
+   `rewrite-v1-*` records along with the original claims, including any
+   `.check` binding. Never remove one to reset the allowance.
+6. A validated warm read followed by an equal short-lived write may keep both
+   decisions. A next requested group goes alone. Never buy a dummy request.
+   Require a verified read on that recheck before advancing. A hard miss,
+   conflicting claim or missing evidence needs reconciliation. Rehearse the
+   two-row ending, interrupted recheck, stale read, partial move and repeated
+   miss offline. Run `npm run evals:people-index` when checking tag behavior.
+7. Report simulated coverage, real billing and human editorial review separately.
    Keep names, images, briefs, keys and request bodies out of public evidence.

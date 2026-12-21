@@ -1,6 +1,6 @@
 import { OpenAI } from 'openai';
 import { queuedResponses, resumeOrder } from './openaiQueue.js';
-import { openAIProfile, checkBatchModel, verifiedRead, prefixEstimate } from '../core/openaiProfiles.js';
+import { openAIProfile, checkBatchModel, verifiedRead, prefixEstimate, queuedCachePolicy } from '../core/openaiProfiles.js';
 import { countGithubTextTokens } from '../core/githubBrief.js';
 import { sha256, CURATORS } from '../core/knowledgeLive.js';
 import { buildPrompt } from '../templates.js';
@@ -289,7 +289,7 @@ export default class OpenAIBatchProvider {
   name = 'openai-batch';
   queuedBatch = model => openAIProfile(model)?.transport === 'batch';
   resumeOrder = resumeOrder;
-  seeded = new Set();
+  seeded = new Map();
   supportsAsync = true;
   supportsDeferredPreparation = true;
 
@@ -473,19 +473,19 @@ export default class OpenAIBatchProvider {
       }))).filter(Boolean);
       if (group.error) throw group.error;
       if (items.length === 0) return;
-      const partitionable = items.map((item) => ({
-        ...item,
-        id: item.customId,
-        promptCacheKey: item.responsesRequest.body.prompt_cache_options?.mode === 'explicit'
-          ? item.responsesRequest.body.prompt_cache_key
-          : undefined,
-        jsonl: JSON.stringify({
-          custom_id: item.customId,
-          method: 'POST',
-          url: DEFAULT_ENDPOINT,
-          body: item.responsesRequest.body,
-        }) + '\n',
-      }));
+      const partitionable = items.map(item => {
+        const encode = body => JSON.stringify({
+          custom_id:item.customId, method:'POST', url:DEFAULT_ENDPOINT, body,
+        }) + '\n';
+        return {
+          ...item,
+          id:item.customId,
+          promptCacheKey:item.responsesRequest.body.prompt_cache_options?.mode === 'explicit'
+            ? item.responsesRequest.body.prompt_cache_key
+            : undefined,
+          encode, jsonl:encode(item.responsesRequest.body),
+        };
+      });
       const limits = { maxRequests:this.maxBatchRequests, maxBytes:this.maxBatchInputBytes };
       const plan = planCacheSeededBatches(partitionable, limits);
       if (this.queuedBatch(items[0].model)) {
@@ -737,6 +737,7 @@ export default class OpenAIBatchProvider {
     for (const handle of handles) {
       const parsed = this.#parseOutput(lines.get(handle.customId) || '', handle.customId, handle.model);
       handle.completedResult = {raw:parsed.text,json:parsed.json,usage:parsed.usage};
+      handle.cacheReceipt = parsed.cacheReceipt;
       await this.#updateTicket(handle.ticketPath, { status:'completed',batch_id:batchId,usage:parsed.usage });
       await writeFile(handle.statusPath, JSON.stringify({id:batchId,status:'completed',usage:parsed.usage}));
     }
@@ -776,7 +777,7 @@ export default class OpenAIBatchProvider {
             verbosity: item.verbosity,
           }, item.responsesRequest.used))
         );
-      const jsonl = items
+      const jsonl = saveJob ? items.map(item=>item.jsonl).join('') : items
         .map((item, index) => JSON.stringify({
           custom_id: item.customId,
           method: 'POST',
@@ -1081,7 +1082,7 @@ export default class OpenAIBatchProvider {
       throw Error('Cacheable prefix has no stable breakpoint. Check the prompt before submitting.');
     }
     return { body, used, budget, prefixTokens,
-      requiredCachedTokens: Math.ceil(prefixTokens * 0.95) };
+      requiredCachedTokens: Math.ceil(prefixTokens * queuedCachePolicy.minimumReadFraction) };
   }
 
   #countPrefix(text) {
@@ -1179,6 +1180,13 @@ export default class OpenAIBatchProvider {
         throw Error('Unexpected Batch model, status or service tier. Verify the saved receipt.');
       }
       const { text, json } = extractStructured(body, { customId });
+      if (model) {
+        const diagnostic = body.prompt_cache_diagnostics;
+        return { text, json, usage:body.usage, cacheReceipt:{
+          id:body.id, created:body.created_at, model:body.model, tier:body.service_tier,
+          diagnostic:diagnostic && { type:diagnostic.type, reason:diagnostic.reason },
+        }};
+      }
       return { text, json, usage: response.usage || body?.usage };
     }
     throw new Error(`No output found for custom_id ${customId}`);
@@ -1206,6 +1214,9 @@ export async function previewBatch({dir, promptPath, contextText, curators, work
   return {model,transport,workers,images:files.length,baseCurators:base.length,effort:reasoningEffort,
     batchSize,firstLevelRequests:requests,prefixTokens,estimatedInputTokens:budget.inputs.estimatedInputTokens,
     maxOutputTokens:budget.maxOutputTokens,cacheable:Boolean(body.prompt_cache_key),
+    ...(profile.transport === 'batch' && body.prompt_cache_key ? {
+      cachePolicy:queuedCachePolicy,
+    } : {}),
     prefixOnlyUSD:body.prompt_cache_key ? prefixEstimate(model,prefixTokens,budget.inputs.estimatedInputTokens,requests) : undefined,
     requestsSent:0};
 }

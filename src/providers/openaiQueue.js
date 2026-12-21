@@ -3,7 +3,7 @@ import { readFile, writeFile, mkdir, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { sha256 } from '../core/knowledgeLive.js';
 import { reconcileDecisionFilenames } from '../core/reconcileDecisionFilenames.js';
-import { verifiedRead } from '../core/openaiProfiles.js';
+import { verifiedRead, canRecheckRewrite, queuedCachePolicy } from '../core/openaiProfiles.js';
 import { partitionBatchItems } from '../core/batchAggregation.js';
 import { isBillingLimitError } from '../core/providerErrors.js';
 
@@ -41,23 +41,58 @@ export async function resumeOrder(level, queue, batchSize) {
   return remaining;
 }
 
+// Bind diagnostics to the actual submitted bytes, including on restart.
+// Old q1 claims without a comparison retain their original wire digest.
+function bindRequest(row, comparison) {
+  if (comparison) {
+    const body = row.responsesRequest.body;
+    body.prompt_cache_options.comparison_response_id = comparison;
+    row.jsonl = row.encode(body);
+  }
+  row.digest = sha256(row.jsonl);
+  row.comparison = comparison;
+}
+
+function verifyDecisions(handle) {
+  const expected = new Set(handle.used.map(file => path.basename(file)));
+  const {reply} = reconcileDecisionFilenames(handle.completedResult.raw, [...expected]);
+  const {decisions} = JSON.parse(reply);
+  if (!Array.isArray(decisions) || decisions.some(d =>
+    !['keep','aside'].includes(d?.decision) || !expected.delete(d.filename)) || expected.size) {
+    throw Object.assign(Error('Batch decisions must cover the requested filenames exactly once.'),
+      {code:'INVALID_DECISIONS'});
+  }
+}
+
 // An exclusive claim precedes every billable create. Only a known remote ID
 // permits a restart. A lost create acknowledgement is deliberately ambiguous.
 export async function queuedResponses(items, { limits, submit, collect, ledger, seeded }) {
   const groups = new Map(), recovery = new Map(), completed = new Map();
   const base = items[0].dirs.base;
+  const guards = new Map();
   for (const item of items) {
     const key = item.promptCacheKey;
+    if (key && !guards.has(key)) {
+      const file = path.join(base, 'tickets', 'rewrite-v1-' + sha256(key) + '.json');
+      const saved = await existing(file);
+      if (saved !== undefined && (!saved?.rewrite || !saved.comparison || (saved.passed && !saved.check))) {
+        throw Error('Incomplete cache recovery record. Reconcile ' + file);
+      }
+      guards.set(key, {file, saved});
+    }
     const id = sha256([item.images, item.minutesMax === 0, item.images.length ? null : item.customId]);
     item.claim = path.join(base, 'tickets', 'q1-' + id + '.json');
-    item.digest = sha256(item.jsonl);
     const prior = await existing(item.claim);
     if (prior) {
-      if (prior.digest !== item.digest || !prior.batchId) {
+      bindRequest(item,prior.comparison);
+      const roles = key ? ['seed','probe','recheck','reader'] : ['ordinary'];
+      if (prior.digest !== item.digest || !prior.batchId || !roles.includes(prior.role)) {
         throw Error('Changed or uncertain Batch request. Reconcile ' + item.claim + ' before sending again.');
       }
-      if (!recovery.has(prior.batchId)) recovery.set(prior.batchId, {role:prior.role, rows:[]});
-      recovery.get(prior.batchId).rows.push(item);
+      if (!recovery.has(prior.batchId)) recovery.set(prior.batchId, {role:prior.role, key, rows:[]});
+      const job = recovery.get(prior.batchId);
+      if (job.role !== prior.role || job.key !== key) throw Error('Conflicting Batch claims.');
+      job.rows.push(item);
     } else {
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(item);
@@ -66,13 +101,31 @@ export async function queuedResponses(items, { limits, submit, collect, ledger, 
 
   async function stage(rows, role, batchId) {
     const recovering = Boolean(batchId);
+    const first = rows[0], key = first.promptCacheKey;
+    const guard = guards.get(key), previous = seeded.get(key);
+    if (role === 'recheck') {
+      if (!guard?.saved || rows.length !== 1 ||
+          (guard.saved.check && guard.saved.check !== first.digest)) {
+        throw Error('Reconcile the original cache recheck before sending again.');
+      }
+      if (!guard.saved.check) {
+        // An exclusive binding survives even if create acknowledgement is lost.
+        const binding = guard.file + '.check';
+        const saved = await existing(binding);
+        if (!saved) await writeFile(binding,JSON.stringify(first.digest),{flag:'wx',mode:0o600});
+        else if (saved !== first.digest) throw Error('Reconcile the original cache recheck before sending again.');
+        guard.saved.check = first.digest;
+        await replace(guard.file,guard.saved);
+      }
+    }
     if (!batchId) {
+      const claim = row => ({digest:row.digest,role,comparison:row.comparison});
       for (const row of rows) {
-        await writeFile(row.claim, JSON.stringify({digest:row.digest,role}), {flag:'wx',mode:0o600});
+        await writeFile(row.claim, JSON.stringify(claim(row)), {flag:'wx',mode:0o600});
       }
       try {
         const handles = await submit(rows, async id => {
-          for (const row of rows) await replace(row.claim, {digest:row.digest,role,batchId:id});
+          for (const row of rows) await replace(row.claim, {...claim(row),batchId:id});
         });
         batchId = handles[0].batchId;
       } catch (err) {
@@ -86,50 +139,77 @@ export async function queuedResponses(items, { limits, submit, collect, ledger, 
       console.log('OpenAI Batch ' + role + ' · ' + rows.length + ' request(s) · ' + batchId);
     }
     const handles = await collect(rows, batchId);
+    let failure, rewrite = false, latest;
     for (const handle of handles) {
       const required = handle.requiredCachedTokens;
       const usage = handle.completedResult.usage;
+      const receipt = {...handle.cacheReceipt, role, usage};
       const verified = verifiedRead(usage, required, role === 'seed');
       const row = rows.find(item=>item.customId===handle.customId);
       const claim = await existing(row.claim);
       const repeated = recovering && claim.recorded;
+      if (role === 'probe' && !verified && rows.length === 1) {
+        // A finished seed may have moved already. Match the paid result as
+        // well as the exact request before reusing its one rewrite allowance.
+        rewrite = guard.saved
+          ? recovering && guard.saved.rewrite === sha256([row.digest,receipt,required])
+          : canRecheckRewrite(previous,receipt,required);
+      }
+      const outcome = !key ? 'ordinary' : rewrite ? 'rewrite' : !verified ? 'miss'
+        : verifiedRead(usage,required) ? 'read' : 'seed_write';
       await ledger(base, { event:repeated ? 'reused' : 'completed', transport:'batch', batch_id:batchId,
         custom_id:handle.customId, cache_role:role, requiredCachedTokens:required, verified,
-        ...(repeated ? {} : {usage}) });
+        cache_result:outcome, cache_diagnostic:receipt.diagnostic, ...(repeated ? {} : {usage}) });
       if (!repeated) await replace(row.claim,{...claim,recorded:true});
-      if (role !== 'ordinary' && !verified) {
-        throw Object.assign(Error('Batch ' + role + ' cached fewer than ' + required +
+      if (key && !verified && !rewrite) {
+        failure ??= Object.assign(Error('Batch ' + role + ' cached fewer than ' + required +
           ' verified prefix tokens. Further submissions held.'), {code:'PROMPT_CACHE_'+role.toUpperCase()+'_MISS'});
       }
-      // Check the whitelist before a valid cache hit can release new paid work.
-      const expected = new Set(handle.used.map(file => path.basename(file)));
-      const {reply} = reconcileDecisionFilenames(handle.completedResult.raw, [...expected]);
-      const {decisions} = JSON.parse(reply);
-      if (!Array.isArray(decisions) || decisions.some(d =>
-        !['keep','aside'].includes(d?.decision) || !expected.delete(d.filename)) || expected.size) {
-        throw Object.assign(Error('Batch decisions must cover the requested filenames exactly once.'),
-          {code:'INVALID_DECISIONS'});
-      }
+      if (!latest || receipt.created >= latest.created) latest = receipt;
+    }
+    // Record every billed row in an accepted job before stopping on a miss.
+    if (failure) throw failure;
+    for (const handle of handles) {
+      verifyDecisions(handle);
       completed.set(handle.customId, handle);
     }
-  }
-
-  // Old results can finish their own curation but never authorize new fanout.
-
-  for (const [batchId,{rows,role}] of recovery) {
-    await stage(rows,role,batchId);
-    if (role !== 'ordinary') seeded.add(rows[0].promptCacheKey);
-  }
-  for (const [key, rows] of groups) {
-    if (key) {
-      if (!seeded.has(key)) {
-        await stage([rows.shift()], 'seed');
-        seeded.add(key);
-      }
-      if (rows.length) await stage([rows.shift()], 'probe');
+    if (rewrite && !guard.saved) {
+      guard.saved = {rewrite:sha256([first.digest,latest,handles[0].requiredCachedTokens]), comparison:latest.id};
+      await writeFile(guard.file,JSON.stringify(guard.saved),{flag:'wx',mode:0o600});
+      console.warn('OpenAI Batch rewrote the prefix. Results retained. Reuse unverified until the next single requested group passes.');
     }
-    for (const partition of partitionBatchItems(rows, limits)) {
-      await stage(partition, key ? 'reader' : 'ordinary');
+    if (role === 'recheck' && !guard.saved.passed) {
+      guard.saved.passed = true;
+      await replace(guard.file,guard.saved);
+    }
+    if (key) seeded.set(key,latest);
+  }
+
+  // Recover known work first. A new submission always starts with a singleton.
+  for (const [batchId,{rows,role}] of recovery) await stage(rows,role,batchId);
+  for (const [key, rows] of groups) {
+    if (!key) {
+      for (const row of rows) bindRequest(row);
+      for (const partition of partitionBatchItems(rows,limits)) await stage(partition,'ordinary');
+      continue;
+    }
+    const guard = guards.get(key);
+    const large = rows.some(row=>row.responsesRequest.budget.inputs.estimatedInputTokens > 272000);
+    let width = 1;
+    while (rows.length) {
+      const prior = seeded.get(key);
+      const pending = guard.saved && !guard.saved.passed;
+      const expired = prior?.created != null && Date.now()/1000 - prior.created >= 1800;
+      const role = pending ? 'recheck' : !prior && !guard.saved ? 'seed'
+        : width === 1 || expired ? 'probe' : 'reader';
+      const next = rows.slice(0,role === 'reader' ? width : 1);
+      const comparison = pending ? guard.saved.comparison : prior?.id;
+      for (const row of next) bindRequest(row,comparison);
+      const [partition] = partitionBatchItems(next,limits);
+      rows.splice(0,partition.length);
+      await stage(partition,role);
+      width = role === 'seed' || (guard.saved && !guard.saved.passed) ? 1
+        : large ? Math.min(queuedCachePolicy.longContextReaderLimit, partition.length * 2) : limits.maxRequests;
     }
   }
   return items.map(item => completed.get(item.customId));

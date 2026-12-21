@@ -21,6 +21,8 @@ it('preflights a complete large context through the checkout launcher before arc
     const plan=JSON.parse(result.stdout.trim().split('\n').at(-1));
     expect(plan).toMatchObject({model:'gpt-6.3-astra',transport:'batch',workers:20,images:1,
       baseCurators:9,effort:'xhigh',maxOutputTokens:128000,requestsSent:0});
+    expect(plan.cachePolicy).toMatchObject({ttl:'30m',minimumReadFraction:0.95,
+      maxWarmStartRewritesPerLevelAndKey:1,longContextReaderLimit:4});
     expect(plan.prefixTokens).toBeGreaterThan(540000);
     expect(plan.prefixOnlyUSD.oneWriteThenReads).toBeCloseTo(5.43,2);
     expect(plan.prefixOnlyUSD.read).toBeCloseTo(0.2172,4);

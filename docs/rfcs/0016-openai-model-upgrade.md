@@ -48,8 +48,19 @@ A Batch queue can outlast the cache. Earlier Terra tests with GitHub tools
 recorded both [successful reuse](../../evals/probes/2026-09-11-github-cache-initial.json)
 and [a probe miss](../../evals/probes/2026-09-11-github-cache-diagnostic.json).
 Neither establishes reuse on Astra.
-Stop on a miss even if it leaves a large job unfinished. Already submitted reads can
-still incur charges. Record each stage so an interruption never invites a blind replay.
+Hold on missing proof or a miss. One case permits a single further check. A
+warm first read can be followed by an equal, completely new 30-minute write
+within the same lifetime. Preserve both valid results and record the miss.
+Use only the next requested group to verify reuse. If none remains, end
+without a test purchase. A failed recheck blocks further work. The allowance
+is consumed once per level and key and survives a restart.
+
+Request [cache diagnostics](https://developers.openai.com/api/docs/guides/prompt-caching/diagnostics)
+against the last comparable response. These can flag a changed setting.
+The per-response usage remains the billing evidence. A stale receipt can
+finish its own work. Ask for a fresh single read before submitting parallel
+work. Limit long-context jobs to two readers initially, then four. This trades
+throughput for a smaller potential loss on each accepted job.
 
 At published long-context Batch rates, an illustrative 540,000-token prefix costs
 $5.40 to write and $0.216 to read. Ordinary input, output and other charges are
