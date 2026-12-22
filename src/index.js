@@ -79,7 +79,7 @@ program
     process.env.PHOTO_SELECT_REASONING_EFFORT
   )
   .option("--preflight", "Check local OpenAI Batch inputs and costs without submitting or moving images")
-  .option("--openai-budget-usd <amount>", "Use the shared planner with this cumulative base USD limit", process.env.PHOTO_SELECT_OPENAI_BUDGET_USD)
+  .option("--openai-budget-usd <usd>", "Use the shared planner with this cumulative base USD limit", process.env.PHOTO_SELECT_OPENAI_BUDGET_USD)
   .option("--no-recurse", "Process a single directory only")
   .option(
     "--target-level-size <n>",
