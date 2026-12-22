@@ -11,6 +11,7 @@
     "knowledge": "node src/index.js --knowledge-live",
     "test": "vitest run",
     "evals:prompt-cache": "node scripts/eval-prompt-cache.mjs",
+    "evals:openai-portability": "vitest run tests/openaiModelPortability.test.js --maxWorkers=1 --minWorkers=1",
     "evals:openai-upgrade": "vitest run tests/openaiUpgrade.test.js tests/openaiPreflight.test.js tests/openaiLauncher.test.js tests/openaiBatchProvider.test.js tests/tokenEstimate.test.js tests/promptCaching.test.js tests/orchestratorBatchAggregation.test.js --maxWorkers=2 --minWorkers=2",
     "evals:batch-aggregation": "vitest run tests/batchAggregation.test.js tests/openaiBatchProvider.test.js tests/orchestratorBatchAggregation.test.js",
     "evals:batch-prompt-cache": "node scripts/eval-batch-prompt-cache.mjs",
