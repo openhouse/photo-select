@@ -62,6 +62,15 @@ finish its own work. Ask for a fresh single read before submitting parallel
 work. Limit long-context jobs to two readers initially, then four. This trades
 throughput for a smaller potential loss on each accepted job.
 
+### Experimental Sol pairing
+
+The local `--sol-paired-probe` option for `gpt-6.2-sol` changes the check
+after a single seed. Two previously requested groups may share a Batch job.
+This exposes one additional group to a full write before the first cache
+check completes. Require both reads and limit subsequent jobs to two groups.
+Keep the single check as the default. The paired check has no rewrite exception.
+See the [Sol procedure](../../wiki/openai-batch.md#sol-paired-probe).
+
 At published long-context Batch rates, an illustrative 540,000-token prefix costs
 $5.40 to write and $0.216 to read. Ordinary input, output and other charges are
 additional. The discount does not guarantee a hit, the same bill or Flex latency.

@@ -75,10 +75,11 @@ program
   )
   .option(
     "--reasoning-effort <level>",
-    "Reasoning effort (minimal|low|medium|high|xhigh|auto)",
+    "Reasoning effort (minimal|low|medium|high|xhigh|auto, or max for gpt-6-luna with openai-batch)",
     process.env.PHOTO_SELECT_REASONING_EFFORT
   )
   .option("--preflight", "Check local OpenAI Batch inputs and costs without submitting or moving images")
+  .option("--sol-paired-probe", "Test two requested Sol groups together after seeding. Both may incur cache writes.")
   .option("--openai-budget-usd <usd>", "Use the shared planner with this cumulative base USD limit", process.env.PHOTO_SELECT_OPENAI_BUDGET_USD)
   .option("--no-recurse", "Process a single directory only")
   .option(
@@ -354,12 +355,16 @@ process.env.PHOTO_SELECT_USER_EFFORT = finalReasoningEffort;
 (async () => {
   let liveRun;
   try {
+    const { solPairedProbe } = program.opts();
+    if (solPairedProbe && (provider !== 'openai-batch' || privateEnabled || finalModel !== 'gpt-6.2-sol')) {
+      program.error('--sol-paired-probe requires local openai-batch with gpt-6.2-sol.');
+    }
     if (program.opts().preflight && (provider !== 'openai-batch' || privateEnabled)) {
       program.error('--preflight requires local openai-batch.');
     }
     const budgetUSD=program.opts().openaiBudgetUsd;
-    if (budgetUSD!==undefined && (provider!=='openai-batch' || privateEnabled))
-      program.error('Shared planning requires local openai-batch.');
+    if (budgetUSD!==undefined && (provider!=='openai-batch' || privateEnabled || solPairedProbe))
+      program.error('Shared planning requires local openai-batch without experimental probes.');
     let batchContext;
     if (provider === 'openai-batch' && !privateEnabled) {
       const {checkPlanRoot}=await import('./providers/openaiPlan.js');
@@ -372,7 +377,7 @@ process.env.PHOTO_SELECT_USER_EFFORT = finalReasoningEffort;
         if (contextPath && !batchContext.trim()) program.error('Empty context file.');
         const plan = await previewBatch({budgetUSD,dir:path.resolve(dir), promptPath, contextText:batchContext,
           curators, workers, batchSize:Number(process.env.PHOTO_SELECT_BATCH_SIZE),
-          model:finalModel, reasoningEffort:finalReasoningEffort, verbosity});
+          model:finalModel, reasoningEffort:finalReasoningEffort, verbosity, solPairedProbe});
         console.log(JSON.stringify(plan));
         if (program.opts().preflight) return;
       }
@@ -439,6 +444,7 @@ process.env.PHOTO_SELECT_USER_EFFORT = finalReasoningEffort;
       await openPlan(driver.sharedPlan,finalModel);
     }
     if (batchContext !== undefined) driver.contextText = batchContext;
+    if (solPairedProbe) driver.solPairedProbe = true;
     await triageDirectory({
       dir: absDir,
       promptPath,

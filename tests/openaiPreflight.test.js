@@ -6,6 +6,24 @@ import {mkdtemp, rm, writeFile, readdir} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 
+it('shows the explicit Sol pair exposure in the launcher and rejects the flag for other models',async()=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'ps sol '));
+  try {
+    const script=fileURLToPath(new URL('../photo-select-here.sh',import.meta.url));
+    const context=path.join(root,'context.txt');
+    await writeFile(context,'test input '.repeat(900));
+    for(const file of ['a.jpg','b.jpg','c.jpg'])await writeFile(path.join(root,file),'unopened');
+    const run=model=>promisify(execFile)('bash',[script,'--preflight','--provider','openai-batch',
+      '--sol-paired-probe','--workers','3','--batch-size','1','--model',model,'--context',context],
+      {cwd:root,env:{PATH:process.env.PATH,HOME:root,NVM_DIR:root,DOTENV_CONFIG_PATH:path.join(root,'absent')}});
+    const plan=JSON.parse((await run('gpt-6.2-sol')).stdout.trim().split('\n').at(-1));
+    expect(plan).toMatchObject({requestsSent:0,firstLevelRequests:3,cachePolicy:{probeLimit:2,longContextReaderLimit:2}});
+    expect(plan.prefixOnlyUSD.seedAndPairWrites).toBeCloseTo(plan.prefixOnlyUSD.write*3,8);
+    await expect(run('gpt-6-luna')).rejects.toMatchObject({code:1});
+    expect((await readdir(root)).sort()).toEqual(['a.jpg','b.jpg','c.jpg','context.txt']);
+  } finally {await rm(root,{recursive:true,force:true});}
+},30000);
+
 it('preflights a complete large context through the checkout launcher before archive or network',async()=>{
   const root=await mkdtemp(path.join(os.tmpdir(),'ps check '));
   try {

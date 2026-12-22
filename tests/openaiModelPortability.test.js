@@ -16,7 +16,7 @@ const panel = Array.from({length:9}, (_,i) => 'Reviewer '+i);
 const contextText = 'Synthetic exhibition notes. '.repeat(510);
 const names = Array.from({length:30}, (_,i) => 'frame-'+i+'.jpg');
 
-it('changes only --model on the real launcher with three cacheable groups', async () => {
+it('changes only the model or Luna effort on the real launcher with three cacheable groups', async () => {
   const cwd = await mkdtemp(path.join(tmpdir(),'portability '));
   try {
     const script = fileURLToPath(new URL('../photo-select-here.sh',import.meta.url));
@@ -24,9 +24,9 @@ it('changes only --model on the real launcher with three cacheable groups', asyn
       NVM_DIR:cwd, DOTENV_CONFIG_PATH:path.join(cwd,'absent')};
     await writeFile(path.join(cwd,'brief.txt'),contextText);
     for (const name of names) await writeFile(path.join(cwd,name),'unopened');
-    const args = [script,'--preflight','--dir',cwd,'--provider','openai-batch','--reasoning-effort','xhigh',
-      '--workers','64','--batch-size','10','--curators',panel.join(', '),'--context',path.join(cwd,'brief.txt'),'--model'];
-    const run = model => promisify(execFile)('bash',[...args,model],{cwd,env,timeout:15000});
+    const args = [script,'--preflight','--dir',cwd,'--provider','openai-batch','--workers','64','--batch-size','10','--curators',panel.join(', '),'--context',path.join(cwd,'brief.txt'),'--model'];
+    const run = (model,effort='xhigh') => promisify(execFile)('bash',
+      [...args,model,'--reasoning-effort',effort],{cwd,env,timeout:15000});
     const sizes = new Set();
     for (const [model,transport] of Object.entries(routes)) {
       const {stdout,stderr} = await run(model);
@@ -36,7 +36,14 @@ it('changes only --model on the real launcher with three cacheable groups', asyn
       expect(stdout+stderr).not.toContain('Synthetic exhibition notes');
       sizes.add(plan.prefixTokens);
     }
+    const {stdout} = await run('gpt-6-luna','max');
+    const maxPlan = JSON.parse(stdout.trim().split('\n').at(-1));
+    expect(maxPlan).toMatchObject({model:'gpt-6-luna',effort:'max',transport:'flex',
+      workers:64,batchSize:10,baseCurators:9,firstLevelRequests:3,cacheable:true,requestsSent:0});
+    sizes.add(maxPlan.prefixTokens);
     expect(sizes.size).toBe(1);
+    await expect(run('gpt-6-luna','maxx')).rejects.toMatchObject({code:1});
+    await expect(run('gpt-6.2-sol','max')).rejects.toMatchObject({code:1});
     await expect(run('gpt-6-unreviewed-test')).rejects.toMatchObject({code:1});
     expect((await readdir(cwd)).sort()).toEqual([...names,'brief.txt'].sort());
   } finally { await rm(cwd,{recursive:true,force:true}); }

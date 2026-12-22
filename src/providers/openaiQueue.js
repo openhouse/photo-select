@@ -70,7 +70,7 @@ function verifyDecisions(handle, strict) {
 
 // An exclusive claim precedes every billable create. Only a known remote ID
 // permits a restart. A lost create acknowledgement is deliberately ambiguous.
-export async function queuedResponses(items, { limits, submit, collect, ledger, seeded }) {
+export async function queuedResponses(items, { limits, submit, collect, ledger, seeded, policy = queuedCachePolicy }) {
   const shared=limits.shared;
   const groups = new Map(), recovery = new Map(), completed = new Map();
   const base = items[0].dirs.base;
@@ -91,12 +91,14 @@ export async function queuedResponses(items, { limits, submit, collect, ledger, 
     if (prior) {
       bindRequest(item,prior.comparison);
       const roles = key ? ['seed','probe','recheck','reader'] : ['ordinary'];
+      if (key && item.model === 'gpt-6.2-sol') roles.push('paired_probe');
       if (prior.digest !== item.digest || !prior.batchId || !roles.includes(prior.role)) {
         throw Error('Changed or uncertain Batch request. Reconcile ' + item.claim + ' before sending again.');
       }
       if (!recovery.has(prior.batchId)) recovery.set(prior.batchId, {role:prior.role, key, rows:[]});
       const job = recovery.get(prior.batchId);
       if (job.role !== prior.role || job.key !== key) throw Error('Conflicting Batch claims.');
+      if (prior.role === 'paired_probe') item.pair = prior.pair;
       job.rows.push(item);
     } else {
       if (!groups.has(key)) groups.set(key, []);
@@ -108,6 +110,14 @@ export async function queuedResponses(items, { limits, submit, collect, ledger, 
     const recovering = Boolean(batchId);
     const first = rows[0], key = first.promptCacheKey;
     const guard = guards.get(key), previous = seeded.get(key);
+    if (role === 'paired_probe') {
+      const pair = sha256(rows.map(row=>row.digest).sort());
+      if (rows.length !== 2 || !first.comparison ||
+          rows.some(r=>r.comparison !== first.comparison || (recovering && r.pair !== pair))) {
+        throw Error('Reconcile the complete Sol probe pair before continuing.');
+      }
+      for (const row of rows) row.pair = pair;
+    }
     if (role === 'recheck') {
       if (!guard?.saved || rows.length !== 1 ||
           (guard.saved.check && guard.saved.check !== first.digest)) {
@@ -125,7 +135,7 @@ export async function queuedResponses(items, { limits, submit, collect, ledger, 
     }
     if (!batchId) {
       if(shared) await shared.reserve(rows);
-      const claim = row => ({digest:row.digest,role,comparison:row.comparison});
+      const claim = row => ({digest:row.digest,role,comparison:row.comparison,pair:row.pair});
       for (const row of rows) {
         await writeFile(row.claim, JSON.stringify(claim(row)), {flag:'wx',mode:0o600});
       }
@@ -146,12 +156,20 @@ export async function queuedResponses(items, { limits, submit, collect, ledger, 
     }
     const handles = await collect(rows, batchId);
     if(shared) await shared.settle(rows,handles);
-    let failure, rewrite = false, latest;
+    let invalidReceipt;
+    if (role === 'paired_probe') {
+      const ids = handles.map(handle=>handle.cacheReceipt?.id);
+      if (ids.length !== 2 || new Set(ids).size !== 2 ||
+          ids.some(id=>typeof id !== 'string' || !id.trim() || id === first.comparison)) {
+        invalidReceipt = Error('Expected two distinct Sol probe responses. Reconcile the saved Batch output.');
+      }
+    }
+    let failure = invalidReceipt, rewrite = false, latest;
     for (const handle of handles) {
       const required = handle.requiredCachedTokens;
       const usage = handle.completedResult.usage;
       const receipt = {...handle.cacheReceipt, role, usage};
-      const verified = verifiedRead(usage, required, role === 'seed');
+      const verified = !invalidReceipt && verifiedRead(usage, required, role === 'seed');
       const row = rows.find(item=>item.customId===handle.customId);
       const claim = await existing(row.claim);
       const repeated = recovering && claim.recorded;
@@ -162,7 +180,7 @@ export async function queuedResponses(items, { limits, submit, collect, ledger, 
           ? recovering && guard.saved.rewrite === sha256([row.digest,receipt,required])
           : canRecheckRewrite(previous,receipt,required);
       }
-      const outcome = !key ? 'ordinary' : rewrite ? 'rewrite' : !verified ? 'miss'
+      const outcome = invalidReceipt ? 'invalid_receipt' : !key ? 'ordinary' : rewrite ? 'rewrite' : !verified ? 'miss'
         : verifiedRead(usage,required) ? 'read' : 'seed_write';
       await ledger(base, { event:repeated ? 'reused' : 'completed', transport:shared?.transport ?? 'batch', batch_id:batchId,
         custom_id:handle.customId, cache_role:role, requiredCachedTokens:required, verified,
@@ -212,10 +230,10 @@ export async function queuedResponses(items, { limits, submit, collect, ledger, 
       guard.saved.passed = true;
       await replace(guard.file,guard.saved);
     }
-    if (key) seeded.set(key,latest);
+    if (key) seeded.set(key,{...latest, liveBase:recovering ? null : base});
   }
 
-  // Recover known work first. A new submission always starts with a singleton.
+  // Recover known jobs before deciding whether a fresh comparison is possible.
   for (const [batchId,{rows,role}] of recovery) await stage(rows,role,batchId);
   for (const [key, rows] of groups) {
     if(shared) {
@@ -245,17 +263,21 @@ export async function queuedResponses(items, { limits, submit, collect, ledger, 
     while (rows.length) {
       const prior = seeded.get(key);
       const pending = guard.saved && !guard.saved.passed;
-      const expired = prior?.created != null && Date.now()/1000 - prior.created >= 1800;
+      const age = Date.now()/1000 - prior?.created;
+      const fresh = prior?.liveBase === base && typeof prior.id === 'string' && prior.id.trim()
+        && Number.isSafeInteger(prior.created) && age >= 0 && age < 1800;
+      const expired = policy.probeLimit === 2 ? !fresh : age >= 1800 && prior?.created != null;
       const role = pending ? 'recheck' : !prior && !guard.saved ? 'seed'
         : width === 1 || expired ? 'probe' : 'reader';
-      const next = rows.slice(0,role === 'reader' ? width : 1);
+      const probingPair = role === 'probe' && policy.probeLimit === 2 && fresh;
+      const next = rows.slice(0,role === 'reader' ? width : probingPair ? 2 : 1);
       const comparison = pending ? guard.saved.comparison : prior?.id;
       for (const row of next) bindRequest(row,comparison);
       const [partition] = partitionBatchItems(next,limits);
       rows.splice(0,partition.length);
-      await stage(partition,role);
+      await stage(partition,probingPair && partition.length === 2 ? 'paired_probe' : role);
       width = role === 'seed' || (guard.saved && !guard.saved.passed) ? 1
-        : large ? Math.min(queuedCachePolicy.longContextReaderLimit, partition.length * 2) : limits.maxRequests;
+        : policy.readerLimit ?? (large ? Math.min(policy.longContextReaderLimit, partition.length * 2) : limits.maxRequests);
     }
   }
   return items.map(item => completed.get(item.customId));

@@ -41,3 +41,10 @@ directory, context, model, effort, ordered names, workers and heap option.
    miss offline. Run `npm run evals:people-index` when checking tag behavior.
 7. Report simulated coverage, real billing and human editorial review separately.
    Keep names, images, briefs, keys and request bodies out of public evidence.
+
+For an explicitly chosen local Sol trial, include `--sol-paired-probe` in
+preflight. Report `seedAndPairWrites` as a prefix-only risk estimate. Check
+both `paired_probe` rows and distinct response IDs in one job. A single
+miss holds the next job. Preserve both original claims across recovery.
+Use `npm run evals:openai-upgrade` to check paired failure, partial replay,
+stale evidence, individual usage and the default singleton path offline.

@@ -15,16 +15,21 @@ export function openAIProfile(model) {
     contextWindow:1050000,maxInput:922000,maxOutputTokens:128000};
 }
 
+// Shared by CLI preflight, immediate submissions and deferred preparation.
+const batchEfforts = new Set(['auto','minimal','low','medium','high','xhigh']);
+const maxEffortModels = new Set(['gpt-6-luna']);
+
 export function checkBatchModel(model, effort) {
   const profile = openAIProfile(model);
   if (!profile && /^gpt-(?:[6-9]|\d{2,})(?:\D|$)/i.test(model)) {
     throw new Error('Unreviewed OpenAI Batch model ' + model + '. Check model limits and service tier before submission.');
   }
-  if (profile && effort && !['minimal','auto','low','medium','high','xhigh'].includes(effort)) {
-    throw Error('Unsupported Batch reasoning effort: ' + effort);
+  if (effort && !batchEfforts.has(effort) && !(effort === 'max' && maxEffortModels.has(model))) {
+    throw Error(profile ? 'Unsupported Batch reasoning effort: ' + effort : 'invalid reasoningEffort: ' + effort);
   }
   if (profile && effort === 'minimal' && model.startsWith('gpt-6')) {
-    throw new Error('Unsupported minimal reasoning for ' + model + '. Choose low, medium, high or xhigh.');
+    throw new Error('Unsupported minimal reasoning for ' + model + '. Choose low, medium, high, xhigh' +
+      (maxEffortModels.has(model) ? ' or max.' : '.'));
   }
   return profile;
 }
@@ -95,6 +100,12 @@ export function canRecheckRewrite(seed, current, required) {
 export const queuedCachePolicy = Object.freeze({
   ttl:'30m', minimumReadFraction:0.95, maxWarmStartRewritesPerLevelAndKey:1, longContextReaderLimit:4,
 });
+
+export function cachePolicyFor(model, solPairedProbe) {
+  if (!solPairedProbe) return queuedCachePolicy;
+  if (model !== 'gpt-6.2-sol') throw Error('--sol-paired-probe requires gpt-6.2-sol.');
+  return {...queuedCachePolicy, probeLimit:2, readerLimit:2, longContextReaderLimit:2};
+}
 
 export function prefixEstimate(model, prefixTokens, estimatedInput, requests) {
   const rates=openAIProfile(model==='gpt-6.2-astra'?'gpt-6.3-astra':model)?.rates;

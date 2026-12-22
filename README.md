@@ -212,6 +212,12 @@ The running command polls for results. On interruption keep the private
 `.batch` directory. A cache miss or uncertain submission can halt progress.
 Run `npm run evals:openai-upgrade` for the offline regression suite.
 
+For a local `gpt-6.2-sol` trial, add `--sol-paired-probe --preflight` to see
+the risk of three prefix writes. With the opt-in flag, two real photo groups
+can test reuse together after the seed. Both must pass independently. Each
+can incur a full write. See the [Sol checks](wiki/openai-batch.md#sol-paired-probe).
+The default check still uses one request.
+
 The Ollama provider uses the official `ollama` JavaScript library. Images are
 sent by file path so no base64 encoding step is required.
 

@@ -24,6 +24,17 @@ describe("output budget planner", () => {
     expect(budget.maxOutputTokens).toBeGreaterThanOrEqual(8192);
   });
 
+  it("keeps Luna max above the low default and within the model cap", () => {
+    const options = { model: "gpt-6-luna", effort: "max", curatorCount: 9, decisionsCount: 10 };
+    const small = computeOutputBudget(options);
+    expect(small).toMatchObject({ effortBase: 64000, minUseful: 64000, inputs: { effort: "max" } });
+    expect(small.maxOutputTokens).toBeGreaterThanOrEqual(64000);
+    const large = computeOutputBudget({ ...options, estimatedInputTokens: 585131, minutesMax: 24 });
+    expect(large.maxOutputTokens).toBe(128000);
+    process.env.PHOTO_SELECT_MAX_OUTPUT_TOKENS_CAP = '48000';
+    expect(computeOutputBudget(options)).toMatchObject({ maxOutputTokens: 48000, minUseful: 64000 });
+  });
+
   it("scales by effort and gives xhigh a 64k minimum", () => {
     const low = computeOutputBudget({ effort: "low", estimatedInputTokens: 12000, minutesMax: 12, decisionsCount: 10 });
     const medium = computeOutputBudget({ effort: "medium", estimatedInputTokens: 12000, minutesMax: 12, decisionsCount: 10 });

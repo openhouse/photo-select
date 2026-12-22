@@ -2,7 +2,7 @@ import { openPlan, submitFlex } from './openaiPlan.js';
 import { planWave, chargeUSD, unitsPerUSD } from '../core/openaiProfiles.js';
 import { OpenAI } from 'openai';
 import { queuedResponses, resumeOrder } from './openaiQueue.js';
-import { openAIProfile, checkBatchModel, verifiedRead, prefixEstimate, queuedCachePolicy } from '../core/openaiProfiles.js';
+import { openAIProfile, checkBatchModel, verifiedRead, prefixEstimate, queuedCachePolicy, cachePolicyFor } from '../core/openaiProfiles.js';
 import { countGithubTextTokens } from '../core/githubBrief.js';
 import { sha256, CURATORS } from '../core/knowledgeLive.js';
 import { buildPrompt } from '../templates.js';
@@ -49,7 +49,6 @@ const FLEX_SERVICE_TIER = 'flex';
 const FLEX_TIMEOUT_MS = Number(process.env.PHOTO_SELECT_FLEX_TIMEOUT_MS || 15 * 60 * 1000);
 
 const TERMINAL_FAILURE = new Set(['failed', 'expired', 'cancelled', 'canceled']);
-const ALLOWED_REASONING_EFFORT = new Set(['auto', 'minimal', 'low', 'medium', 'high', 'xhigh']);
 
 const MAX_SAFE_ID_LENGTH = 200;
 
@@ -303,6 +302,7 @@ export default class OpenAIBatchProvider {
     maxBatchInputBytes = DEFAULT_MAX_BATCH_BYTES,
     maxBatchRequests = OPENAI_BATCH_MAX_REQUESTS,
     enableFallback = true,
+    solPairedProbe = false,
     helpers = {},
     adaptiveConcurrency = envBool('PHOTO_SELECT_ADAPTIVE_WORKERS'),
     adaptiveOptions = {},
@@ -314,6 +314,7 @@ export default class OpenAIBatchProvider {
     this.maxBatchInputBytes = Math.max(1, Number(maxBatchInputBytes) || 1);
     this.maxBatchRequests = Math.max(1, Number(maxBatchRequests) || 1);
     this.enableFallback = enableFallback;
+    this.solPairedProbe = solPairedProbe;
     this.pendingSubmissionGroups = new Map();
     this.adaptiveController = adaptiveConcurrency
       ? new AdaptiveConcurrencyController({
@@ -340,9 +341,6 @@ export default class OpenAIBatchProvider {
     checkBatchModel(model, reasoningEffort);
     if (this.queuedBatch(model) && this.completionWindow !== '24h') throw Error('Batch requires a 24h window.');
     if (!levelDir) throw new Error('levelDir is required for openai-batch provider');
-    if (reasoningEffort && !ALLOWED_REASONING_EFFORT.has(reasoningEffort)) {
-      throw new Error(`invalid reasoningEffort: ${reasoningEffort}`);
-    }
     const prepare = AsyncResource.bind(async () => {
       const deferred = typeof options.prepare === 'function'
         ? await options.prepare()
@@ -365,12 +363,6 @@ export default class OpenAIBatchProvider {
         reasoningEffort: preparedReasoningEffort,
         verbosity = 'low',
       } = preparedOptions;
-      if (
-        preparedReasoningEffort &&
-        !ALLOWED_REASONING_EFFORT.has(preparedReasoningEffort)
-      ) {
-        throw new Error(`invalid reasoningEffort: ${preparedReasoningEffort}`);
-      }
       checkBatchModel(model, preparedReasoningEffort);
       const dirs = await ensureDirs(levelDir);
       const responsesRequest = await this.buildResponsesRequest({
@@ -511,6 +503,7 @@ export default class OpenAIBatchProvider {
       if (this.queuedBatch(items[0].model)) {
         const handles = await queuedResponses(partitionable, {
           limits, ledger:appendLedger, seeded:this.seeded,
+          policy:cachePolicyFor(items[0].model,this.solPairedProbe),
           submit:(rows, save) => this.#submitPreparedGroup(rows, save),
           collect:(rows, id) => this.#collectQueued(rows, id),
         });
@@ -775,7 +768,10 @@ export default class OpenAIBatchProvider {
       first.dirs.inputs,
       items.length === 1 ? `${first.safe}.jsonl` : `batch-${groupDigest}.jsonl`
     );
-    const endpoints = this.enableFallback && !saveJob
+    // The legacy Chat Completions request cannot preserve an explicit max effort.
+    const allowFallback = this.enableFallback && !saveJob &&
+      !items.some(item => item.responsesRequest.body.reasoning?.effort === 'max');
+    const endpoints = allowFallback
       ? [DEFAULT_ENDPOINT, FALLBACK_ENDPOINT]
       : [DEFAULT_ENDPOINT];
     let batch;
@@ -837,7 +833,7 @@ export default class OpenAIBatchProvider {
           ...summary,
         })));
         if (isBillingLimitError(err)) throw err;
-        if (saveJob || !this.enableFallback || endpoint === FALLBACK_ENDPOINT) throw err;
+        if (!allowFallback || endpoint === FALLBACK_ENDPOINT) throw err;
       }
     }
 
@@ -1219,7 +1215,7 @@ export default class OpenAIBatchProvider {
 
 // Estimate the first request using the production renderer and budget. A
 // synthetic input builder keeps image bytes, people lookup and API calls out.
-export async function previewBatch({dir, budgetUSD, promptPath, contextText, curators, workers, batchSize, model, reasoningEffort, verbosity}) {
+export async function previewBatch({dir, budgetUSD, promptPath, contextText, curators, workers, batchSize, model, reasoningEffort, verbosity, solPairedProbe}) {
   const profile = checkBatchModel(model, reasoningEffort);
   if (!profile) throw Error('No reviewed Batch preflight profile for ' + model);
   const files = await listImages(dir);
@@ -1251,12 +1247,15 @@ export async function previewBatch({dir, budgetUSD, promptPath, contextText, cur
       estimate:'First group size and maximum output for every group. People lookup and later levels excluded.'};
   }
   const transport=capped?sharedPlan.transport:legacyTransport;
+  const cachePolicy = cachePolicyFor(model, solPairedProbe);
+  const prefixOnlyUSD = body.prompt_cache_key ? prefixEstimate(model,prefixTokens,budget.inputs.estimatedInputTokens,requests) : undefined;
+  if (prefixOnlyUSD && solPairedProbe) prefixOnlyUSD.seedAndPairWrites = Math.min(requests,3)*prefixOnlyUSD.write;
   return {model,transport,sharedPlan,workers,images:files.length,baseCurators:base.length,effort:reasoningEffort,
     batchSize,firstLevelRequests:requests,prefixTokens,estimatedInputTokens:budget.inputs.estimatedInputTokens,
     maxOutputTokens:budget.maxOutputTokens,cacheable:Boolean(body.prompt_cache_key),
     ...(profile.transport === 'batch' && body.prompt_cache_key ? {
-      cachePolicy:queuedCachePolicy,
+      cachePolicy,
     } : {}),
-    prefixOnlyUSD:body.prompt_cache_key ? prefixEstimate(model,prefixTokens,budget.inputs.estimatedInputTokens,requests) : undefined,
+    prefixOnlyUSD,
     requestsSent:0};
 }

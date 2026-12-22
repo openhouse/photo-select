@@ -34,6 +34,25 @@ read before the queue expands. A second miss stops the run. The allowance
 applies once per level and cache key. There is no additional paid test group.
 A successful offline replay cannot predict the hit rate for a large run.
 
+## Sol paired probe
+
+Use `--sol-paired-probe --preflight` with local `openai-batch` and
+`gpt-6.2-sol`. Check `prefixOnlyUSD.seedAndPairWrites` before deciding on
+paid work. That amount covers up to three prefix writes. Images, other
+input, output and subsequent jobs cost extra. Keep any trial separate from
+an active run. The option stays off unless requested.
+
+In a small synthetic study both single follow-ups rewrote the prefix. Four
+requests submitted in two pairs read it. The 30-minute seed unexpectedly
+hit an existing entry, and scheduling differed. These observations justify
+a test. They cannot establish that pairing causes reuse on photographs.
+
+A fresh seed can be followed by two groups sharing one job and one comparison
+ID. Find both `paired_probe` entries in `jobs.ndjson`. Each needs a billed
+read covering at least 95% of the prefix. A failed pair stops the queue.
+The next jobs are capped at two groups each. A single remaining group goes
+alone. The program never adds a purchase to fill a pair.
+
 The private `.batch` directory holds the queue, requests and receipts. Keep
 it with the level. After interrupted polling, run the same command with
 unchanged inputs to collect an accepted job. If the job ID is unknown, reconcile

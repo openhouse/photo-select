@@ -73,6 +73,101 @@ describe('local OpenAI model upgrade',()=>{
       .map(JSON.parse).filter(e=>e.event==='completed');
   }
 
+  const sol = {model:'gpt-6.2-sol'};
+  const paired = options => driver({solPairedProbe:true,...options});
+  it.each(['warm','cold'])('checks two distinct Sol groups after a %s seed and limits readers to pairs',async start=>{
+    observed[0]=start==='warm'?usage(shared):cold();
+    const results=await submit(paired(),8,sol);
+    expect(jobs.map(g=>g.length)).toEqual([1,2,2,2,1]);
+    expect(jobs[1].map(r=>r.body.prompt_cache_options.comparison_response_id)).toEqual(['resp_0','resp_0']);
+    expect(new Set(jobs.flat().map(r=>r.body.prompt_cache_key)).size).toBe(1);
+    expect(results.map(r=>JSON.parse(r.value.completedResult.raw).decisions[0].filename))
+      .toEqual(['0.jpg','1.jpg','2.jpg','3.jpg','4.jpg','5.jpg','6.jpg','7.jpg']);
+    expect((await ledger()).map(e=>e.cache_role)).toEqual(['seed','paired_probe','paired_probe','reader','reader','reader','reader','reader']);
+  });
+  it.each([1,2])('charges both Sol probe rows and holds all readers when row %i rewrites',async miss=>{
+    observed=[usage(shared),usage(shared),usage(shared)];
+    observed[miss]=cold();
+    responseExtra[miss]={prompt_cache_diagnostics:{type:'cache_hit'}};
+    for(const p of [paired(),driver()]){
+      const results=await submit(p,7,sol);
+      expect(results.every(r=>r.reason?.code==='PROMPT_CACHE_PAIRED_PROBE_MISS')).toBe(true);
+    }
+    expect(jobs.map(g=>g.length)).toEqual([1,2]);
+    expect((await ledger()).map(e=>e.verified)).toEqual([true,miss!==1,miss!==2]);
+  });
+  it('replays the measured Sol read sizes and ignores an unavailable diagnostic when usage proves reuse',async()=>{
+    const large=' gallery'.repeat(543032);
+    observed=Array(5).fill(usage(543066,543066));
+    responseExtra[1]={prompt_cache_diagnostics:{type:'comparison_response_not_found'}};
+    const results=await submit(paired(),5,{...sol,promptCachePrefix:large,prompt:large+' review'});
+    expect(results.every(r=>r.status==='fulfilled')).toBe(true);
+    expect(jobs.map(g=>g.length)).toEqual([1,2,2]);
+    expect((await ledger()).map(e=>e.requiredCachedTokens)).toEqual(Array(5).fill(515881));
+  },30000);
+  it.each(['under threshold','duplicate response','missing ID','invalid decision'])(
+    'stops the Sol pair before readers on %s even with a full first read',async problem=>{
+      if(problem==='under threshold') observed[2]=usage(Math.ceil(shared*0.95)-1);
+      if(problem==='duplicate response') responseExtra[2]={id:'resp_1'};
+      if(problem==='missing ID') responseExtra[2]={id:undefined};
+      if(problem==='invalid decision'){
+        const content=client.files.content.getMockImplementation();
+        client.files.content.mockImplementation(async id=>{
+          const file=await content(id);
+          return {text:async()=>(await file.text()).replace('2.jpg','other.jpg')};
+        });
+      }
+      const results=await submit(paired(),6,sol);
+      expect(results[3].status).toBe('rejected');
+      expect(jobs.map(g=>g.length)).toEqual([1,2]);
+      if (problem==='duplicate response' || problem==='missing ID') {
+        for (const p of [paired(),driver()]) {
+          expect((await submit(p,6,sol))[0].reason?.message).toMatch(/two distinct Sol probe responses/);
+        }
+        expect(jobs.map(g=>g.length)).toEqual([1,2]);
+        const rows=(await ledger()).filter(e=>e.cache_role==='paired_probe');
+        expect(rows).toHaveLength(2);
+        expect(rows.every(e=>e.usage && !e.verified && e.cache_result==='invalid_receipt')).toBe(true);
+      }
+    });
+  it('holds a partially recovered Sol pair and rejoins the complete job once without a new seed',async()=>{
+    client.batches.retrieve.mockImplementationOnce(client.batches.retrieve.getMockImplementation())
+      .mockRejectedValueOnce(Error('poll interrupted'));
+    expect((await submit(paired(),5,sol))[0].reason.message).toContain('poll interrupted');
+    expect((await submit(paired(),2,sol))[0].reason?.message).toMatch(/complete.*pair/i);
+    expect(jobs.map(g=>g.length)).toEqual([1,2]);
+    expect((await submit(paired(),5,sol)).every(r=>r.status==='fulfilled')).toBe(true);
+    expect(jobs.map(g=>g.length)).toEqual([1,2,1,1]);
+    expect(await ledger()).toHaveLength(5);
+  });
+  it('keeps a singleton when both comparison-bound Sol rows exceed the byte limit',async()=>{
+    const first=await submit(paired({maxBatchRequests:1}),3,sol);
+    expect(first.every(r=>r.status==='fulfilled')).toBe(true);
+    const maxBatchInputBytes=jobs.slice(1).reduce((s,g)=>s+Buffer.byteLength(JSON.stringify(g[0].body)),0);
+    const other=paired({maxBatchInputBytes});
+    const next=await Promise.allSettled([3,4,5].map(i=>other.submit({
+      ...sol,levelDir:path.join(root,'small'),curators,images:[i+'.jpg'],reasoningEffort:'xhigh',
+      promptCachePrefix:prefix,prompt:prefix+'\nReview '+i+'.jpg',
+    })));
+    expect(next.every(r=>r.status==='fulfilled')).toBe(true);
+    expect(jobs.map(g=>g.length)).toEqual([1,1,1,1,1,1]);
+  });
+  it('keeps the Sol singleton default and never manufactures a second probe row',async()=>{
+    await submit(driver(),5,sol);
+    expect(jobs.map(g=>g.length)).toEqual([1,1,3]);
+  });
+  it('uses only the two requested Sol groups when a pair would require buying another',async()=>{
+    const results=await submit(paired(),2,sol);
+    expect(results.every(r=>r.status==='fulfilled')).toBe(true);
+    expect(jobs.map(g=>g.length)).toEqual([1,1]);
+  });
+  it.each([undefined, -1801, 60])('requires a fresh dated Sol seed before pairing, offset %s',async offset=>{
+    responseExtra[0]={created_at:offset===undefined?undefined:Math.floor(Date.now()/1000)+offset};
+    const results=await submit(paired(),4,sol);
+    expect(results.every(r=>r.status==='fulfilled')).toBe(true);
+    expect(jobs.map(g=>g.length)).toEqual([1,1,2]);
+  });
+
   it('retains a warm read followed by a full 30m rewrite and never buys a dummy third job',async()=>{
     observed=[usage(shared), cold()];
     const results=await submit(driver(),2);

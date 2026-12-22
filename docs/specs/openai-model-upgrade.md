@@ -11,6 +11,7 @@ specification is `npm run evals:openai-upgrade`. All fixtures are synthetic.
 | Local preflight | Print an aggregate JSON plan. Read the brief and directory entries only. Skip people lookup, archive, moves and API calls. |
 | Long context, nine names, xhigh, 20 workers | Keep the complete rendered instructions and image inputs. Reserve 4,096 tokens per high-detail image, account for schema and dynamic text, enforce model limits even with larger environment overrides. |
 | GPT-6.3 Astra, 6.2 Astra or 6.2 Sol | Use the Batch API for Responses. Disable automatic create retries and endpoint fallback. Keep a 24h window per job. |
+| Luna with `--reasoning-effort max` | Pass `max` unchanged to Responses and record it on the ticket. Use the xhigh token reserve and minimum under the 128,000-token output cap. Never fall back to an endpoint that drops Max. Other models retain their existing effort choices. |
 | Reviewed Flex model, compatible cohort | Keep Flex and verify the returned tier. The earlier 5.6 Terra key stays stable. |
 | Unknown GPT-6 or later, missing file, invalid effort or unusable budget | Fail before submission. Never truncate or pick another model. |
 | Stable prefix | Explicit 30m breakpoint after rendered context. Bind the queued key to model, prefix, schema, verbosity and effort. Keep variable content after the breakpoint. |
@@ -26,6 +27,22 @@ o200k_base count is an estimate. Service tokenization, queue limits, cache lifet
 availability, output volume and final cost require live evidence.
 
 ## Queued cache recovery
+
+### Optional paired Sol check
+
+The default rules below still apply outside this experiment. With
+`--sol-paired-probe` on local `openai-batch` and `gpt-6.2-sol`, preflight
+shows the prefix cost of a seed and two writes. Reject the option for other
+models and routes. The option changes scheduling only.
+
+| Case | Expected result |
+| --- | --- |
+| Fresh same-level seed and two eligible groups | Bind both requests to the same comparison ID. Keep their original images and separate decisions. Submit one two-row job. |
+| Fewer than two groups, request or byte limit, old or undated evidence, recovered work | Check a single requested group. Preserve the ordinary singleton rewrite and recheck rules. |
+| Either paired read below 95%, including an equal rewrite | Record both observed usages. Hold before sending more. No paid recheck of this pair. |
+| Missing or repeated response ID, invalid decision, changed or partial recovery | Preserve outputs and hold. Rejoin a known complete pair by both request digests. Never retry an uncertain create. |
+| Both reads verified | Limit later jobs to two real groups. Keep the 30-minute setting and ordinary per-row checks. |
+
 
 Use the individual Responses body's `usage.input_tokens_details`. A Batch total,
 an envelope count or a diagnostics label cannot stand in for a billed read.

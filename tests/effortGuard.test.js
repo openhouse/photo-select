@@ -8,6 +8,16 @@ describe('effort guard', () => {
     delete process.env.PHOTO_SELECT_USER_EFFORT;
   });
 
+  it('treats xhigh as a downgrade when max is requested', () => {
+    process.env.PHOTO_SELECT_USER_EFFORT = 'max';
+    try {
+      expect(() => enforceEffortGuard('xhigh')).toThrow(/EffortGuard/);
+      expect(() => enforceEffortGuard('max')).not.toThrow();
+    } finally {
+      delete process.env.PHOTO_SELECT_USER_EFFORT;
+    }
+  });
+
   it('allows auto', () => {
     process.env.PHOTO_SELECT_USER_EFFORT = 'auto';
     expect(() => enforceEffortGuard('minimal')).not.toThrow();

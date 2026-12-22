@@ -808,6 +808,36 @@ describe('OpenAIBatchProvider', () => {
     await expect(provider.collect(handle)).rejects.toMatchObject({ code: 'OPENAI_RESPONSE_NO_OUTPUT' });
   });
 
+  it('preserves Luna max through deferred preparation, cache reuse and Flex receipts', async () => {
+    installCacheResponsesMock(client, [CACHE_WRITE_USAGE, CACHE_HIT_USAGE, CACHE_HIT_USAGE]);
+    const provider = new OpenAIBatchProvider({client, helpers, aggregationWindowMs: 10});
+    const prefix = 'Large stable context. '.repeat(300);
+    const handles = await Promise.all(['a','b','c'].map(name => provider.submit({
+      levelDir: tmpDir, model: 'gpt-6-luna',
+      prepare: async () => ({prompt: prefix + name, promptCachePrefix: prefix,
+        images: [name + '.jpg'], curators: ['A'], reasoningEffort: 'max'}),
+    })));
+    const tickets = await Promise.all(handles.map(async handle => {
+      const saved = await fs.readFile(path.join(tmpDir, '.batch', 'inputs', handle.safeId + '.jsonl'), 'utf8');
+      const {body} = JSON.parse(saved);
+      expect(body).toMatchObject({model: 'gpt-6-luna', service_tier: 'flex', reasoning: {effort: 'max'}});
+      expect(body.max_output_tokens).toBeGreaterThanOrEqual(64000);
+      return JSON.parse(await fs.readFile(handle.ticketPath, 'utf8'));
+    }));
+    expect(tickets.map(t => t.cache_role)).toEqual(['seed','probe','reader']);
+    expect(tickets.map(t => t.output_budget.effort)).toEqual(['max','max','max']);
+  });
+
+  it('never resubmits a Luna max group through a fallback that drops effort', async () => {
+    const provider = new OpenAIBatchProvider({client, helpers, aggregationWindowMs: 0});
+    client.batches.create.mockRejectedValueOnce(new Error('Responses unavailable'));
+    await expect(provider.submit({levelDir: tmpDir, model: 'gpt-6-luna',
+      images: ['single.jpg'], prompt: 'One group', reasoningEffort: 'max'}))
+      .rejects.toThrow('Responses unavailable');
+    expect(client.files.create).toHaveBeenCalledTimes(1);
+    expect(client.batches.create).toHaveBeenCalledTimes(1);
+  });
+
   it('accepts xhigh reasoning effort and uses dynamic output budget', async () => {
     const provider = new OpenAIBatchProvider({ client, enableFallback: false, helpers });
     const imagePath = path.join(tmpDir, 'a.jpg');
