@@ -79,6 +79,7 @@ program
     process.env.PHOTO_SELECT_REASONING_EFFORT
   )
   .option("--preflight", "Check local OpenAI Batch inputs and costs without submitting or moving images")
+  .option("--openai-budget-usd <amount>", "Use the shared planner with this cumulative base USD limit", process.env.PHOTO_SELECT_OPENAI_BUDGET_USD)
   .option("--no-recurse", "Process a single directory only")
   .option(
     "--target-level-size <n>",
@@ -356,15 +357,20 @@ process.env.PHOTO_SELECT_USER_EFFORT = finalReasoningEffort;
     if (program.opts().preflight && (provider !== 'openai-batch' || privateEnabled)) {
       program.error('--preflight requires local openai-batch.');
     }
+    const budgetUSD=program.opts().openaiBudgetUsd;
+    if (budgetUSD!==undefined && (provider!=='openai-batch' || privateEnabled))
+      program.error('Shared planning requires local openai-batch.');
     let batchContext;
     if (provider === 'openai-batch' && !privateEnabled) {
+      const {checkPlanRoot}=await import('./providers/openaiPlan.js');
+      await checkPlanRoot(path.resolve(dir),budgetUSD!==undefined);
       const { checkBatchModel } = await import('./core/openaiProfiles.js');
       const profile = checkBatchModel(finalModel, finalReasoningEffort);
-      if (program.opts().preflight || profile?.transport === 'batch') {
+      if (budgetUSD!==undefined || program.opts().preflight || profile?.transport === 'batch') {
         const { previewBatch } = await import('./providers/openai-batch.js');
         batchContext = contextPath ? await readFile(path.resolve(contextPath), 'utf8') : '';
         if (contextPath && !batchContext.trim()) program.error('Empty context file.');
-        const plan = await previewBatch({dir:path.resolve(dir), promptPath, contextText:batchContext,
+        const plan = await previewBatch({budgetUSD,dir:path.resolve(dir), promptPath, contextText:batchContext,
           curators, workers, batchSize:Number(process.env.PHOTO_SELECT_BATCH_SIZE),
           model:finalModel, reasoningEffort:finalReasoningEffort, verbosity});
         console.log(JSON.stringify(plan));
@@ -427,6 +433,11 @@ process.env.PHOTO_SELECT_USER_EFFORT = finalReasoningEffort;
       console.log(`${provider}: private audit saved in ${journal.root}`);
     }
     const driver = liveRun?.provider || await getProvider(provider, { journal, requestController });
+    if (budgetUSD!==undefined) {
+      driver.sharedPlan={dir:absDir,budgetUSD,workers};
+      const {openPlan}=await import('./providers/openaiPlan.js');
+      await openPlan(driver.sharedPlan,finalModel);
+    }
     if (batchContext !== undefined) driver.contextText = batchContext;
     await triageDirectory({
       dir: absDir,

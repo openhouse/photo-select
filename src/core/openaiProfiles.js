@@ -1,13 +1,18 @@
 // Capability evidence and review procedure in RFC 0016. Never infer Flex from a version.
-const transports = new Map([
-  ['gpt-6.3-astra', 'batch'], ['gpt-6.2-astra', 'batch'], ['gpt-6.2-sol', 'batch'],
-  ['gpt-6.1-terra', 'flex'], ['gpt-6.1-sol', 'flex'], ['gpt-6-astra', 'flex'],
-  ['gpt-6-sol', 'flex'], ['gpt-6-luna', 'flex'], ['gpt-5.6-terra', 'flex'],
+// Batch/Flex base rates per million tokens, in ten-thousandths of a dollar.
+// https://developers.openai.com/api/docs/pricing — ordinary, output, read, 30m write.
+const models = new Map([
+  ['gpt-6.3-astra',['batch',[40000,200000,2000,50000]]], ['gpt-6.2-sol',['batch',[10000,50000,500,12500]]],
+  ['gpt-6.1-terra',['flex',[5000,25000,250,6250]]], ['gpt-6-luna',['flex',[500,2500,50,625]]],
+  // Existing routes without an up-to-date tariff stay outside capped dispatch.
+  ['gpt-6.2-astra',['batch']], ['gpt-6.1-sol',['flex']], ['gpt-6-astra',['flex']],
+  ['gpt-6-sol',['flex']], ['gpt-5.6-terra',['flex']],
 ]);
 
 export function openAIProfile(model) {
-  const transport = transports.get(model);
-  if (transport) return { transport, contextWindow: 1050000, maxInput: 922000, maxOutputTokens: 128000 };
+  const [transport,rates]=models.get(model) ?? [];
+  if (transport) return {transport,rates:rates?.slice(),reviewed:rates?'2026-12-22':undefined,
+    contextWindow:1050000,maxInput:922000,maxOutputTokens:128000};
 }
 
 export function checkBatchModel(model, effort) {
@@ -22,6 +27,42 @@ export function checkBatchModel(model, effort) {
     throw new Error('Unsupported minimal reasoning for ' + model + '. Choose low, medium, high or xhigh.');
   }
   return profile;
+}
+
+export const unitsPerUSD = 1e10;
+export function chargeUnits(model, usage) {
+  const profile = openAIProfile(model);
+  if (!profile?.rates) throw Error('No reviewed Batch/Flex price for '+model);
+  const {input_tokens:n,output_tokens:o,input_tokens_details:d} = usage;
+  const {cached_tokens:r,cache_write_tokens:w} = d || {};
+  if (![n,o,r,w].every(v=>Number.isSafeInteger(v)&&v>=0) || r+w>n ||
+      n>profile.maxInput || o>profile.maxOutputTokens || n+o>profile.contextWindow ||
+      (d?.cache_write_tokens_details && (d.cache_write_tokens_details.ttl_30m_tokens!==w ||
+        d.cache_write_tokens_details.ttl_12h_tokens!==0))) throw Error('Unverifiable billed usage. Keep reservation.');
+  const [input,output,read,write]=profile.rates;
+  return ((n-r-w)*input+r*read+w*write)*(n>272000?2:1)+o*output*(n>272000?1.5:1);
+}
+
+export function chargeUSD(model,usage) { return chargeUnits(model,usage)/unitsPerUSD; }
+
+// The same admission decision for a provisional estimate and a real prepared request.
+export function planWave({model,workers,budgetUSD,spent=0,remaining,key,prior,guard,previous=0,now,preview=false}) {
+  const profile=openAIProfile(model);
+  if (!profile?.rates || !Number.isSafeInteger(workers) || workers<1 ||
+      !Number.isSafeInteger(now) || (!preview && now>Date.parse(profile.reviewed)+90*86400000))
+    throw Error('Review model, price, workers and profile date before using the shared planner.');
+  const cap=preview?Number.MAX_SAFE_INTEGER:Math.round(Number(budgetUSD)*unitsPerUSD);
+  if ((!preview && !/^\d+(\.\d{1,6})?$/.test(String(budgetUSD))) || !Number.isSafeInteger(cap) || cap<=0 ||
+      !Number.isSafeInteger(spent) || spent<0) throw Error('Invalid OpenAI base budget or spend.');
+  const reserve=chargeUnits(model,{input_tokens:profile.maxInput,output_tokens:profile.maxOutputTokens,
+    input_tokens_details:{cached_tokens:0,cache_write_tokens:profile.maxInput}});
+  const age=now/1000-prior?.created;
+  const role=!key?'ordinary':guard && !guard.passed?'recheck':!prior && !guard?'seed'
+    : !previous || !(age>=0 && age<1800)?'probe':'reader';
+  const limit=role==='reader'?Math.min(queuedCachePolicy.longContextReaderLimit,previous*2):1;
+  const width=Math.min(limit,workers,remaining,Math.floor((cap-spent)/reserve));
+  if (remaining && width<1) throw Error('OpenAI budget cannot reserve the next group. No new submissions.');
+  return {transport:profile.transport,profile:profile.reviewed,cap,reserve,width,role};
 }
 
 export function verifiedRead(usage, required, seed = false) {
@@ -56,9 +97,10 @@ export const queuedCachePolicy = Object.freeze({
 });
 
 export function prefixEstimate(model, prefixTokens, estimatedInput, requests) {
-  if (!['gpt-6.3-astra','gpt-6.2-astra','gpt-6.2-sol'].includes(model)) return;
-  const rate = (model === 'gpt-6.2-sol' ? 1 : 4) * (estimatedInput > 272000 ? 2 : 1);
-  const write = prefixTokens * rate * 1.25 / 1e6, read = prefixTokens * rate * 0.05 / 1e6;
+  const rates=openAIProfile(model==='gpt-6.2-astra'?'gpt-6.3-astra':model)?.rates;
+  if (!rates) return;
+  const scale=prefixTokens*(estimatedInput>272000?2:1)/unitsPerUSD;
+  const write=scale*rates[3], read=scale*rates[2];
   return {write, read, oneWriteThenReads:requests ? write + (requests-1)*read : 0,
     twoWritesAtRisk:Math.min(requests,2)*write};
 }

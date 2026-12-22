@@ -1,6 +1,6 @@
 # Switching OpenAI models in Photo Select
 
-[RFC 0017](../rfcs/0017-openai-model-portability.md) is proposed. The [current guarantees](openai-model-upgrade.md) remain in force.
+[RFC 0017](../rfcs/0017-openai-model-portability.md) has an opt-in pilot for local `openai-batch`. The [previous behavior](openai-model-upgrade.md) remains the default until live acceptance.
 
 ## Executable baseline
 
@@ -12,7 +12,13 @@ Run `npm run evals:openai-portability` with Node 20. It uses an isolated directo
 
 These checks exercise local planning and serialization. They cannot establish current service eligibility, live reuse, spend or photographic quality.
 
-## Required before enabling the shared policy
+## Pilot and rollout requirements
+
+The pilot supports GPT-6.3 Astra and GPT-6.2 Sol on Batch, and GPT-6.1 Terra and GPT-6 Luna on Flex, including short queues. Each route uses the same planner. Other profiles stay outside the pilot until their prices are verified. Refresh the dated rates within 90 days. This review interval is a local pilot choice.
+
+The base USD limit spans levels in one selection root. The reserve uses the maximum supported input at the long write rate plus maximum output. This deliberately exceeds the typical bill. It excludes taxes, regional and account-specific premiums. The first-level estimate assumes the first group's size and maximum output throughout. It excludes repairs. Recovery uses the recorded charges, including unresolved reservations, before any new admission.
+
+Run `npm run evals:openai-portability` for the two-route simulated provider cases and `npm run evals:openai-upgrade` for interrupted launcher recovery. Live editorial quality, capacity and realized costs remain open.
 
 | Scenario | Expected observation |
 | --- | --- |

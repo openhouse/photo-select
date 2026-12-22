@@ -1,3 +1,4 @@
+import {githubReplyIssues} from '../core/githubCuration.js';
 import path from 'node:path';
 import { readFile, writeFile, mkdir, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -53,10 +54,13 @@ function bindRequest(row, comparison) {
   row.comparison = comparison;
 }
 
-function verifyDecisions(handle) {
+function verifyDecisions(handle, strict) {
   const expected = new Set(handle.used.map(file => path.basename(file)));
   const {reply} = reconcileDecisionFilenames(handle.completedResult.raw, [...expected]);
-  const {decisions} = JSON.parse(reply);
+  const parsed=JSON.parse(reply);
+  if(strict && githubReplyIssues(parsed,[...expected]).length)
+    throw Object.assign(Error('Invalid minutes, closing question or file decisions.'),{code:'INVALID_DECISIONS'});
+  const {decisions} = parsed;
   if (!Array.isArray(decisions) || decisions.some(d =>
     !['keep','aside'].includes(d?.decision) || !expected.delete(d.filename)) || expected.size) {
     throw Object.assign(Error('Batch decisions must cover the requested filenames exactly once.'),
@@ -67,6 +71,7 @@ function verifyDecisions(handle) {
 // An exclusive claim precedes every billable create. Only a known remote ID
 // permits a restart. A lost create acknowledgement is deliberately ambiguous.
 export async function queuedResponses(items, { limits, submit, collect, ledger, seeded }) {
+  const shared=limits.shared;
   const groups = new Map(), recovery = new Map(), completed = new Map();
   const base = items[0].dirs.base;
   const guards = new Map();
@@ -119,6 +124,7 @@ export async function queuedResponses(items, { limits, submit, collect, ledger, 
       }
     }
     if (!batchId) {
+      if(shared) await shared.reserve(rows);
       const claim = row => ({digest:row.digest,role,comparison:row.comparison});
       for (const row of rows) {
         await writeFile(row.claim, JSON.stringify(claim(row)), {flag:'wx',mode:0o600});
@@ -129,7 +135,7 @@ export async function queuedResponses(items, { limits, submit, collect, ledger, 
         });
         batchId = handles[0].batchId;
       } catch (err) {
-        if (isBillingLimitError(err)) {
+        if (!shared && isBillingLimitError(err)) {
           for (const row of rows) if (!(await existing(row.claim)).batchId) await rm(row.claim);
         }
         throw err;
@@ -139,6 +145,7 @@ export async function queuedResponses(items, { limits, submit, collect, ledger, 
       console.log('OpenAI Batch ' + role + ' · ' + rows.length + ' request(s) · ' + batchId);
     }
     const handles = await collect(rows, batchId);
+    if(shared) await shared.settle(rows,handles);
     let failure, rewrite = false, latest;
     for (const handle of handles) {
       const required = handle.requiredCachedTokens;
@@ -157,7 +164,7 @@ export async function queuedResponses(items, { limits, submit, collect, ledger, 
       }
       const outcome = !key ? 'ordinary' : rewrite ? 'rewrite' : !verified ? 'miss'
         : verifiedRead(usage,required) ? 'read' : 'seed_write';
-      await ledger(base, { event:repeated ? 'reused' : 'completed', transport:'batch', batch_id:batchId,
+      await ledger(base, { event:repeated ? 'reused' : 'completed', transport:shared?.transport ?? 'batch', batch_id:batchId,
         custom_id:handle.customId, cache_role:role, requiredCachedTokens:required, verified,
         cache_result:outcome, cache_diagnostic:receipt.diagnostic, ...(repeated ? {} : {usage}) });
       if (!repeated) await replace(row.claim,{...claim,recorded:true});
@@ -168,10 +175,33 @@ export async function queuedResponses(items, { limits, submit, collect, ledger, 
       if (!latest || receipt.created >= latest.created) latest = receipt;
     }
     // Record every billed row in an accepted job before stopping on a miss.
-    if (failure) throw failure;
+    if (failure) {
+      if(shared) await shared.hold(failure.code);
+      throw failure;
+    }
     for (const handle of handles) {
-      verifyDecisions(handle);
-      completed.set(handle.customId, handle);
+      try {
+        verifyDecisions(handle,shared);
+        completed.set(handle.customId,handle);
+      } catch(err) {
+        if(!shared || !(err instanceof SyntaxError) || rewrite) throw err;
+        if(role==='repair') {
+          throw Object.assign(Error('Invalid JSON after the single format retry.'),
+            {code:'INVALID_JSON',repair_suggestion:{type:'repair_suggestion',patch:''}});
+        }
+        // Retry the frozen body once with its own durable identity and reservation.
+        const original=rows.find(r=>r.customId===handle.customId);
+        const customId='repair-'+original.customId;
+        const jsonl=JSON.stringify({...JSON.parse(original.jsonl),custom_id:customId})+'\n';
+        const row={...original,customId,jsonl,id:customId,safe:customId,digest:sha256(jsonl),
+          claim:original.claim+'.repair'};
+        const saved=await existing(row.claim);
+        if(saved && (saved.digest!==row.digest || !saved.batchId || saved.role!=='repair'))
+          throw Error('Reconcile the original format repair.');
+        await stage([row],'repair',saved?.batchId);
+        completed.set(original.customId,{...completed.get(customId),customId:original.customId});
+        if(!saved) await ledger(base,{event:'retry_recovered',custom_id:original.customId});
+      }
     }
     if (rewrite && !guard.saved) {
       guard.saved = {rewrite:sha256([first.digest,latest,handles[0].requiredCachedTokens]), comparison:latest.id};
@@ -188,6 +218,22 @@ export async function queuedResponses(items, { limits, submit, collect, ledger, 
   // Recover known work first. A new submission always starts with a singleton.
   for (const [batchId,{rows,role}] of recovery) await stage(rows,role,batchId);
   for (const [key, rows] of groups) {
+    if(shared) {
+      const guard=guards.get(key);
+      let previous=0;
+      while(rows.length) {
+        const prior=seeded.get(key);
+        const pending=guard?.saved && !guard.saved.passed;
+        const {role,width}=shared.next({remaining:rows.length,key,prior,guard:guard?.saved,previous});
+        const next=rows.slice(0,width);
+        for(const row of next) bindRequest(row,pending?guard.saved.comparison:prior?.id);
+        const [partition]=partitionBatchItems(next,limits);
+        await stage(partition,role);
+        rows.splice(0,partition.length);
+        previous=role==='seed'?0:partition.length;
+      }
+      continue;
+    }
     if (!key) {
       for (const row of rows) bindRequest(row);
       for (const partition of partitionBatchItems(rows,limits)) await stage(partition,'ordinary');

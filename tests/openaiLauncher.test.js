@@ -17,7 +17,7 @@ it('passes the configured version to nvm before loading native image bindings',a
   expect((await fs.readFile(path.join(root,'pin'),'utf8')).trim()).toBe((await fs.readFile('.nvmrc','utf8')).trim());
 });
 
-it('uses the installed launcher, preserves the panel and handles a changed context on resume',async()=>{
+it.each([false,true])('uses the installed launcher, preserves the panel and handles a changed context on resume (capped=%s)',async capped=>{
   const source=path.join(root,'sample space');
   const context=path.join(root,'context.txt');
   await fs.mkdir(source);
@@ -51,18 +51,19 @@ it('uses the installed launcher, preserves the panel and handles a changed conte
         const filenames=body.input[1].content.filter(c=>c.text?.startsWith('{')).map(c=>JSON.parse(c.text).filename);
         const output={minutes:Array.from({length:16},()=>({speaker:'A',text:'Which picture follows?'})),
           decisions:filenames.map(filename=>({filename,decision:'aside',reason:'Test'}))};
-        return JSON.stringify({custom_id,response:{status_code:200,body:{model:body.model,status:'completed',
-          usage:{input_tokens:6500,input_tokens_details:{cached_tokens:5100}},output_text:JSON.stringify(output)}}});
+        return JSON.stringify({custom_id,response:{status_code:200,body:{id:'resp_'+custom_id,created_at:Math.floor(Date.now()/1000),service_tier:'default',model:body.model,status:'completed',
+          usage:{input_tokens:6500,output_tokens:30,input_tokens_details:{cached_tokens:5100,cache_write_tokens:0}},output_text:JSON.stringify(output)}}});
       }).join('\\n')});
   `);
   const env={PATH:path.dirname(process.execPath)+':'+process.env.PATH,HOME:root,NVM_DIR:root,OPENAI_API_KEY:'synthetic',
     DOTENV_CONFIG_PATH:path.join(root,'none'),NODE_OPTIONS:'--import='+pathToFileURL(preload).href,PHOTO_SELECT_DISABLE_PEOPLE:'1',
     CAPTURE:path.join(root,'jobs'),PHOTO_SELECT_BATCH_AGGREGATION_MS:'60'};
-  const launch=async STOP=>promisify(execFile)('bash',[script,'--dir',source,'--provider','openai-batch','--model','gpt-6.3-astra',
+  const launch=async (STOP,limit=capped)=>promisify(execFile)('bash',[script,...(limit?['--openai-budget-usd','55']:[]),'--dir',source,'--provider','openai-batch','--model','gpt-6.3-astra',
     '--reasoning-effort','xhigh','--workers','20','--verbose','--curators',names,'--context',context],
     {env:{...env,STOP},cwd:root,timeout:15000}).then(r=>({...r,code:0}),err=>err);
   const first=await launch('1');
   expect(first.stderr).toContain('Interrupted while polling');
+  if(capped) expect((await launch('0',false)).stderr).toMatch(/original OpenAI budget/);
   await fs.writeFile(context,brief+'correction');
   const second=await launch('0');
   expect(second.stderr).toContain('Changed or uncertain Batch request');

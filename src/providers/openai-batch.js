@@ -1,3 +1,5 @@
+import { openPlan, submitFlex } from './openaiPlan.js';
+import { planWave, chargeUSD, unitsPerUSD } from '../core/openaiProfiles.js';
 import { OpenAI } from 'openai';
 import { queuedResponses, resumeOrder } from './openaiQueue.js';
 import { openAIProfile, checkBatchModel, verifiedRead, prefixEstimate, queuedCachePolicy } from '../core/openaiProfiles.js';
@@ -287,7 +289,7 @@ async function streamToText(resp) {
 
 export default class OpenAIBatchProvider {
   name = 'openai-batch';
-  queuedBatch = model => openAIProfile(model)?.transport === 'batch';
+  queuedBatch = model => Boolean(this.sharedPlan) || openAIProfile(model)?.transport === 'batch';
   resumeOrder = resumeOrder;
   seeded = new Map();
   supportsAsync = true;
@@ -487,6 +489,24 @@ export default class OpenAIBatchProvider {
         };
       });
       const limits = { maxRequests:this.maxBatchRequests, maxBytes:this.maxBatchInputBytes };
+      if (this.sharedPlan) {
+        const shared=await openPlan(this.sharedPlan,items[0].model);
+        const flex=shared.transport==='flex';
+        for(const item of partitionable) {
+          const {body}=item.responsesRequest;
+          if(flex) body.service_tier='flex';
+          item.jsonl=item.encode(body);
+          if(item.promptCacheKey) item.promptCacheKey=sha256([item.dirs.base,shared.transport,
+            item.promptCacheKey,body.text,body.reasoning,body.prompt_cache_options]);
+        }
+        const handles=await queuedResponses(partitionable,{
+          limits:{...limits,shared},ledger:appendLedger,seeded:this.seeded,
+          submit:(rows,save)=>flex?submitFlex(rows,save,this.client):this.#submitPreparedGroup(rows,save),
+          collect:(rows,id)=>this.#collectQueued(rows,id),
+        });
+        handles.forEach(resolveHandle);
+        return;
+      }
       const plan = planCacheSeededBatches(partitionable, limits);
       if (this.queuedBatch(items[0].model)) {
         const handles = await queuedResponses(partitionable, {
@@ -724,7 +744,7 @@ export default class OpenAIBatchProvider {
     let text;
     try { text = await readFile(saved,'utf8'); }
     catch (err) {
-      if (err.code !== 'ENOENT') throw err;
+      if (err.code !== 'ENOENT' || batchId.startsWith('flex-')) throw err;
       await this.collect(handles[0]);
       text = await readFile(saved,'utf8');
     }
@@ -1174,9 +1194,13 @@ export default class OpenAIBatchProvider {
       }
       const response = obj.response || {};
       const body = typeof response.body === 'string' ? JSON.parse(response.body) : response.body;
+      if (this.sharedPlan && (!body?.service_tier || !Number.isSafeInteger(body.created_at))) {
+        throw Error('Incomplete response tier or creation time. Keep the reservation.');
+      }
       if (model && (response.status_code !== 200 || body?.status !== 'completed' ||
           !(body.model === model || (body.model?.startsWith(model + '-') && /^-\d{4}-\d{2}-\d{2}$/.test(body.model.slice(model.length)))) ||
-          (body.service_tier && !['batch','default','auto'].includes(body.service_tier)))) {
+          (this.sharedPlan && openAIProfile(model).transport==='flex' ? body.service_tier!=='flex'
+            : body.service_tier && !['batch','default','auto'].includes(body.service_tier)))) {
         throw Error('Unexpected Batch model, status or service tier. Verify the saved receipt.');
       }
       const { text, json } = extractStructured(body, { customId });
@@ -1195,7 +1219,7 @@ export default class OpenAIBatchProvider {
 
 // Estimate the first request using the production renderer and budget. A
 // synthetic input builder keeps image bytes, people lookup and API calls out.
-export async function previewBatch({dir, promptPath, contextText, curators, workers, batchSize, model, reasoningEffort, verbosity}) {
+export async function previewBatch({dir, budgetUSD, promptPath, contextText, curators, workers, batchSize, model, reasoningEffort, verbosity}) {
   const profile = checkBatchModel(model, reasoningEffort);
   if (!profile) throw Error('No reviewed Batch preflight profile for ' + model);
   const files = await listImages(dir);
@@ -1210,8 +1234,24 @@ export async function previewBatch({dir, promptPath, contextText, curators, work
     ...rendered, images, curators:base, model, reasoningEffort, verbosity,
   });
   const requests = Math.ceil(files.length / batchSize);
-  const transport = body.prompt_cache_key && requests >= 3 && workers >= 3 ? profile.transport : 'batch';
-  return {model,transport,workers,images:files.length,baseCurators:base.length,effort:reasoningEffort,
+  const legacyTransport = body.prompt_cache_key && requests >= 3 && workers >= 3 ? profile.transport : 'batch';
+  const capped=budgetUSD!==undefined;
+  let sharedPlan;
+  if (profile.rates || capped) {
+    const wave=planWave({model,workers,budgetUSD,preview:!capped,key:body.prompt_cache_key,remaining:requests,now:Date.now()});
+    const input=budget.inputs.estimatedInputTokens;
+    const shared=body.prompt_cache_key ? prefixTokens : 0;
+    const estimate=read=>chargeUSD(model,{input_tokens:input,output_tokens:budget.maxOutputTokens,
+      input_tokens_details:{cached_tokens:read,cache_write_tokens:shared-read}});
+    const writes=estimate(0);
+    sharedPlan={mode:capped?'capped':'preview',transport:wave.transport,profile:wave.profile,
+      ...(capped?{budgetUSD:wave.cap/unitsPerUSD}:{}),groups:requests,tailImages:files.length%batchSize,
+      firstRole:wave.role,firstWidth:wave.width,reservePerRequestUSD:wave.reserve/unitsPerUSD,
+      allWritesUSD:writes*requests,oneWriteThenReadsUSD:requests<3?writes*requests:writes+(requests-1)*estimate(shared),
+      estimate:'First group size and maximum output for every group. People lookup and later levels excluded.'};
+  }
+  const transport=capped?sharedPlan.transport:legacyTransport;
+  return {model,transport,sharedPlan,workers,images:files.length,baseCurators:base.length,effort:reasoningEffort,
     batchSize,firstLevelRequests:requests,prefixTokens,estimatedInputTokens:budget.inputs.estimatedInputTokens,
     maxOutputTokens:budget.maxOutputTokens,cacheable:Boolean(body.prompt_cache_key),
     ...(profile.transport === 'batch' && body.prompt_cache_key ? {

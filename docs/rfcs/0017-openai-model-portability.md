@@ -3,7 +3,8 @@ id: photo-select-rfc-0017
 title: Change only the model in Photo Select
 kind: research-inquiry
 status: draft
-stage: proposed
+stage: pilot
+implementation: Opt-in shared planner implemented and tested offline. Live trials pending.
 rfc: 0017
 visibility: public-safe
 sensitivity: low
@@ -14,6 +15,10 @@ relations: [{type: related_to, target: photo-select-rfc-0016, href: 0016-openai-
 ---
 
 # RFC 0017 · Change only the model in Photo Select
+
+## Pilot implementation
+
+Supply `--openai-budget-usd` once per invocation or set `PHOTO_SELECT_OPENAI_BUDGET_USD` for fresh runs. Within that configuration, change only `--model`. Append `--preflight` to inspect the plan without starting the run. Keep the original setting on resume. Existing uncapped runs retain RFC 0016 behavior. See the [operator procedure](../../skills/verify-openai-model-change/SKILL.md).
 
 ## Decision requested
 
