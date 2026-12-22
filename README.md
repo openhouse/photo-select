@@ -4,6 +4,11 @@ Read the [Knowledge Wiki](wiki/index.md) and [RFC 0013](docs/rfcs/0013-hosted-op
 for the MiMo providers, their synthetic evals, and bounded live evidence.
 Broader editorial reliability and measured savings remain pending.
 
+Rebuild the [160-photo model comparison](evals/model-study/README.md) offline
+or add a setting from any provider. The study includes the measured cost and
+recall of 24 settings, cache usage and independent repeats. [RFC 0018](docs/rfcs/0018-anthropic-provider.md)
+proposes native Anthropic support and a shared study runner.
+
 A command‑line workflow that **selects up to 10 random images (four for DeepInfra), asks a vision model which to “keep” or “set aside,”
 moves the files accordingly, and then recurses until a directory is fully triaged.**
 
