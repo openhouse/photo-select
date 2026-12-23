@@ -2,7 +2,7 @@
 
 **December 22, 2026 · 160 matched photographs · 24 settings · 105 reference keeps**
 
-Start here when a provider releases a model. You can reproduce the numbers from a checkout with Python 3.9+ and its standard library. No API key, photographs, correspondence, account or npm install is needed for the analysis. The [Anthropic provider and integrated study command](../../docs/rfcs/0018-anthropic-provider.md) are proposals. The scripts below are available now.
+Start here when a provider releases a model. You can reproduce the numbers from a checkout with Python 3.9+ and its standard library. No API key, photographs, correspondence, account or npm install is needed for the analysis. The [Anthropic provider and integrated study command](../../docs/rfcs/0018-anthropic-provider.md) are implemented locally. See the [study CLI guide](../../docs/specs/anthropic-study.md) for offline reproduction and the separate remote approval steps.
 
 ## Reproduce this edition
 
@@ -98,4 +98,4 @@ python3 -B evals/model_study.py --add new-setting.csv --out ./study-next
 
 ## Where to resume
 
-The next implementation milestone is the native Anthropic adapter and study runner in [RFC 0018](../../docs/rfcs/0018-anthropic-provider.md). The first proposed comparison is Haiku and Sonnet at medium and max on these 16 groups. No Claude outcomes are recorded. Subsequent providers can use the same import contract. Preserve the 24-setting snapshot and run the regression tests whenever adding a result.
+The next live validation uses the native Anthropic adapter and study runner in [RFC 0018](../../docs/rfcs/0018-anthropic-provider.md). The first proposed comparison is Haiku and Sonnet at medium and max on these 16 groups. No Claude outcomes are recorded. Subsequent providers can use the same import contract. Preserve the 24-setting snapshot and run the regression tests whenever adding a result.

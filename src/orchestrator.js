@@ -607,8 +607,9 @@ export async function triageDirectory(options) {
     throw new Error(`${hosted.label} accepts at most ${hosted.maxImages} images per request.`);
   }
   const batchSize = requestedBatchSize ?? (hosted?.provider === 'xiaomi' ? hosted.maxImages : hosted ? Math.min(BATCH_SIZE, hosted.maxImages) : BATCH_SIZE);
-  const hostedCredential = hosted?.provider === 'xiaomi' ? process.env[hosted.credentialEnv]?.trim() : hosted ? process.env[hosted.credentialEnv] : undefined;
-  const hostedHoldCode = hosted?.provider === 'xiaomi' ? 'XIAOMI_HELD' : 'DEEPINFRA_HELD';
+  const freezeInputs = hosted?.freezeInputs || hosted?.provider === 'xiaomi';
+  const hostedCredential = freezeInputs ? process.env[hosted.credentialEnv]?.trim() : hosted ? process.env[hosted.credentialEnv] : undefined;
+  const hostedHoldCode = hosted?.provider === 'anthropic' ? 'ANTHROPIC_HELD' : hosted?.provider === 'xiaomi' ? 'XIAOMI_HELD' : 'DEEPINFRA_HELD';
   if (hosted?.provider === 'xiaomi' && (!Number.isInteger(workers) || workers < 1 || workers > 50)) throw new Error('Xiaomi workers must be between 1 and 50.');
   if (provider.preventAutomaticResubmit && retryNeedsReview) {
     throw new Error('Hosted receipts require plain resume; omit --retry-needs-review.');
@@ -637,8 +638,8 @@ export async function triageDirectory(options) {
     return err?.code?.startsWith?.("PROMPT_CACHE_");
   }
 
-  let dynamicWorkers = hosted?.provider === 'xiaomi' && fieldNotes ? 1 : workers;
-  if (hosted?.provider === 'xiaomi' && fieldNotes && workers > 1) {
+  let dynamicWorkers = freezeInputs && fieldNotes ? 1 : workers;
+  if (freezeInputs && fieldNotes && workers > 1) {
     console.log(`${indent}📝  Notebook sessions are serialized to preserve every update; requested worker ceiling=${workers}.`);
   }
   let consecutiveGatewayErrors = 0;
@@ -884,7 +885,7 @@ export async function triageDirectory(options) {
       })));
       const binding = { levelDir, corpus, model, verbosity, reasoningEffort, fieldNotes, curators,
         ...(hosted ? { batchSize } : {}),
-        ...(hosted?.provider === 'xiaomi' ? { provider: 'xiaomi', capabilityProfile: hosted.profile } : {}),
+        ...(freezeInputs ? { provider: hosted.provider, capabilityProfile: hosted.profile } : {}),
         identityPolicy: process.env.PHOTO_SELECT_IDENTITY_POLICY || 'passthrough',
         prompt: await readFile(promptPath, 'utf8'), context: contextPath ? await readFile(contextPath, 'utf8') : '',
         code: provider.journal.identity };
@@ -896,7 +897,7 @@ export async function triageDirectory(options) {
       const batches = [];
       for (let i = 0; i < queue.length; i += batchSize) batches.push(queue.slice(i, i + batchSize));
       const plan = await provider.journal.workflowSnapshot(`plan-${hostedPlanKey}`, { batches, binding });
-      if (hosted?.provider === 'xiaomi') hostedPlanBinding = plan.binding;
+      if (freezeInputs) hostedPlanBinding = plan.binding;
       const eligible = new Set(images);
       const pending = plan.batches.filter(batch => batch.some(file => eligible.has(file)));
       if (pending.some(batch => batch.some(file => !eligible.has(file)))) {
@@ -921,6 +922,7 @@ export async function triageDirectory(options) {
         const getBar = (idx) =>
           multibar.create(4, 0, { prefix: `Batch ${idx}`, stage: "queued" });
         const log = (msg) => {
+          if (hosted?.provider === 'anthropic') return;
           const text = String(msg).endsWith("\n") ? String(msg) : `${String(msg)}\n`;
           multibar.log(text);
           if (process.env.NODE_ENV === "test") console.log(text.trimEnd());
@@ -997,7 +999,7 @@ export async function triageDirectory(options) {
                 let fieldNotesText;
                 let frozenInputs;
                 const verifyInputs = async () => {
-                  if (hosted?.provider !== 'xiaomi') return;
+                  if (!freezeInputs) return;
                   try {
                     if (!frozenInputs || frozenInputs.expectedSourceHashes.length !== batch.length) throw new Error('Missing frozen source hashes.');
                     const actual = await Promise.all(batch.map(async file => ({ filename: path.basename(file), sha256: crypto.createHash('sha256').update(await readFile(file)).digest('hex') })));
@@ -1018,9 +1020,10 @@ export async function triageDirectory(options) {
                     file: name,
                     people: sanitizePeople(peopleLists[i]),
                   }));
+                  if(hosted?.freezeInputs) for(const p of photos) p.people=[...new Set(p.people)];
                   const finalized = finalizeCurators(curators, photos);
                   let inputBinding;
-                  if (hosted?.provider === 'xiaomi') {
+                  if (freezeInputs) {
                     const contextText = hostedPlanBinding?.context ?? (contextPath ? await readFile(contextPath, 'utf8') : '');
                     const templateText = hostedPlanBinding?.prompt ?? await readFile(promptPath, 'utf8');
                     const expectedSourceHashes = await Promise.all(batch.map(async file => {
@@ -1046,7 +1049,7 @@ export async function triageDirectory(options) {
                   finalCurators = frozen.finalCurators;
                   added = frozen.added;
                   fieldNotesText = frozen.fieldNotesText;
-                  if (hosted?.provider === 'xiaomi') { frozenInputs = frozen.inputBinding; await verifyInputs(); }
+                  if (freezeInputs) { frozenInputs = frozen.inputBinding; await verifyInputs(); }
                   if (added.length) {
                     log(
                       `👥  Batch ${idx} additional curators from tags: ${added.join(', ')}`
@@ -1055,7 +1058,7 @@ export async function triageDirectory(options) {
                   const first = await buildPrompt(promptPath, {
                     curators: finalCurators,
                     contextPath,
-                    contextText: queued ? provider.contextText : provider.preservePrompt ? provider.brief : hosted?.provider === 'xiaomi' ? frozenInputs.contextText : undefined,
+                    contextText: queued ? provider.contextText : provider.preservePrompt ? provider.brief : freezeInputs ? frozenInputs.contextText : undefined,
                     images: batch,
                     hasFieldNotes: hosted && fieldNotes,
                     fieldNotes: fieldNotesText,
@@ -1080,7 +1083,7 @@ export async function triageDirectory(options) {
                     },
                     stream: true,
                     ...(hosted ? { expectFieldNotesDiff: Boolean(fieldNotes), fieldNotesText } : {}),
-                    ...(hosted?.provider === 'xiaomi' ? { expectedSourceHashes: frozenInputs.expectedSourceHashes, verifyInputs } : {}),
+                    ...(freezeInputs ? { expectedSourceHashes: frozenInputs.expectedSourceHashes, verifyInputs } : {}),
                   };
                   return preparedRequest;
                 };
@@ -1173,7 +1176,7 @@ export async function triageDirectory(options) {
                     await verifyInputs();
                     const second = await buildPrompt(promptPath, {
                       curators: finalCurators, contextPath, images: batch,
-                      ...(hosted?.provider === 'xiaomi' ? { contextText: frozenInputs.contextText } : {}),
+                      ...(freezeInputs ? { contextText: frozenInputs.contextText } : {}),
                       hasFieldNotes: true, fieldNotes: fieldNotesText, isSecondPass: true,
                     });
                     const notesResult = await runSession({ ...preparedRequest, prompt: second.prompt,

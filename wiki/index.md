@@ -13,6 +13,8 @@ relations: [{type: uses_method, target: photo-select-openai-batch, href: openai-
 
 # Photo Select Knowledge Wiki
 
+Use the [model study guide](../docs/specs/anthropic-study.md) to reproduce the 160-photo comparison and review [RFC 0018](../docs/rfcs/0018-anthropic-provider.md) before adding a provider. Live Claude measurements are pending.
+
 For the proposed model change workflow, see [RFC 0017](../docs/rfcs/0017-openai-model-portability.md) and its [offline checks](../docs/specs/openai-model-portability.md).
 
 For GPT-6.3 Astra, read the [local Batch checks](openai-batch.md) and [RFC 0016](../docs/rfcs/0016-openai-model-upgrade.md).

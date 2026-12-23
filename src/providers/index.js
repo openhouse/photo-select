@@ -3,6 +3,10 @@ export { default as OllamaProvider } from './ollama.js';
 export { default as OpenAIBatchProvider } from './openai-batch.js';
 
 const FACTORIES = {
+  async anthropic(options) {
+    const {default: Anthropic} = await import('./anthropic.js');
+    return new Anthropic(options);
+  },
   async openai() {
     const m = await import('./openai.js');
     return new m.default();
@@ -31,4 +35,11 @@ export async function getProvider(name = 'openai', options = {}) {
     throw new Error(`Unknown provider ${name}`);
   }
   return factory(options);
+}
+
+// The study path receives prepared groups directly. No production queue is opened.
+export async function getStudyTransport(name, options = {}) {
+  if (!['openai', 'xiaomi', 'anthropic'].includes(name)) throw new Error('Unreviewed study route.');
+  const { studyTransport } = await import('./study.js');
+  return studyTransport(name, options);
 }

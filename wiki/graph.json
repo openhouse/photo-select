@@ -3,6 +3,7 @@
   "rootId": "photo-select-wiki",
   "registry": "authored-local-adaptation",
   "nodes": [
+    {"id":"photo-select-rfc-0018","kind":"research-inquiry","status":"draft","path":"docs/rfcs/0018-anthropic-provider.md","visibility":"public-safe","sensitivity":"low"},
     {"id":"photo-select-rfc-0017","kind":"research-inquiry","status":"draft","path":"docs/rfcs/0017-openai-model-portability.md","visibility":"public-safe","sensitivity":"low"},
     {"id":"photo-select-rfc-0016","kind":"research-inquiry","status":"maintained","path":"docs/rfcs/0016-openai-model-upgrade.md","visibility":"public-safe","sensitivity":"low"},
     {"id":"photo-select-openai-batch","kind":"method","status":"maintained","path":"wiki/openai-batch.md","visibility":"public-safe","sensitivity":"low"},
@@ -56,6 +57,8 @@
     {"id":"source.apfs-integration-inventory","kind":"source","status":"maintained","url":"https://github.com/openhouse/photo-select/blob/feature/open-weights/tests/integratedSelection.test.js","title":"Integration inventories and preservation of historical access dates","visibility":"public-safe","sensitivity":"low"}
   ],
   "edges": [
+    {"from":"photo-select-wiki","type":"related_to","to":"photo-select-rfc-0018","layer":"semantic","href":"../docs/rfcs/0018-anthropic-provider.md","context":"Compare fixed photographic cohorts and review native Claude dispatch."},
+    {"from":"photo-select-rfc-0018","type":"related_to","to":"photo-select-rfc-0017","layer":"semantic","href":"0017-openai-model-portability.md","context":"Share scheduling policy while preserving provider-specific accounting."},
     {"from":"photo-select-wiki","type":"uses_method","to":"photo-select-openai-batch","layer":"semantic","href":"openai-batch.md","context":"Check a local model change."},
     {"from":"photo-select-wiki","type":"related_to","to":"photo-select-rfc-0017","layer":"semantic","href":"../docs/rfcs/0017-openai-model-portability.md","context":"Compare the proposed shared model policy with the existing workflow."},
     {"from":"photo-select-rfc-0017","type":"related_to","to":"photo-select-rfc-0016","layer":"semantic","href":"0016-openai-model-upgrade.md","context":"Preserve the existing launcher and recovery guarantees."},

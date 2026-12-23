@@ -3,8 +3,8 @@ id: photo-select-rfc-0018
 title: Compare Claude and other models inside Photo Select
 kind: research-inquiry
 status: draft
-stage: proposed
-implementation: Proposal only. No provider, experiment commands or paid requests enabled.
+stage: implemented-offline
+implementation: Native routes and study CLI implemented locally. Live validation and promotion pending.
 rfc: 0018
 visibility: public-safe
 sensitivity: low
@@ -18,7 +18,7 @@ relations: [{type: related_to, target: photo-select-rfc-0017, href: 0017-openai-
 
 # RFC 0018 · Compare Claude and other models inside Photo Select
 
-The [offline study kit](../../evals/model-study/README.md) already reproduces the historical comparison and accepts verified local results. Use its Python commands today. The integrated CLI and Anthropic transports below remain proposed.
+The [offline study kit](../../evals/model-study/README.md) already reproduces the historical comparison and accepts verified local results. Use its Python commands today. See the [operator guide](../specs/anthropic-study.md) for the implemented commands, required operator flags and live validation boundary.
 
 ## Decision requested
 
@@ -34,7 +34,7 @@ Today the launcher selects photographs. Separate scripts assembled the compariso
 
 ## Operator workflow
 
-These are proposed interfaces. `photo-select` is the package executable. The existing `./photo-select-here.sh` launcher must accept the same arguments, preserve caller-relative paths and skip its implicit `--dir` for study commands.
+These examples describe the workflow. The guide includes the additional account, operator and retention flags for remote work. `photo-select` is the package executable. The existing `./photo-select-here.sh` launcher must accept the same arguments, preserve caller-relative paths and skip its implicit `--dir` for study commands.
 
 ```bash
 # Offline. Import earlier work and reproduce its chart before adding a model.
@@ -47,7 +47,7 @@ photo-select study plan --study "$PRIVATE_STUDY" --preset claude-all --budget-us
 ```
 
 ```bash
-# Proposed remote operations. Each requires separate, explicit authority for its payload.
+# Remote operations. Each requires separate, explicit authority for its payload.
 photo-select study count --study "$PRIVATE_STUDY" --plan "$PLAN" --approve-count "$COUNT_DIGEST"
 photo-select study run --study "$PRIVATE_STUDY" --plan "$COUNTED_PLAN" --approve "$RUN_DIGEST"
 photo-select study resume --study "$PRIVATE_STUDY" --run "$RUN_ID" --collect-only

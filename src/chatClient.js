@@ -409,9 +409,9 @@ export async function cacheKey({
  * Builds the array of message objects for the Chat Completion API.
  * Encodes each image as a base64 data‑URL so it can be inspected by vision models.
  */
-export async function buildMessages(prompt, images, curators = [], { photoPeople } = {}) {
+export async function buildMessages(prompt, images, curators = [], { photoPeople, isolated=false } = {}) {
   let content = prompt;
-  if (curators.length) {
+  if (curators.length && !isolated) {
     const names = curators.join(", ");
     content = content.replace(/\{\{curators\}\}/g, names);
   }
@@ -423,7 +423,7 @@ export async function buildMessages(prompt, images, curators = [], { photoPeople
     const abs = path.resolve(file);
     let buffer;
     try {
-      buffer = await getSurrogateImage(abs);
+      buffer = await getSurrogateImage(abs,{isolated});
     } catch (err) {
       if (/empty surrogate/i.test(String(err?.message || ""))) throw err;
       continue;

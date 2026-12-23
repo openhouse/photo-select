@@ -7,13 +7,14 @@ Broader editorial reliability and measured savings remain pending.
 Rebuild the [160-photo model comparison](evals/model-study/README.md) offline
 or add a setting from any provider. The study includes the measured cost and
 recall of 24 settings, cache usage and independent repeats. [RFC 0018](docs/rfcs/0018-anthropic-provider.md)
-proposes native Anthropic support and a shared study runner.
+has an [integrated study runner and native Claude routes](docs/specs/anthropic-study.md). Live validation is pending.
 
 A command‑line workflow that **selects up to 10 random images (four for DeepInfra), asks a vision model which to “keep” or “set aside,”
 moves the files accordingly, and then recurses until a directory is fully triaged.**
 
 You can run sessions through these hosted providers:
 
+- **Anthropic (`anthropic`)** — preview local selection with `--preflight`. Choose direct Messages or Message Batches explicitly.
 - **Realtime (`openai`)** – submit a request and stream the reply immediately.
 - **Hosted open weights (`deepinfra`)** – submit a validated MiMo request with a
   private journal and conservative holds when a request's outcome is uncertain.

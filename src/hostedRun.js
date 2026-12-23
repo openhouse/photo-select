@@ -54,13 +54,13 @@ async function observeCorpus(source, previous) {
   return { schemaVersion: 1, source, images };
 }
 export async function createHostedJournal({ source, base = process.env.PHOTO_SELECT_HOSTED_BASE, provider = 'deepinfra', codeRevision, codeDirectory = codeRoot, execute = executeDefault } = {}) {
-  if (!['deepinfra', 'xiaomi'].includes(provider)) throw new Error('Unsupported hosted journal provider.');
+  if (!['deepinfra', 'xiaomi', 'anthropic'].includes(provider)) throw new Error('Unsupported hosted journal provider.');
   source = await fs.realpath(source);
   const volume = source.match(/^\/Volumes\/[^/]+/);
   base = path.resolve(base || path.join(volume ? volume[0] : os.homedir(), '.photo-select', 'hosted'));
   await privateDestination(base); await fs.mkdir(base, { recursive: true, mode: 0o700 });
   // Retain legacy DeepInfra paths while isolating every Xiaomi workflow and receipt.
-  const root = path.join(base, (provider === 'deepinfra' ? 'source-' : 'xiaomi-source-') + digest(source));
+  const root = path.join(base, (provider === 'deepinfra' ? 'source-' : provider+'-source-') + digest(source));
   await noSymlink(root);
   await fs.mkdir(root, { mode: 0o700, recursive: true }); await fs.chmod(root, 0o700);
   for (const name of ['requests', 'workflows', '.locks']) { await noSymlink(path.join(root, name)); await fs.mkdir(path.join(root, name), { recursive: true, mode: 0o700 }); }
@@ -118,7 +118,7 @@ export async function createHostedJournal({ source, base = process.env.PHOTO_SEL
     await atomic(path.join(root, '.gitignore'), '/.locks/\n*.tmp\n');
     const corpus = await observeCorpus(source, await readJson(path.join(root, 'corpus.json')));
     await atomic(path.join(root, 'corpus.json'), corpus);
-    await atomic(path.join(root, 'session.json'), { schemaVersion: 1, source, provider, transport: 'chat-completions', identity });
+    await atomic(path.join(root, 'session.json'), { schemaVersion: 1, source, provider, transport: provider==='anthropic'?'messages':'chat-completions', identity });
   });
   return { root, identity, load, save, withLock, workflowSnapshot, verifyCodeIdentity };
 }

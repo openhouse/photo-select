@@ -20,10 +20,19 @@ async function readValidCache(cachePath) {
   return null;
 }
 
-export async function getSurrogateImage(file) {
+function render(file,maxEdge,quality){
+  return sharp(file)
+          .rotate()
+          .resize({ width: maxEdge, height: maxEdge, fit: 'inside', withoutEnlargement: true })
+          .jpeg({ quality, mozjpeg: true, chromaSubsampling: '4:2:0' })
+          .toBuffer();
+}
+
+export async function getSurrogateImage(file,{isolated=false}={}) {
   const info = await fs.stat(file);
   const maxEdge = numEnv('PHOTO_SELECT_IMAGE_MAX_EDGE', 1600);
   const quality = numEnv('PHOTO_SELECT_JPEG_QUALITY', 75);
+  if(isolated)return render(file,maxEdge,quality);
   const hash = crypto
     .createHash('sha1')
     .update(file)
@@ -41,11 +50,7 @@ export async function getSurrogateImage(file) {
       cachePath,
       (async () => {
         await fs.mkdir(CACHE_DIR, { recursive: true });
-        const buf = await sharp(file)
-          .rotate()
-          .resize({ width: maxEdge, height: maxEdge, fit: 'inside', withoutEnlargement: true })
-          .jpeg({ quality, mozjpeg: true, chromaSubsampling: '4:2:0' })
-          .toBuffer();
+        const buf = await render(file,maxEdge,quality);
         if (!buf?.length) {
           throw new Error(`Generated empty surrogate for ${file}`);
         }

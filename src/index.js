@@ -13,6 +13,13 @@ import { configureHttpFromEnv, closeDispatcher } from "./net.js";
 import { scheduler } from "./scheduler.js";
 import { parsePositiveInteger } from "./core/parsePositiveInteger.js";
 
+if (process.argv[2] === 'study') {
+  const {cli} = await import('./study/cli.js');
+  await cli(process.argv.slice(3));
+  await new Promise(resolve=>process.stdout.write("",resolve));
+  process.exit(process.exitCode || 0);
+}
+
 if (process.argv.some(arg => /^(?:--knowledge-(?:live|discover|research-only)|--github-all)(=|$)/.test(arg)) && !process.argv.includes('--help')) {
   const { reuseRepositoryEnvironment } = await import('./knowledgeRun.js');
   await reuseRepositoryEnvironment();
@@ -40,7 +47,7 @@ program
   .option("-p, --prompt <file>", "Custom prompt file", DEFAULT_PROMPT_PATH)
   .option(
     "--provider <name>",
-    "openai, openai-batch, deepinfra, xiaomi or ollama",
+    "openai, openai-batch, deepinfra, xiaomi, anthropic or ollama",
     process.env.PHOTO_SELECT_PROVIDER || "openai"
   )
   .option(
@@ -78,7 +85,18 @@ program
     "Reasoning effort (minimal|low|medium|high|xhigh|auto, or max for gpt-6-luna with openai-batch)",
     process.env.PHOTO_SELECT_REASONING_EFFORT
   )
-  .option("--preflight", "Check local OpenAI Batch inputs and costs without submitting or moving images")
+  .option("--preflight", "Check local Claude or OpenAI Batch inputs and costs without submitting or moving images")
+  .option("--transport <route>", "Claude direct or batch")
+  .option("--budget-usd <usd>", "Cumulative Claude base USD ceiling")
+  .option("--request-limit <count>", "Cumulative Claude inference count")
+  .option("--account <label>", "Claude workspace label")
+  .option("--operator <label>", "Approving operator")
+  .option("--geo <region>", "Claude global or us")
+  .option("--approve-count <digest>", "Approve remote Claude token counts")
+  .option("--approve <digest>", "Approve the reviewed Claude selection")
+  .option("--allow-batch-retention", "Accept Anthropic Batch retention")
+  .option("--allow-repair", "Authorize one identical JSON repair")
+  .option("--allow-cold", "Permit cold cache charges within the ceiling")
   .option("--sol-paired-probe", "Test two requested Sol groups together after seeding. Both may incur cache writes.")
   .option("--openai-budget-usd <usd>", "Use the shared planner with this cumulative base USD limit", process.env.PHOTO_SELECT_OPENAI_BUDGET_USD)
   .option("--no-recurse", "Process a single directory only")
@@ -198,13 +216,17 @@ let {
   refreshPeopleIndex,
   knowledgeLive, knowledgeDiscover, knowledgeResearchOnly, knowledgeBrief, githubAll,
 } = program.opts();
+const claude = providerName === 'anthropic';
+if (!claude && ['transport','budgetUsd','requestLimit','account','operator','geo','approveCount','approve','allowBatchRetention','allowRepair','allowCold'].some(key=>program.opts()[key]!==undefined))
+  program.error('Claude options require --provider anthropic.');
 const hostedSpec = {
+  anthropic: {label:'Claude',credentialEnv:'ANTHROPIC_API_KEY',maxImages:10},
   deepinfra: { label: 'DeepInfra', credentialEnv: 'DEEPINFRA_API_KEY', endpointEnv: 'DEEPINFRA_BASE_URL', model: 'XiaomiMiMo/MiMo-V2.6-Pro', maxImages: 4, module: './core/deepinfra.js', validator: 'validateDeepInfraConfiguration', endpointExport: 'DEEPINFRA_BASE_URL' },
   xiaomi: { label: 'Xiaomi', credentialEnv: 'MIMO_API_KEY', endpointEnv: 'MIMO_BASE_URL', model: 'mimo-v2.6-pro', maxImages: 10, module: './core/xiaomi.js', validator: 'validateXiaomiConfiguration', endpointExport: 'XIAOMI_BASE_URL' },
 }[providerName];
 if (batchSize > 10) program.error('--batch-size must be at most 10 images.');
 if (hostedSpec && batchSize > hostedSpec.maxImages) program.error(`${hostedSpec.label} accepts at most ${hostedSpec.maxImages} images per request.`);
-if (batchSize === undefined && providerName === 'xiaomi') batchSize = 10;
+if (batchSize === undefined && (providerName === 'xiaomi' || claude)) batchSize = 10;
 const liveEnabled = Boolean(knowledgeLive || knowledgeDiscover || knowledgeResearchOnly);
 const privateEnabled = liveEnabled || githubAll;
 const liveAbort = new AbortController();
@@ -219,13 +241,14 @@ if (program.getOptionValueSource && program.getOptionValueSource('parallel')) {
   if (!workers) workers = n;
   console.warn('[DEPRECATION] --parallel is deprecated; using --workers=%d\n', workers);
 }
-if (providerName === 'xiaomi') {
+if (claude || providerName === 'xiaomi') {
   try {
     if (rawWorkers !== undefined) workers = parsePositiveInteger(rawWorkers);
     if (rawConcurrency !== undefined) concurrencyFlag = parsePositiveInteger(rawConcurrency);
-  } catch { program.error('Xiaomi workers and concurrency must be positive integers.'); }
+  } catch { program.error(hostedSpec.label+' workers and concurrency must be positive integers.'); }
 }
 if (!workers) workers = 1;
+if (claude && (workers>50 || concurrencyFlag>workers)) program.error('Check Claude workers and concurrency.');
 if (providerName === 'xiaomi' && (!Number.isInteger(workers) || workers < 1 || workers > 50)) program.error('Xiaomi --workers must be between 1 and 50.');
 if (providerName === 'xiaomi' && retryNeedsReview) program.error('Xiaomi uses durable receipts; omit --retry-needs-review and resume the same command.');
 if (providerName === 'xiaomi' && concurrencyFlag > workers) program.error('Xiaomi --concurrency cannot exceed --workers.');
@@ -280,7 +303,7 @@ process.env.PHOTO_SELECT_BUMP_TOKENS = String(
 
 const undiciConnections = Number(process.env.UNDICI_CONNECTIONS) || maxSockets;
 scheduler.setConcurrency(Math.min(concurrency, undiciConnections));
-console.log(
+if (!(claude && program.opts().preflight)) console.log(
   `⚙️  workers=${workers} concurrency=${concurrency} undici_connections=${undiciConnections}`
 );
 if (adaptiveWorkers) {
@@ -302,7 +325,7 @@ process.on('SIGINT', handleSignal);
 process.on('SIGTERM', handleSignal);
 
 // Early bootstrap log (helps confirm the process is alive).
-if (process.env.PHOTO_SELECT_VERBOSE === '1') {
+if (!claude && process.env.PHOTO_SELECT_VERBOSE === '1') {
   console.log(`🔧 bootstrap: node=${process.version} workers=${workers} dir=${process.cwd()}`);
 }
 
@@ -318,7 +341,7 @@ if (hostedSpec) {
   if (program.getOptionValueSource('apiKey') === 'cli') {
     program.error(`--api-key is OpenAI-only; set ${hostedSpec.credentialEnv} in your environment.`);
   }
-  if (!process.env[hostedSpec.credentialEnv]) program.error(`${hostedSpec.credentialEnv} is missing.`);
+  if (!(claude && program.opts().preflight) && !process.env[hostedSpec.credentialEnv]) program.error(`${hostedSpec.credentialEnv} is missing.`);
   if (program.getOptionValueSource('verbosity') === 'cli' || process.env.PHOTO_SELECT_VERBOSITY) {
     program.error(`${hostedSpec.label} does not support the requested verbosity setting.`);
   }
@@ -343,7 +366,7 @@ let finalReasoningEffort = reasoningEffort?.toLowerCase();
 if (!finalReasoningEffort) {
   finalReasoningEffort = hostedSpec ? 'auto' : /^gpt-5/.test(finalModel) || (provider === 'openai-batch' && /^gpt-6/.test(finalModel)) ? 'low' : 'minimal';
 }
-if (hostedSpec) {
+if (hostedSpec && !claude) {
   const configuration = await import(hostedSpec.module);
   try {
     configuration[hostedSpec.validator]({ endpoint: process.env[hostedSpec.endpointEnv] || configuration[hostedSpec.endpointExport],
@@ -355,6 +378,13 @@ process.env.PHOTO_SELECT_USER_EFFORT = finalReasoningEffort;
 (async () => {
   let liveRun;
   try {
+    let config;
+    if (claude) {
+      const {selection} = await import('./study/production.js');
+      config = await selection({...program.opts(),workers,batchSize,reasoningEffort:finalReasoningEffort});
+      if (program.opts().preflight) return;
+      process.umask(0o077);
+    }
     const { solPairedProbe } = program.opts();
     if (solPairedProbe && (provider !== 'openai-batch' || privateEnabled || finalModel !== 'gpt-6.2-sol')) {
       program.error('--sol-paired-probe requires local openai-batch with gpt-6.2-sol.');
@@ -434,10 +464,10 @@ process.env.PHOTO_SELECT_USER_EFFORT = finalReasoningEffort;
     }
     if (hostedSpec) {
       const { createHostedJournal } = await import('./hostedRun.js');
-      journal = await createHostedJournal({ source: absDir, base: process.env.PHOTO_SELECT_HOSTED_BASE, ...(provider === 'xiaomi' ? { provider } : {}) });
+      journal = await createHostedJournal({ source: absDir, base: process.env.PHOTO_SELECT_HOSTED_BASE, ...(claude || provider === 'xiaomi' ? { provider } : {}) });
       console.log(`${provider}: private audit saved in ${journal.root}`);
     }
-    const driver = liveRun?.provider || await getProvider(provider, { journal, requestController });
+    const driver = liveRun?.provider || await getProvider(provider, { journal, requestController, config });
     if (budgetUSD!==undefined) {
       driver.sharedPlan={dir:absDir,budgetUSD,workers};
       const {openPlan}=await import('./providers/openaiPlan.js');
@@ -471,6 +501,10 @@ process.env.PHOTO_SELECT_USER_EFFORT = finalReasoningEffort;
     } finally { restoreOutput(); await liveRun?.stop?.(); }
     console.log(liveRun ? `knowledge: curation and field notes saved in ${liveRun.root}` : "🎉  Finished triaging.");
   } catch (err) {
+    if (claude) {
+      console.error(err?.repairSuggestion ? JSON.stringify(err.repairSuggestion) : err?.safe ? err.message : 'Claude held. Inspect private receipts and selection configuration.');
+      process.exitCode=1;return;
+    }
     if (privateEnabled) { console.error("knowledge: held — " + (err?.code === "KNOWLEDGE_HELD" ? err.message : "Check the private run and your input configuration.")); process.exitCode = liveAbort.signal.aborted ? 130 : 1; return; }
     if (err?.code === "BILLING_LIMIT") {
       console.error(

@@ -1,3 +1,4 @@
+import {ramp, widthFor, proves} from './cacheAdmission.js';
 // Capability evidence and review procedure in RFC 0016. Never infer Flex from a version.
 // Batch/Flex base rates per million tokens, in ten-thousandths of a dollar.
 // https://developers.openai.com/api/docs/pricing — ordinary, output, read, 30m write.
@@ -64,8 +65,8 @@ export function planWave({model,workers,budgetUSD,spent=0,remaining,key,prior,gu
   const age=now/1000-prior?.created;
   const role=!key?'ordinary':guard && !guard.passed?'recheck':!prior && !guard?'seed'
     : !previous || !(age>=0 && age<1800)?'probe':'reader';
-  const limit=role==='reader'?Math.min(queuedCachePolicy.longContextReaderLimit,previous*2):1;
-  const width=Math.min(limit,workers,remaining,Math.floor((cap-spent)/reserve));
+  const limit=role==='reader'?ramp(previous,queuedCachePolicy.longContextReaderLimit):1;
+  const width=widthFor(limit,workers,remaining,cap-spent,reserve);
   if (remaining && width<1) throw Error('OpenAI budget cannot reserve the next group. No new submissions.');
   return {transport:profile.transport,profile:profile.reviewed,cap,reserve,width,role};
 }
@@ -76,7 +77,7 @@ export function verifiedRead(usage, required, seed = false) {
   if (detail !== undefined && (detail?.ttl_30m_tokens !== writes || detail?.ttl_12h_tokens !== 0)) return false;
   return Number.isSafeInteger(usage?.input_tokens) && Number.isSafeInteger(cached)
     && Number.isSafeInteger(writes) && writes >= 0 && cached + writes <= usage.input_tokens
-    && cached >= 0 && cached + (seed ? writes : 0) >= Math.max(1, required);
+    && cached >= 0 && proves(cached + (seed ? writes : 0), required);
 }
 
 // A write can preserve finished work but cannot prove that another request
