@@ -1,4 +1,4 @@
-import { frontier, readerWidth, validateRoute } from '../core/frontier.js';
+import { frontier, readerWidth, validateRoute, googleBatchWidth, googleReadProof } from '../core/frontier.js';
 import { prepareStudy, bound } from '../core/studyAdapters.js';
 
 import { budget, check, digest, progress } from '../core/anthropic.js';
@@ -7,7 +7,7 @@ import { describe, expand, trials } from '../core/studyPlan.js';
 
 import { getStudyTransport } from '../providers/index.js';
 import { read, open, seal } from './store.js';
-import { opaque, dispatch, recover, total } from './ledger.js';
+import { opaque, dispatch, recover, total, blocksStudy } from './ledger.js';
 
 function studyGroups(c, store, o, settings, cohort) {
   if (!c.expanded) {
@@ -46,9 +46,21 @@ const validName = (x) => typeof x === 'string' && /^[A-Za-z0-9_.@-]{1,100}$/.tes
 export function plan(store, c, cohort, o) {
   const { db, root, commit } = store;
   const { settings, probe, omissions } = expand(o.preset, o.matrix ? read(o.matrix) : null, o.geo);
-  const groups = probe
-    ? [1, 2, 3, 4].map((i) => ({ id: 'probe' + i }))
-    : studyGroups(c, store, o, settings, cohort);
+  const allMatched = !!o['all-matched'],
+    isolateHolds = !!o['isolate-holds'];
+  check(
+    !allMatched || (c.expanded && c.replay && c.groups.length === 50 && !probe && !o.promotion),
+    'Full comparison requires the verified 50 groups without a promotion filter.',
+  );
+  check(
+    !isolateHolds || (!probe && c.expanded && c.replay && frontier(settings[0]?.provider)),
+    'Isolation requires a verified frontier study.',
+  );
+  const groups = allMatched
+    ? c.groups
+    : probe
+      ? [1, 2, 3, 4].map((i) => ({ id: 'probe' + i }))
+      : studyGroups(c, store, o, settings, cohort);
   const account = o.account || 'unassigned',
     workers = Number(o.workers || 4);
   check(integer(workers, 50) && validName(account), 'Invalid workers or account.');
@@ -59,13 +71,16 @@ export function plan(store, c, cohort, o) {
   const nonce = probe ? opaque() : undefined;
   const all = settings.flatMap((s) => trials(nonce || cohort, s, groups));
   const pending = all.filter((t) => !byTrial(db, t));
+  const googlePrefix = o['split-google-prefix'] ? 'split-v1' : undefined;
+  check(!googlePrefix || settings[0]?.provider === 'google', 'Prefix splitting is Google-only.');
   const wires = {};
   for (const t of pending) {
     if (!probe && !c.replay) break;
     const s = settings.find((x) => digest(x) === t.key);
 
-    wires[t.trial] = digest(prepareStudy(packet(root, { groups, nonce, probe }, t), s));
+    wires[t.trial] = digest(prepareStudy(packet(root, { groups, nonce, probe }, t), s, googlePrefix));
   }
+  const scope = { provider: settings[0]?.provider, allMatched, isolateHolds };
   const blocked =
     (settings.some((s) => frontier(s.provider)) && omissions.length
       ? 'Resolve omitted settings before sending.'
@@ -77,7 +92,7 @@ export function plan(store, c, cohort, o) {
         ? 'Supply --account'
         : !settings.length
           ? 'No supported settings'
-          : Object.values(db.attempts).some((a) => a.state !== 'ok' && !a.repaired)
+          : Object.values(db.attempts).some((a) => blocksStudy(a, scope))
             ? 'Reconcile prior receipts'
             : null);
   const provider = settings[0]?.provider;
@@ -91,6 +106,10 @@ export function plan(store, c, cohort, o) {
     { anthropic: 'api.anthropic.com', openai: 'api.openai.com', xiaomi: 'api.xiaomimimo.com' }[provider];
   const p = {
     type: 'study',
+    ...(googlePrefix ? { googlePrefix } : {}),
+    ...(provider === 'google' && workers >= 2 && !o['allow-cold'] ? { googleBatch: 'paired-v1' } : {}),
+    allMatched,
+    isolateHolds,
     ...(o.promotion ? { promotion: o.promotion } : {}),
     provider,
     destination,
@@ -152,7 +171,28 @@ export async function count(store, id, p, o, env) {
     'Counting disabled, already attempted or invalid plan.',
   );
   if (frontier(p.provider)) for (const s of p.settings) validateRoute(s, p.destination);
-  const api = await getStudyTransport(p.provider, env);
+  const reuse = o['reuse-counts'];
+  let prior;
+  if (reuse !== undefined) {
+    check(p.provider === 'google' && db.plans[reuse]?.stage === 'counted', 'Expected a prior Google count.');
+    prior = open(root, reuse);
+    check(
+      prior.counted &&
+        prior.provider === p.provider &&
+        prior.destination === p.destination &&
+        prior.account === p.account &&
+        prior.cohort === p.cohort &&
+        db.counts[prior.parent]?.child === reuse &&
+        p.pending.every(
+          (t) =>
+            prior.wires[t.trial] === p.wires[t.trial] &&
+            Number.isSafeInteger(prior.estimates[t.trial]) &&
+            prior.estimates[t.trial] > 0,
+        ),
+      'Stored count account, cohort or payload mismatch.',
+    );
+  }
+  const api = prior ? null : await getStudyTransport(p.provider, env);
   const entry = (db.counts[id] = { approval, calls: 0 });
   commit();
   async function estimate(body) {
@@ -165,6 +205,7 @@ export async function count(store, id, p, o, env) {
     ...p,
     parent: id,
     counted: true,
+    ...(prior ? { countedFrom: reuse } : {}),
     lengths: {},
     prefixes: {},
     estimates: {},
@@ -175,7 +216,7 @@ export async function count(store, id, p, o, env) {
     const key = digest(s);
     for (const t of p.pending.filter((x) => x.key === key)) {
       let g = packet(root, next, t),
-        body = prepareStudy(g, s);
+        body = prepareStudy(g, s, p.googlePrefix);
       check((p.probe && next.lengths[key]) || digest(body) === p.wires[t.trial], 'Wire changed before count.');
       if (g.prefix && !next.prefixes[key] && p.provider === 'anthropic') {
         for (let i = 0; i < 6; i++) {
@@ -189,14 +230,14 @@ export async function count(store, id, p, o, env) {
           check(i < 5, 'Generated prefix could not reach target.');
           next.lengths[key] = (next.lengths[key] ?? 543032) + 543032 - size;
           g = packet(root, next, t);
-          body = prepareStudy(g, s);
+          body = prepareStudy(g, s, p.googlePrefix);
         }
       }
       check(
         !next.prefixes[key] || next.prefixes[key].prefix === digest(g.prefix),
         'Prefix changed within setting.',
       );
-      next.estimates[t.trial] = await estimate(body);
+      next.estimates[t.trial] = prior ? prior.estimates[t.trial] : await estimate(body);
       if (
         g.prefix &&
         !next.prefixes[key] &&
@@ -274,7 +315,7 @@ export async function execute(store, id, p, o, env, resume) {
           const a = current(t);
           if (a?.state !== 'parse' || a.repairs || a.run !== id) continue;
           const g = packet(root, p, t),
-            body = prepareStudy(g, s);
+            body = prepareStudy(g, s, p.googlePrefix);
           check(digest(body) === a.wire && a.wire === p.wires[t.trial], 'Repair input drift.');
           await dispatch(store, api, p, run, [
             { id: opaque(), s, body, packet: g, trial: digest([t.trial, 'repair']), repairs: t.trial },
@@ -290,14 +331,14 @@ export async function execute(store, id, p, o, env, resume) {
           )
         )
           break;
-        if (frontier(p.provider) && Object.values(db.attempts).some((a) => a.state !== 'ok' && !a.repaired))
-          break series;
+        if (frontier(p.provider) && Object.values(db.attempts).some((a) => blocksStudy(a, p))) break series;
         const history = prior();
-        if (history.some((a) => a.state !== 'ok' && !a.repaired)) break;
+        if (history.some((a) => blocksStudy(a, p))) break;
         const proof = p.prefixes[key]?.size;
         let n = p.workers;
         if (frontier(p.provider) && !p.cold) {
-          n = readerWidth(history);
+          const paired = p.provider === 'google' && p.googleBatch === 'paired-v1' && proof;
+          n = paired ? googleBatchWidth(history, p.isolateHolds) : readerWidth(history);
           if (!n) {
             (run.cacheHolds ??= {})[key] = 'Measured cache reuse below 95%';
             commit();
@@ -328,14 +369,18 @@ export async function execute(store, id, p, o, env, resume) {
           commit();
           break;
         }
-        if (p.probe && remaining.length === 2 && width < 2) {
+        if (
+          ((p.probe && remaining.length === 2) ||
+            (p.googleBatch === 'paired-v1' && proof && remaining.length >= 2)) &&
+          width < 2
+        ) {
           run.budgetHold = true;
           commit();
           break;
         }
         const items = remaining.splice(0, width).map((t) => {
           const g = packet(root, p, t),
-            body = prepareStudy(g, s);
+            body = prepareStudy(g, s, p.googlePrefix);
           check(digest(body) === p.wires[t.trial], 'Counted payload changed.');
           return {
             id: opaque(),
@@ -349,9 +394,12 @@ export async function execute(store, id, p, o, env, resume) {
           };
         });
         await dispatch(store, api, p, run, items);
+        if (p.googleBatch === 'paired-v1' && proof && googleReadProof(prior()) === 'miss') {
+          (run.cacheHolds ??= {})[key] = 'Measured cache reuse below 95%';
+        }
         for (const r of items) {
           const a = db.attempts[r.id];
-          if (proof) a.coverage = a.usage?.cache_read_input_tokens / proof;
+          if (proof && p.provider !== 'google') a.coverage = a.usage?.cache_read_input_tokens / proof;
         }
         commit();
       }

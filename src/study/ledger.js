@@ -1,3 +1,4 @@
+import { googleReadCoverage } from '../core/frontier.js';
 import { bound, decode } from '../core/studyAdapters.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,6 +13,22 @@ export function ledger(root) {
   const db = fs.existsSync(file) ? read(file) : { attempts: {}, plans: {}, runs: {}, counts: {}, settings: {} };
   return { root, db, commit: () => save(file, db) };
 }
+// A fully metered answer can remain quarantined without blocking other groups.
+// No answer, missing usage or uncertain delivery always blocks further spending.
+export function blocksStudy(a, plan) {
+  if (a.state === 'ok' || a.repaired) return false;
+  return !(
+    plan.isolateHolds &&
+    plan.provider === a.setting?.provider &&
+    a.state === 'held' &&
+    a.providerId &&
+    a.checksum &&
+    a.stopReason === 'end_turn' &&
+    Number.isSafeInteger(a.charge) &&
+    a.charge >= 0 &&
+    a.charge <= a.reserve
+  );
+}
 export function admit(store, plan, run, requests) {
   const { db, commit } = store;
   check(
@@ -21,7 +38,7 @@ export function admit(store, plan, run, requests) {
     'Dispatch disabled or tariff review due.',
   );
   check(
-    !Object.values(db.attempts).some((a) => a.state !== 'ok' && !a.repaired && a.run !== run.id),
+    !Object.values(db.attempts).some((a) => blocksStudy(a, plan) && a.run !== run.id),
     'Resolve earlier work before changing plans.',
   );
   check(
@@ -110,7 +127,9 @@ function finish(store, a, packet, record) {
       a.charge = charge;
       commit();
     }
-    if (a.estimate) a.coverage = msg.usage?.cache_read_input_tokens / a.estimate;
+    if (a.estimate)
+      a.coverage =
+        a.setting.provider === 'google' ? googleReadCoverage(a) : msg.usage?.cache_read_input_tokens / a.estimate;
     const value = normalize(msg, packet);
     a.answer = seal(root, value);
     a.state = charge === undefined ? 'unpriced' : 'ok';

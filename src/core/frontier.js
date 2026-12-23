@@ -39,16 +39,22 @@ export function challenger(common, max = 64000) {
     cache: 'photo-select/frontier/v1',
   };
 }
-export function encode(p, s) {
+export function encode(p, s, googlePrefix) {
   const guard = instructions(p),
     system = p.prompt + '\n' + guard;
   const user = [{ type: 'input_text', text: guard + (p.diff ? '\n' + p.diff : '') }, ...p.content];
   const { model, effort, max, provider } = s;
   check(!p.prefix || p.prompt.startsWith(p.prefix), 'Changed source prefix.');
+  check(
+    googlePrefix === undefined || (provider === 'google' && googlePrefix === 'split-v1' && p.prefix),
+    'Google prefix splitting requires a frozen prefix.',
+  );
   if (provider === 'google')
     return {
       model: 'models/' + model,
-      systemInstruction: { parts: [{ text: system }] },
+      systemInstruction: {
+        parts: googlePrefix ? [{ text: p.prefix }, { text: system.slice(p.prefix.length) }] : [{ text: system }],
+      },
       contents: [
         {
           role: 'user',
@@ -173,4 +179,48 @@ export function validateRoute(s, destination) {
       Object.entries(current).every(([k, v]) => JSON.stringify(v) === JSON.stringify(s[k])),
     'Review held route, revision or tariff and plan again.',
   );
+}
+
+// Gemini Batch may finish (and cache) rows out of order. Each distinct job must
+// demonstrate reuse on all but at most one row. A miss cannot fund a later job.
+export function googleBatchWidth(history, isolateHolds = false) {
+  if (!history.length) return 2;
+  // The ledger must first verify any isolated hold and its settled charge.
+  if (history.some((a) => a.state !== 'ok' && !(isolateHolds && a.state === 'held'))) return 0;
+  return googleReadProof(history) === 'hit' ? 4 : 0;
+}
+export function googleReadCoverage(a) {
+  const read = a.usage?.cache_read_input_tokens,
+    fresh = a.usage?.input_tokens;
+  if (![read, fresh].every((n) => Number.isSafeInteger(n) && n >= 0)) return null;
+  const total = read + fresh;
+  if (!Number.isSafeInteger(total) || !total) return null;
+  const parts = a.nativeUsage?.promptTokensDetails;
+  if (
+    Array.isArray(parts) &&
+    parts.length &&
+    parts.every(
+      (p) => ['TEXT', 'IMAGE'].includes(p?.modality) && Number.isSafeInteger(p.tokenCount) && p.tokenCount >= 0,
+    ) &&
+    parts.reduce((n, p) => n + p.tokenCount, 0) === total
+  ) {
+    const text = parts.filter((p) => p.modality === 'TEXT').reduce((n, p) => n + p.tokenCount, 0);
+    if (text && read <= text) return read / text;
+  }
+  return read / total;
+}
+// A roster hold and a cache miss can occur on the same paid response.
+export function googleReadProof(history) {
+  if (!history.length) return 'unknown';
+  const jobs = new Map();
+  for (const a of history) {
+    const coverage = googleReadCoverage(a);
+    if (!a.batch || coverage === null) return 'unknown';
+    const stats = jobs.get(a.batch) ?? { size: 0, readers: 0 };
+    stats.size++;
+    if (coverage >= 0.95) stats.readers++;
+    jobs.set(a.batch, stats);
+  }
+  for (const job of jobs.values()) if (job.readers < Math.max(1, job.size - 1)) return 'miss';
+  return 'hit';
 }

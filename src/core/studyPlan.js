@@ -81,10 +81,17 @@ export function describe(id, p) {
     account: p.account,
     workers: p.workers,
     coldAllowed: p.cold,
+    allMatched: !!p.allMatched,
+    isolateHolds: !!p.isolateHolds,
     budgetUSD: p.cap / units,
-    countMethod: ['xiaomi', 'meta', 'deepseek', 'mistral'].includes(p.provider)
-      ? 'local estimate'
-      : 'remote estimate with separate approval',
+    googleBatch: p.googleBatch,
+    googlePrefix: p.googlePrefix,
+    countedFrom: p.countedFrom,
+    countMethod: p.countedFrom
+      ? 'reused exact Google counts'
+      : ['xiaomi', 'meta', 'deepseek', 'mistral'].includes(p.provider)
+        ? 'local estimate'
+        : 'remote estimate with separate approval',
     scope: p.probe
       ? 'generated text only'
       : 'complete prompts, source context, people labels and ordered photographs',

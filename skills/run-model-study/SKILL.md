@@ -32,3 +32,7 @@ Preserve earlier editions. Recompute the intersection, agreement and prices from
 Follow the [four-provider guide](../../docs/specs/frontier-study.md). Check the key names with `study credentials`. Keep secrets local. Public import is report-only. Require the private edition bindings, cohort agreement and an independently approved operator, destination, retention, content and cumulative cap before a remote count or inference. Stop on held profiles, changed prices, insufficient reuse or uncertain delivery. Never submit an alternate effort as Max.
 
 Read `matched160` first. Freeze eligibility with `study promote`, then plan only promoted rows using the returned ID. Report `extension340` and `matched500` separately. Keep dialogue exceptions in coverage. A synthetic provider pass establishes protocol behavior, never photographic recall.
+
+For an independently authorized full comparison, use `--all-matched` on the verified 500-photo cohort without promotion. When `--isolate-holds` is approved, preserve metered invalid replies as holds, audit decisions separately and keep incomplete rows off the frontier.
+
+For Google, check the plan’s scheduling mode. Verify both keys in the initial pair, the measured text denominator and actual cached tokens before scaling. Preserve a zero-read hold. Reuse counts on an approved replacement plan only with `study count --reuse-counts PRIOR_COUNTED_ID` for byte-identical pending inputs. Follow the [cache checks](../../docs/specs/frontier-study.md#google-batch-cache-checks).

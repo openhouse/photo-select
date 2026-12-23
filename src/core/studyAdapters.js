@@ -49,10 +49,10 @@ export function capability(row, effort, geo, probe) {
   }
   return null;
 }
-export function prepareStudy(p, s) {
+export function prepareStudy(p, s, googlePrefix) {
   if (s.provider === 'anthropic') return prepare(p, s);
   validatePacket(p);
-  if (frontier(s.provider)) return encode(p, s);
+  if (frontier(s.provider)) return encode(p, s, googlePrefix);
   if (s.provider === 'xiaomi') {
     const messages = [
       { role: 'system', content: p.prompt },

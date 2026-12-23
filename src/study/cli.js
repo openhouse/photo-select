@@ -11,8 +11,8 @@ import { plan, count, execute } from './runner.js';
 const args = {
   import: 'from packets',
   freeze: 'dir curators context prompt batch-size groups seed people',
-  plan: 'matrix preset budget-usd request-limit workers geo account allow-cold promotion',
-  count: 'plan approve-count operator account',
+  plan: 'matrix preset budget-usd request-limit workers geo account allow-cold promotion all-matched isolate-holds split-google-prefix',
+  count: 'plan approve-count operator account reuse-counts',
   run: 'plan approve operator account allow-batch-retention revise-limits',
   resume:
     'run collect-only continue allow-repair cancel approve operator account allow-batch-retention revise-limits',
@@ -21,7 +21,9 @@ const args = {
   review: 'blind seed view',
 };
 const flags =
-  'blind allow-repair collect-only continue cancel allow-batch-retention revise-limits allow-cold'.split(' ');
+  'blind allow-repair collect-only continue cancel allow-batch-retention revise-limits allow-cold all-matched isolate-holds split-google-prefix'.split(
+    ' ',
+  );
 export async function main([cmd, ...argv], env = {}) {
   if (cmd === 'credentials') {
     check(!argv.length, 'No arguments needed for credentials.');

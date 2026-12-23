@@ -59,3 +59,7 @@ The [44-setting overview](../evals/model-study/expanded/all-44.png) marks the te
 Luna Max and Sonnet Medium both selected 310 frames. Of the 304 reference keeps, they [shared 229](../evals/model-study/expanded/overlap.csv). Luna alone recovered 23 and Sonnet alone recovered 28. The net advantage of five leaves 51 reference photographs worth comparing blind.
 
 [RFC 0019](../docs/rfcs/0019-frontier-providers.md) adds a [study workflow](../docs/specs/frontier-study.md) for 13 candidate settings. The four new providers have no measured points here. The 160-photo pilot determines which complete settings qualify for the remaining 340. Preserve the original chart alongside every new edition.
+
+### Interpreting new provider results
+
+Use [the Google Batch cache checks](../docs/specs/frontier-study.md#google-batch-cache-checks) to distinguish an identical prompt from a billed cache read. An authorized full comparison uses all 50 matched groups. Preserve separate 160 and 340 views. Held dialogue, missing decisions and uncertain billing are different conditions. A separate audit of filename decisions must disclose any dialogue holds and retain the strict report.
