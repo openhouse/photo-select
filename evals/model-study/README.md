@@ -1,10 +1,22 @@
 # Photo Select model study
 
-**December 22, 2026 · 160 matched photographs · 24 settings · 105 reference keeps**
+**December 23, 2026 · 44 settings on 160 photographs · ten on 500 shared photographs**
 
-Start here when a provider releases a model. You can reproduce the numbers from a checkout with Python 3.9+ and its standard library. No API key, photographs, correspondence, account or npm install is needed for the analysis. The [Anthropic provider and integrated study command](../../docs/rfcs/0018-anthropic-provider.md) are implemented locally. See the [study CLI guide](../../docs/specs/anthropic-study.md) for offline reproduction and the separate remote approval steps.
+Read the [findings and limits](../../wiki/model-comparison.md). With Python 3.9+ and an unused output directory, run the following offline.
 
-## Reproduce this edition
+```sh
+python3 -B evals/expanded_study.py --out ./expanded-results
+```
+
+Open `expanded-results/index.html` to switch between the [all-settings chart](expanded/all-44.png), the matched chart and the original 44-setting pilot. See the [expanded specification](../../docs/specs/expanded-model-study.md) for checks and the [skill](../../skills/run-model-study/SKILL.md) for handoff.
+
+[Initial totals](expanded/pilot-160.csv) map each arm code to a model, effort and route. [Group totals](expanded/groups.csv) use anonymous ten-photo groups 1–16 for the pilot and 17–51 for the extension. Group 27 has one missing Sonnet Low answer. `missing_ref` counts missing decisions on reference keeps. `cache_read` records whether any tokens were read. `prior` denotes reused evidence, while `speaker` and `closing` mark verified decisions with a dialogue hold. The [overlap file](expanded/overlap.csv) gives the intersection inside and outside the reference for each pair of matched challengers.
+
+The generated tables use `ref` for reference keeps, `tp` for recovered keeps, `extra` for other selections and `unknown` for unresolved reference picks. Costs are base USD. The two sensitivity endpoints restore the partial group. The omission count in `frontier.csv` measures how often a candidate remains efficient when dropping each of the 50 groups once. None of the new public totals can reconstruct a private request.
+
+## December 22 historical edition · 24 settings on 160 photographs
+
+### Reproduce the original 24 settings
 
 From the repository root, choose a fresh output directory. The tools refuse to overwrite an existing report or template.
 
@@ -98,4 +110,4 @@ python3 -B evals/model_study.py --add new-setting.csv --out ./study-next
 
 ## Where to resume
 
-The next live validation uses the native Anthropic adapter and study runner in [RFC 0018](../../docs/rfcs/0018-anthropic-provider.md). The first proposed comparison is Haiku and Sonnet at medium and max on these 16 groups. No Claude outcomes are recorded. Subsequent providers can use the same import contract. Preserve the 24-setting snapshot and run the regression tests whenever adding a result.
+For future settings, follow the [operator guide](../../docs/specs/anthropic-study.md). Keep the 24-setting historical benchmark, the 44-setting pilot and the expanded cohorts separate. Archive the new comparison in a fresh directory. Extend the expanded ranking only after verifying matched groups privately and reviewing a new version of the anonymous inputs and their checksums.

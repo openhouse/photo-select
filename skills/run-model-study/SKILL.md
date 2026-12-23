@@ -1,12 +1,28 @@
 ---
 name: run-model-study
-description: Reproduce Photo Select comparisons offline or add a separately approved setting to a frozen cohort.
+description: Reproduce Photo Select cost and recall charts, check unequal samples and cache effects, or plan a separately authorized provider comparison on frozen photographs.
 ---
 
-# Run a Photo Select comparison
+# Compare photographic selections
 
-Read the [operator guide](../../docs/specs/anthropic-study.md) and [RFC](../../docs/rfcs/0018-anthropic-provider.md). Start with the report-only numeric benchmark. Check the original 105 keeps, 24 complete settings, 276 pairs and seven frontier settings. Preserve incomplete repeats and their missing groups.
+Start offline. Read the [expanded comparison](../../wiki/model-comparison.md) and [specification](../../docs/specs/expanded-model-study.md). From the repository root choose a fresh output directory.
 
-Use one private study root throughout a comparison. Verify scoped frame identities, source hashes, roster, model, effort, route, tariff revision, output limits and accumulated reservations. Freeze once. Never infer permission for a different destination or operation. Counting discloses inputs. Require recorded authorization separately for count and inference. A digest proves which plan was reviewed.
+```sh
+npm run evals:study
+npm run study:expanded -- --out ./expanded-results
+```
 
-On a restart collect by known ID. Preserve ambiguous attempts. Review cache proof, cost, missing results and paired disagreements. Use blind reading before reveal. Report historical, simulated, live and human evidence individually. Never place study roots, tags, receipts or provider credentials in Git.
+Open `expanded-results/index.html`. Use the 44-setting view to locate candidates. Switch to the shared 500 for price comparisons or to the original 160 to compare every setting on the same images. Confirm 304 and 105 reference keeps respectively. The separate 24-setting [historical replay](../../evals/model-study/README.md) retains independent repeats and partial coverage.
+
+- Read `matched.csv` beside `next-340.csv`. The pilot influenced model choice. Exclude the self-comparison. Separate additional keeps from recovered references.
+- For a missing decision, use whole complete groups across every contender. Keep valid partial decisions in `full-510.csv`. Report the lower and upper endpoints and whether frontier membership changes. Never infer a vote or count a sign of successful delivery as a valid answer.
+- For apparent savings, compare pooled prices with `opus-cache-reads.csv`. Verify actual meters and charge every attempt, including failed validation. Read `new-requests.csv` for incremental spend. A budget reservation and an account balance are different quantities.
+- Check `overlap.csv` for gains in both directions. Use `frontier.csv` to see whether one omitted group changes the conclusion. Keep speaker errors separate from decision coverage. Review disagreements and shared misses blind before asserting human preference.
+
+## A new setting
+
+Read the [operator guide](../../docs/specs/anthropic-study.md) and [RFC](../../docs/rfcs/0018-anthropic-provider.md). The published aggregates support replay only. Verify the exact private frame order, prepared inputs, frozen roster and tags, reference, provider, effort, route, price revision and limits. Use a private study root outside the selection tree. Record distinct authority for counts, inference, destination, retention, budget and repairs. A new setting starts with its own evidence.
+
+On restart collect known jobs by ID. If file upload succeeds but job creation is uncertain, preserve the reservation. Verify the file against the intended bodies and check for an accepted job before any continuation. Never resubmit ambiguous work. An HTTP status alone cannot release a reservation.
+
+Preserve earlier editions. Recompute the intersection, agreement and prices from verified receipts. Check original and added groups separately. Publish only reviewed anonymous aggregates. Keep private rosters, filenames, pictures, prompts, responses and credentials outside Git. Run `npm run hillclimb` before handoff.

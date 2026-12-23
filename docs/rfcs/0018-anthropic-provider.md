@@ -3,22 +3,24 @@ id: photo-select-rfc-0018
 title: Compare Claude and other models inside Photo Select
 kind: research-inquiry
 status: draft
-stage: implemented-offline
-implementation: Native routes and study CLI implemented locally. Live validation and promotion pending.
+stage: study-evidence
+implementation: Native routes and study CLI implemented. Bounded Batch results recorded. Recursive production promotion remains open.
 rfc: 0018
 visibility: public-safe
 sensitivity: low
-last_reviewed: 2026-12-22
+last_reviewed: 2026-12-23
 canonical_path: docs/rfcs/0018-anthropic-provider.md
 summary: Add native Anthropic Messages and Message Batches and replay frozen ten-photo groups across providers with comparable costs, decisions and blind review.
 decision_owner: Jamie Burkart
 review_areas: [photographic judgment, study design, cache behavior, spending limits, source custody, recovery]
-relations: [{type: related_to, target: photo-select-rfc-0017, href: 0017-openai-model-portability.md, context: Share scheduling policy while preserving provider-specific accounting.}, {type: related_to, target: photo-select-rfc-0014, href: 0014-xiaomi-batch.md, context: Recover asynchronous results by request identity.}, {type: related_to, target: photo-select-rfc-0013, href: 0013-hosted-open-weights.md, context: Preserve the hosted curation contract.}]
+relations: [{type: uses_method, target: photo-select-model-comparison, href: ../../wiki/model-comparison.md, context: Check the expanded study.}, {type: related_to, target: photo-select-rfc-0017, href: 0017-openai-model-portability.md, context: Share scheduling policy while preserving provider-specific accounting.}, {type: related_to, target: photo-select-rfc-0014, href: 0014-xiaomi-batch.md, context: Recover asynchronous results by request identity.}, {type: related_to, target: photo-select-rfc-0013, href: 0013-hosted-open-weights.md, context: Preserve the hosted curation contract.}]
 ---
 
 # RFC 0018 · Compare Claude and other models inside Photo Select
 
 The [offline study kit](../../evals/model-study/README.md) already reproduces the historical comparison and accepts verified local results. Use its Python commands today. See the [operator guide](../specs/anthropic-study.md) for the implemented commands, required operator flags and live validation boundary.
+
+The [December 23 comparison](../../wiki/model-comparison.md) adds measured Batch evidence from private orchestration using the study adapters. It also separates ten complete filename decisions from the quality of a simulated discussion. Analytical review of a dialogue hold never authorizes a move. The [expanded specification](../specs/expanded-model-study.md) defines the shared denominator, sensitivity check and offline replay.
 
 ## Decision requested
 

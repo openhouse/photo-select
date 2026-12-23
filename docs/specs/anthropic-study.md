@@ -1,6 +1,6 @@
 # Compare a new model on a fixed set of photographs
 
-This is the operator guide for [RFC 0018](../rfcs/0018-anthropic-provider.md). The implementation has local and simulated evidence. Live Claude capacity, reuse, output quality and prices on your account remain unmeasured. The private archive and provider credentials stay outside this checkout.
+This is the operator guide for [RFC 0018](../rfcs/0018-anthropic-provider.md). The December 23 study used native Batch adapters with private orchestration. Its [expanded evidence](../../wiki/model-comparison.md) covers model selection, observed cache reads and prices for those requests. It does not validate every CLI route or authorize production use. The [offline replay](expanded-model-study.md) needs no API credentials. The private archive and provider credentials stay outside this checkout.
 
 ## Reproduce the benchmark offline
 
