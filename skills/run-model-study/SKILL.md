@@ -26,3 +26,9 @@ Read the [operator guide](../../docs/specs/anthropic-study.md) and [RFC](../../d
 On restart collect known jobs by ID. If file upload succeeds but job creation is uncertain, preserve the reservation. Verify the file against the intended bodies and check for an accepted job before any continuation. Never resubmit ambiguous work. An HTTP status alone cannot release a reservation.
 
 Preserve earlier editions. Recompute the intersection, agreement and prices from verified receipts. Check original and added groups separately. Publish only reviewed anonymous aggregates. Keep private rosters, filenames, pictures, prompts, responses and credentials outside Git. Run `npm run hillclimb` before handoff.
+
+## Screen frontier challengers
+
+Follow the [four-provider guide](../../docs/specs/frontier-study.md). Check the key names with `study credentials`. Keep secrets local. Public import is report-only. Require the private edition bindings, cohort agreement and an independently approved operator, destination, retention, content and cumulative cap before a remote count or inference. Stop on held profiles, changed prices, insufficient reuse or uncertain delivery. Never submit an alternate effort as Max.
+
+Read `matched160` first. Freeze eligibility with `study promote`, then plan only promoted rows using the returned ID. Report `extension340` and `matched500` separately. Keep dialogue exceptions in coverage. A synthetic provider pass establishes protocol behavior, never photographic recall.

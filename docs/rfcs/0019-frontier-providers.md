@@ -3,8 +3,8 @@ id: photo-select-rfc-0019
 title: Test six new models on the same photographs
 kind: research-inquiry
 status: draft
-stage: proposal
-implementation: Proposed study adapters only. No live work authorized.
+stage: offline-validation
+implementation: Study adapters and offline tests implemented. Hosted Mistral Max remains held. No live comparative results yet.
 rfc: 0019
 visibility: public-safe
 sensitivity: low
@@ -17,6 +17,8 @@ relations: [{type: related_to, target: photo-select-rfc-0018, href: 0018-anthrop
 ---
 
 # RFC 0019 · Test six new models on the same photographs
+
+See the [implementation guide](../specs/frontier-study.md) for setup, remaining holds and the split between offline and live evidence.
 
 ## Decision requested
 
@@ -45,13 +47,13 @@ Keep Kimi K3.2 Flash, SubQ Savant 1.5, MiniMax M4 and Gemini 4 Carbon on the wat
 
 ## How a photographer runs it
 
-Extend the [existing commands](../specs/anthropic-study.md). Ship one versioned matrix per provider. This proposed Meta example shows the first three settings.
+Extend the [existing commands](../specs/anthropic-study.md). Ship one versioned matrix per provider. This Meta example shows the first three settings.
 
 ```json
 {"version":1,"settings":[{"provider":"meta","model":"muse-ember-1.1","transport":"direct","efforts":["high","xhigh","max"],"replicates":1}]}
 ```
 
-After implementation, point `$MATRIX` at that file. For a verified private pilot with no prior spend, plan 16 groups at three efforts.
+Point `$MATRIX` at that file. For a verified private pilot with no prior spend, plan 16 groups at three efforts.
 
 ```sh
 ./photo-select-here.sh study plan --study "$study" --account "$ACCOUNT" \

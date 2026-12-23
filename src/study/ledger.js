@@ -83,7 +83,9 @@ function finish(store, a, packet, record) {
       check(a.remoteStatus === 'succeeded', 'Batch row held.');
     }
     const rawMessage = a.batch ? result.result.message : result;
-    a.nativeUsage = rawMessage.usage;
+    a.nativeUsage = rawMessage.usage ?? rawMessage.usageMetadata;
+    a.servedVersion = rawMessage.modelVersion ?? rawMessage.model;
+    a.serviceCreated = rawMessage.created;
     let msg, charge;
     try {
       ({ msg, charge } = decode(a.setting, rawMessage));

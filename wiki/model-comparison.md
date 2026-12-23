@@ -8,7 +8,7 @@ sensitivity: low
 last_reviewed: 2026-12-23
 canonical_path: wiki/model-comparison.md
 summary: Compare matched photograph decisions, cost and review workload using anonymous evidence.
-relations: [{type: related_to, target: photo-select-rfc-0018, href: ../docs/rfcs/0018-anthropic-provider.md, context: Review the study protocol.}, {type: related_to, target: photo-select-openai-batch, href: openai-batch.md, context: Check what counted as cache reuse.}]
+relations: [{type: related_to, target: photo-select-rfc-0019, href: ../docs/rfcs/0019-frontier-providers.md, context: Screen new settings on the same groups.}, {type: related_to, target: photo-select-rfc-0018, href: ../docs/rfcs/0018-anthropic-provider.md, context: Review the study protocol.}, {type: related_to, target: photo-select-openai-batch, href: openai-batch.md, context: Check what counted as cache reuse.}]
 ---
 
 # Which photographs did a model bring back?
@@ -53,3 +53,9 @@ The additional 175 requests used an estimated **$67.02** of base charges. All re
 ## Which photographs count?
 
 The [44-setting overview](../evals/model-study/expanded/all-44.png) marks the ten expanded settings with rings. The other 34 have only the original 160 photos. The matched analysis omits one whole group because Sonnet Low returned nine answers. Across the 510 eligible photos that leaves Sonnet Low at 254–255 of 311 reference picks. Either outcome preserves the same frontier. The [anonymous group totals](../evals/model-study/expanded/groups.csv), [pair intersections](../evals/model-study/expanded/overlap.csv) and [offline tests](../evals/test_expanded_study.py) let a reader check these claims without archive access.
+
+## Which photographs would a new model change?
+
+Luna Max and Sonnet Medium both selected 310 frames. Of the 304 reference keeps, they [shared 229](../evals/model-study/expanded/overlap.csv). Luna alone recovered 23 and Sonnet alone recovered 28. The net advantage of five leaves 51 reference photographs worth comparing blind.
+
+[RFC 0019](../docs/rfcs/0019-frontier-providers.md) adds a [study workflow](../docs/specs/frontier-study.md) for 13 candidate settings. The four new providers have no measured points here. The 160-photo pilot determines which complete settings qualify for the remaining 340. Preserve the original chart alongside every new edition.

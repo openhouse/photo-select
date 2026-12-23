@@ -1,3 +1,5 @@
+import { routes } from '../core/frontier.js';
+import { offline } from './expanded.js';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { destination, locked, read, open } from './store.js';
@@ -9,20 +11,36 @@ import { plan, count, execute } from './runner.js';
 const args = {
   import: 'from packets',
   freeze: 'dir curators context prompt batch-size groups seed people',
-  plan: 'matrix preset budget-usd request-limit workers geo account allow-cold',
+  plan: 'matrix preset budget-usd request-limit workers geo account allow-cold promotion',
   count: 'plan approve-count operator account',
   run: 'plan approve operator account allow-batch-retention revise-limits',
   resume:
     'run collect-only continue allow-repair cancel approve operator account allow-batch-retention revise-limits',
   report: 'view',
-  review: 'blind seed',
+  promote: '',
+  review: 'blind seed view',
 };
 const flags =
   'blind allow-repair collect-only continue cancel allow-batch-retention revise-limits allow-cold'.split(' ');
 export async function main([cmd, ...argv], env = {}) {
-  check(Object.hasOwn(args, cmd), 'Use study import, freeze, plan, count, run, resume, report or review.');
+  if (cmd === 'credentials') {
+    check(!argv.length, 'No arguments needed for credentials.');
+    return Object.entries(routes).map(([provider, [destination, variable]]) => ({
+      provider,
+      destination,
+      variable,
+      present: !!(env.variables ?? process.env)[variable]?.trim(),
+    }));
+  }
+  check(
+    Object.hasOwn(args, cmd),
+    'Use study import, freeze, plan, count, run, resume, report, promote or review.',
+  );
   const options = Object.fromEntries(
-    ('study ' + args[cmd]).split(' ').map((k) => [k, { type: flags.includes(k) ? 'boolean' : 'string' }]),
+    ('study ' + args[cmd])
+      .trim()
+      .split(' ')
+      .map((k) => [k, { type: flags.includes(k) ? 'boolean' : 'string' }]),
   );
   const { values: o } = parseArgs({ args: argv, options, strict: true });
   const init = cmd === 'freeze' || cmd === 'import';
@@ -36,7 +54,8 @@ export async function main([cmd, ...argv], env = {}) {
       c = open(root, cohort);
     const store = ledger(root);
     if (cmd === 'plan') return plan(store, c, cohort, o);
-    if (cmd === 'report' || cmd === 'review') {
+    if (cmd === 'report' || cmd === 'review' || cmd === 'promote') {
+      if (c.expanded && !c.replay) return offline(root, c, cmd, o);
       const { publish } = await import('./report.js');
       return publish(store, c, cohort, cmd, o);
     }
@@ -54,9 +73,10 @@ export async function cli(argv) {
   process.umask(0o077);
   if (argv.includes('--help') || !argv.length) {
     console.log(
-      Object.entries(args)
-        .map(([k, v]) => 'study ' + k + ' --study DIR --' + v.replaceAll(' ', ' --'))
-        .join('\n'),
+      'study credentials\n' +
+        Object.entries(args)
+          .map(([k, v]) => 'study ' + k + ' --study DIR' + (v ? ' --' + v.replaceAll(' ', ' --') : ''))
+          .join('\n'),
     );
     return;
   }

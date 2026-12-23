@@ -188,7 +188,22 @@ def report(out):
     print("Frontier by ascending cost:", ", ".join(winners))
 
 
+def kit():
+    from study_archive import archive
+    initial, matched, *_ = replay()
+    groups = load_groups(records('groups.csv'))
+    columns = (REF, 'K-max', 'N', 'J-max', 'O-xhigh', 'O-medium', 'O-low', 'S-low', 'S-medium', 'M-medium')
+    rows = [dict(number=i, arms={k: dict(**r, column=columns.index(k)) for k, r in groups[i].items()})
+            for i in complete(groups)]
+    return dict(pilot=initial, rows=rows, old=archive(history.ROOT),
+                summary=dict(complete=len(matched), reference=matched[REF]["ref"], frontier=len(frontier(matched))))
+
+
 if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ['--kit']:
+        print(json.dumps(kit(), default=float))
+        sys.exit(0)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     report(parser.parse_args().out)

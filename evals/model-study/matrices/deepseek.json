@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "settings": [
+    {
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "transport": "direct",
+      "efforts": [
+        "high",
+        "max"
+      ],
+      "replicates": 1
+    }
+  ]
+}

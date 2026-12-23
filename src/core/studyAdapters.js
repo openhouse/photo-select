@@ -1,3 +1,4 @@
+import { challenger, frontier, encode, reserve, unpack } from './frontier.js';
 // Study routes are deliberately independent of production defaults.
 import {
   profile,
@@ -23,6 +24,7 @@ export function capability(row, effort, geo, probe) {
   if (provider === 'anthropic') return profile({ model, transport, effort, geo, max });
   check(!geo || geo === 'global', 'Geography unsupported by study route.');
   const common = { model, transport, provider, effort, revision, geo: 'global', schema: 'curation-1' };
+  if (frontier(provider)) return challenger(common, max);
   if (provider === 'openai' || provider === 'openai-batch') {
     const p = openAIProfile(model);
     const supported =
@@ -50,6 +52,7 @@ export function capability(row, effort, geo, probe) {
 export function prepareStudy(p, s) {
   if (s.provider === 'anthropic') return prepare(p, s);
   validatePacket(p);
+  if (frontier(s.provider)) return encode(p, s);
   if (s.provider === 'xiaomi') {
     const messages = [
       { role: 'system', content: p.prompt },
@@ -87,6 +90,7 @@ export function prepareStudy(p, s) {
   };
 }
 export function bound(s) {
+  if (frontier(s.provider)) return reserve(s);
   if (s.provider === 'anthropic') return capacity(s);
   if (s.provider === 'openai')
     return chargeUnits(s.model, {
@@ -105,6 +109,7 @@ function xiaomiCost(s, n, r, o) {
   return (n - r) * input + r * read + o * output;
 }
 export function decode(s, raw) {
+  if (frontier(s.provider)) return unpack(s, raw);
   const { usage: u } = raw;
   if (s.provider === 'anthropic') return { msg: raw, charge: tariff(s, u) };
   let charge, usage, text, ok;

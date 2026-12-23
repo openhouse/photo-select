@@ -26,7 +26,7 @@
     "evals:knowledge": "node scripts/eval-knowledge-context.mjs",
     "study:expanded": "python3 -B evals/expanded_study.py",
     "study:report": "python3 -B evals/model_study.py",
-    "evals:study": "npm run evals:model-study && vitest run tests/anthropic.test.js tests/anthropicWorkflow.test.js tests/study18.test.js tests/studyRecovery.test.js --maxWorkers=1 --minWorkers=1",
+    "evals:study": "npm run evals:model-study && vitest run tests/anthropic.test.js tests/anthropicWorkflow.test.js tests/study18.test.js tests/studyRecovery.test.js tests/frontier19.test.js --maxWorkers=1 --minWorkers=1",
     "evals:model-study": "python3 -B -m unittest discover -s evals -p 'test_*study.py'",
     "hillclimb": "npm run evals:model-study && npm test -- --maxWorkers=2 --minWorkers=2 && npm run evals:hosted-open-weights && npm run evals:knowledge && npm run evals:historical-repair",
     "evals:hosted-open-weights": "node scripts/eval-hosted-open-weights.mjs",

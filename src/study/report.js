@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { check, digest, units } from '../core/anthropic.js';
 import { trials } from '../core/studyPlan.js';
-import { scores, pairs } from '../core/studyScore.js';
-import { open, save, read } from './store.js';
+import { scores, pairs, promotions } from '../core/studyScore.js';
+import { open, save, read, seal } from './store.js';
 import { render, review } from './views.js';
 
 function csv(rows) {
@@ -11,13 +11,23 @@ function csv(rows) {
   const line = (cols) => cols.map((v) => '"' + String(v ?? '').replaceAll('"', '""') + '"').join(',');
   return [line(keys), ...rows.map((r) => line(keys.map((k) => r[k])))].join('\n') + '\n';
 }
-export function publish({ root, db }, c, cohort, cmd, o) {
-  check(!o.view || (o.view === 'matched160' && c.legacy), 'Requested view does not match cohort.');
-  const dir = fs.mkdtempSync(path.join(root, cmd + '-'));
+export function publish({ root, db, commit }, c, cohort, cmd, o) {
+  check(cmd !== 'promote' || (c.expanded && c.replay), 'A verified expansion is required.');
+  const view = cmd === 'promote' ? 'matched160' : o.view || 'matched500';
+  if (c.expanded) {
+    check(['matched160', 'extension340', 'matched500'].includes(view), 'Unknown comparison.');
+    const groups =
+      view === 'matched160' ? c.groups.slice(0, 16) : view === 'extension340' ? c.groups.slice(16) : c.groups;
+    c = { ...c, groups };
+  } else check(!o.view || (o.view === 'matched160' && c.legacy), 'Requested view does not match cohort.');
+  const dir = cmd === 'promote' ? null : fs.mkdtempSync(path.join(root, cmd + '-'));
   const write = (name, text) => fs.writeFileSync(path.join(dir, name), text, { mode: 0o600, flag: 'wx' });
   const archive = c.archive ? open(root, c.archive) : null;
   const entries = Object.values(db.attempts);
-  const history = archive?.settings.map((s) => ({ ...s, legacy: true })) || [];
+  const history =
+    archive?.settings
+      .filter((s) => !c.expanded || view === 'matched160' || Object.keys(s.rows).length === 50)
+      .map((s) => ({ ...s, legacy: true })) || [];
   const usage =
     archive?.extension.map((x) => ({
       arm: x.model + ' ' + x.effort,
@@ -41,7 +51,7 @@ export function publish({ root, db }, c, cohort, cmd, o) {
       chargeReserved: null,
       source: 'historical',
     })) || [];
-  if (archive) write('Independent repeats.csv', csv(archive.repeats));
+  if (archive && dir) write('Independent repeats.csv', csv(archive.repeats));
   const additions = Object.entries(db.settings)
     .filter(([key, s]) => !s.probe)
     .map(([key, s]) => {
@@ -74,7 +84,8 @@ export function publish({ root, db }, c, cohort, cmd, o) {
             elapsed: x.ended - x.started,
             status: x.event || x.state,
             remote: x.providerId,
-            model: x.returnedModel,
+            model: x.servedVersion ?? x.returnedModel,
+            serviceUTC: x.serviceCreated,
             wire: x.wire,
             chargeReserved: x.reserve / units,
             source: 'new',
@@ -105,12 +116,25 @@ export function publish({ root, db }, c, cohort, cmd, o) {
         rows,
       };
     });
-  const settings = history.concat(additions);
+  const settings = history.concat(c.expanded ? additions.filter((s) => Object.keys(s.rows).length) : additions);
   const ref = archive
     ? history.find((s) => s.id === archive.reference)
     : additions.find((s) => s.id === db.reference) || additions[0];
   const rows = scores(c.groups, settings, ref),
     same = rows.find((r) => r.same);
+  if (cmd === 'promote') {
+    const eligible = promotions(rows);
+    check(eligible.length, 'No complete new setting qualifies for extension.');
+    const promotion = seal(root, {
+      type: 'promotion',
+      cohort,
+      settings: eligible,
+      evidence: rows.map((r) => [r.id, r.n, r.hits, r.usd, r.complete, digest(r.votes)]),
+    });
+    (db.promotions ??= []).push(promotion);
+    commit();
+    return { promotion, settings: eligible.map((id) => ({ id, ...db.settings[id] })) };
+  }
   const seed = o.seed || cohort,
     matched = rows.filter((r) => r.complete);
   if (cmd === 'review') {
@@ -122,6 +146,7 @@ export function publish({ root, db }, c, cohort, cmd, o) {
     save(path.join(root, 'latest-review.json'), {
       dir: path.basename(dir),
       cohort,
+      view,
       ids: matched.map((r) => r.id),
     });
     return { dir, entry: path.join(dir, 'index.html') };
@@ -129,7 +154,8 @@ export function publish({ root, db }, c, cohort, cmd, o) {
   const index = path.join(root, 'latest-review.json');
   const blind = fs.existsSync(index) ? read(index) : null;
   const pairRows = pairs(rows, c.groups, seed);
-  const reviewKeys = blind?.cohort === cohort ? new Set(blind.ids) : new Set();
+  const reviewKeys =
+    blind?.cohort === cohort && (!c.expanded || blind.view === view) ? new Set(blind.ids) : new Set();
   write(
     'Coverage.csv',
     csv(
@@ -140,6 +166,7 @@ export function publish({ root, db }, c, cohort, cmd, o) {
           status: r.rows[g.id]?.status ?? 'absent',
           baseUSD: r.rows[g.id]?.base_usd,
           source: r.legacy ? 'archive' : 'new',
+          cacheRead: r.rows[g.id]?.cached ?? r.rows[g.id]?.cache_read > 0,
           input_sha256: g.input,
         })),
       ),
@@ -188,7 +215,35 @@ export function publish({ root, db }, c, cohort, cmd, o) {
     source: r.legacy ? 'historical' : 'new',
     id: r.id,
   });
-  write('Recall versus cost.csv', csv(rows.map(summary)));
+  const table = (rs) =>
+    csv(
+      rs.map((r) =>
+        Object.fromEntries(
+          Object.entries(summary(r)).map(([k, v]) => [c.expanded ? k.replace('matched160', view) : k, v]),
+        ),
+      ),
+    );
+  write('Recall versus cost.csv', table(rows));
+  if (c.expanded) {
+    const wins = new Map();
+    for (const group of c.groups) {
+      for (const r of scores(
+        c.groups.filter((g) => g !== group),
+        matched,
+        ref,
+      )) {
+        if (r.frontier) wins.set(r.id, (wins.get(r.id) || 0) + 1);
+      }
+    }
+    write(
+      'Group sensitivity.csv',
+      csv(
+        matched
+          .filter((r) => !r.same)
+          .map((r) => ({ id: r.id, groups: c.groups.length, frontierAfterOmission: wins.get(r.id) || 0 })),
+      ),
+    );
+  }
   if (c.legacy)
     for (const [name, groups] of [
       ['Pilot', c.groups.slice(0, 4)],
@@ -254,6 +309,7 @@ export function publish({ root, db }, c, cohort, cmd, o) {
   };
   const manifest = {
     ...result,
+    view: c.expanded ? view : o.view,
     created: new Date().toISOString(),
     seed,
     cohort,
@@ -308,7 +364,7 @@ export function publish({ root, db }, c, cohort, cmd, o) {
     ref,
     paired: pairRows,
     reviewKeys,
-    blind: blind?.cohort === cohort ? blind.dir : null,
+    blind: blind?.cohort === cohort && (!c.expanded || blind.view === view) ? blind.dir : null,
   });
   return { ...result, dir, entry: path.join(dir, 'index.html') };
 }

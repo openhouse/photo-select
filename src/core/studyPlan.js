@@ -8,17 +8,15 @@ export function expand(preset, matrix, geo) {
     check(['claude-first', 'claude-all', 'cache-probe'].includes(preset), 'Unknown preset.');
     matrix = {
       version: 1,
-      settings: models
-        .slice(0, preset === 'claude-first' ? 2 : 4)
-        .flatMap((model) =>
-          (probe ? ['direct', 'batch'] : ['batch']).map((transport) => ({
-            provider: 'anthropic',
-            model,
-            transport,
-            efforts: probe ? ['medium'] : preset === 'claude-all' ? efforts : ['medium', 'max'],
-            replicates: probe ? 3 : 1,
-          })),
-        ),
+      settings: models.slice(0, preset === 'claude-first' ? 2 : 4).flatMap((model) =>
+        (probe ? ['direct', 'batch'] : ['batch']).map((transport) => ({
+          provider: 'anthropic',
+          model,
+          transport,
+          efforts: probe ? ['medium'] : preset === 'claude-all' ? efforts : ['medium', 'max'],
+          replicates: probe ? 3 : 1,
+        })),
+      ),
     };
   }
   check(
@@ -84,15 +82,20 @@ export function describe(id, p) {
     workers: p.workers,
     coldAllowed: p.cold,
     budgetUSD: p.cap / units,
-    countMethod: p.provider === 'xiaomi' ? 'local estimate' : 'remote estimate with separate approval',
+    countMethod: ['xiaomi', 'meta', 'deepseek', 'mistral'].includes(p.provider)
+      ? 'local estimate'
+      : 'remote estimate with separate approval',
     scope: p.probe
       ? 'generated text only'
       : 'complete prompts, source context, people labels and ordered photographs',
     destination: p.destination,
+    promotion: p.promotion,
     retention:
-      p.provider !== 'anthropic'
-        ? 'Review the selected service account and file retention terms before approval.'
-        : 'Batch expires after 24 hours. Collect before 29 days from creation. Results and inputs may be retained for 29 days.',
+      p.provider === 'google'
+        ? 'Google Batch uploads a JSONL file. Review file and result retention before approval.'
+        : p.provider !== 'anthropic'
+          ? 'Review the selected service account and file retention terms before approval.'
+          : 'Batch expires after 24 hours. Collect before 29 days from creation. Results and inputs may be retained for 29 days.',
     settings: p.settings.map((s) => ({
       ...s,
       maximumUSD: bound(s) / units,

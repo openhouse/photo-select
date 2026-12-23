@@ -1,3 +1,4 @@
+import { frontier, readerWidth, validateRoute } from '../core/frontier.js';
 import { prepareStudy, bound } from '../core/studyAdapters.js';
 
 import { budget, check, digest, progress } from '../core/anthropic.js';
@@ -8,6 +9,23 @@ import { getStudyTransport } from '../providers/index.js';
 import { read, open, seal } from './store.js';
 import { opaque, dispatch, recover, total } from './ledger.js';
 
+function studyGroups(c, store, o, settings, cohort) {
+  if (!c.expanded) {
+    check(!o.promotion, 'Wrong edition for promotion.');
+    return c.groups;
+  }
+  if (!o.promotion) return c.groups.slice(0, 16);
+  const decision = open(store.root, o.promotion);
+  check(
+    decision.type === 'promotion' &&
+      decision.cohort === cohort &&
+      store.db.promotions?.includes(o.promotion) &&
+      settings.length &&
+      settings.every((s) => decision.settings.includes(digest(s))),
+    'Unapproved extension setting.',
+  );
+  return c.groups.slice(16);
+}
 const byTrial = (db, t) =>
   Object.values(db.attempts).find((a) => a.repairs === t.trial) ??
   Object.values(db.attempts).find((a) => a.trial === t.trial);
@@ -28,7 +46,9 @@ const validName = (x) => typeof x === 'string' && /^[A-Za-z0-9_.@-]{1,100}$/.tes
 export function plan(store, c, cohort, o) {
   const { db, root, commit } = store;
   const { settings, probe, omissions } = expand(o.preset, o.matrix ? read(o.matrix) : null, o.geo);
-  const groups = probe ? [1, 2, 3, 4].map((i) => ({ id: 'probe' + i })) : c.groups;
+  const groups = probe
+    ? [1, 2, 3, 4].map((i) => ({ id: 'probe' + i }))
+    : studyGroups(c, store, o, settings, cohort);
   const account = o.account || 'unassigned',
     workers = Number(o.workers || 4);
   check(integer(workers, 50) && validName(account), 'Invalid workers or account.');
@@ -47,7 +67,11 @@ export function plan(store, c, cohort, o) {
     wires[t.trial] = digest(prepareStudy(packet(root, { groups, nonce, probe }, t), s));
   }
   const blocked =
-    !probe && !c.replay
+    (settings.some((s) => frontier(s.provider)) && omissions.length
+      ? 'Resolve omitted settings before sending.'
+      : null) ||
+    settings.find((s) => s.hold)?.hold ||
+    (!probe && !c.replay
       ? 'Missing historical packets'
       : account === 'unassigned'
         ? 'Supply --account'
@@ -55,18 +79,19 @@ export function plan(store, c, cohort, o) {
           ? 'No supported settings'
           : Object.values(db.attempts).some((a) => a.state !== 'ok' && !a.repaired)
             ? 'Reconcile prior receipts'
-            : null;
+            : null);
   const provider = settings[0]?.provider;
   if (probe)
     check(
       settings.every((s) => s.provider === 'anthropic'),
       'Unsupported cache probe provider.',
     );
-  const destination = { anthropic: 'api.anthropic.com', openai: 'api.openai.com', xiaomi: 'api.xiaomimimo.com' }[
-    provider
-  ];
+  const destination =
+    settings[0]?.endpoint ||
+    { anthropic: 'api.anthropic.com', openai: 'api.openai.com', xiaomi: 'api.xiaomimimo.com' }[provider];
   const p = {
     type: 'study',
+    ...(o.promotion ? { promotion: o.promotion } : {}),
     provider,
     destination,
     cohort,
@@ -126,6 +151,7 @@ export async function count(store, id, p, o, env) {
       (p.provider !== 'anthropic' || !process.env.PHOTO_SELECT_DISABLE_ANTHROPIC),
     'Counting disabled, already attempted or invalid plan.',
   );
+  if (frontier(p.provider)) for (const s of p.settings) validateRoute(s, p.destination);
   const api = await getStudyTransport(p.provider, env);
   const entry = (db.counts[id] = { approval, calls: 0 });
   commit();
@@ -135,7 +161,16 @@ export async function count(store, id, p, o, env) {
     commit();
     return api.count(body);
   }
-  const next = { ...p, parent: id, counted: true, lengths: {}, prefixes: {}, estimates: {}, wires: {}, approval };
+  const next = {
+    ...p,
+    parent: id,
+    counted: true,
+    lengths: {},
+    prefixes: {},
+    estimates: {},
+    wires: {},
+    approval,
+  };
   for (const s of p.settings) {
     const key = digest(s);
     for (const t of p.pending.filter((x) => x.key === key)) {
@@ -162,8 +197,16 @@ export async function count(store, id, p, o, env) {
         'Prefix changed within setting.',
       );
       next.estimates[t.trial] = await estimate(body);
-      if (g.prefix && !next.prefixes[key] && (p.provider === 'xiaomi' || body.prompt_cache_key)) {
-        next.prefixes[key] = { size: Math.ceil(g.prefix.length / 4), prefix: digest(g.prefix), estimated: true };
+      if (
+        g.prefix &&
+        !next.prefixes[key] &&
+        (frontier(p.provider) || p.provider === 'xiaomi' || body.prompt_cache_key)
+      ) {
+        next.prefixes[key] = {
+          size: Math.ceil(g.prefix.length / 4),
+          prefix: digest(g.prefix),
+          estimated: true,
+        };
       }
       next.wires[t.trial] = digest(body);
     }
@@ -180,6 +223,7 @@ export async function execute(store, id, p, o, env, resume) {
   const collect = resume && !o.continue;
   let run = db.runs[id];
   if (!collect) {
+    if (frontier(p.provider)) for (const s of p.settings) validateRoute(s, p.destination);
     const approval = authorize(p, id, o, false);
     check(p.provider && p.pending.length && (!run || !run.stop), 'Stopped plan. Collect existing jobs only.');
     check(
@@ -211,7 +255,7 @@ export async function execute(store, id, p, o, env, resume) {
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   try {
-    for (const s of p.settings) {
+    series: for (const s of p.settings) {
       const key = digest(s),
         groupTrials = p.pending.filter((t) => t.key === key);
       const current = (t) => byTrial(db, t);
@@ -246,11 +290,20 @@ export async function execute(store, id, p, o, env, resume) {
           )
         )
           break;
+        if (frontier(p.provider) && Object.values(db.attempts).some((a) => a.state !== 'ok' && !a.repaired))
+          break series;
         const history = prior();
         if (history.some((a) => a.state !== 'ok' && !a.repaired)) break;
         const proof = p.prefixes[key]?.size;
         let n = p.workers;
-        if (proof && groupTrials.length >= 3 && !p.cold) {
+        if (frontier(p.provider) && !p.cold) {
+          n = readerWidth(history);
+          if (!n) {
+            (run.cacheHolds ??= {})[key] = 'Measured cache reuse below 95%';
+            commit();
+            break series;
+          }
+        } else if (proof && groupTrials.length >= 3 && !p.cold) {
           n = progress(
             history.map((a) => a.usage),
             proof,

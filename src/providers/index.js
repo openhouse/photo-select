@@ -39,7 +39,7 @@ export async function getProvider(name = 'openai', options = {}) {
 
 // The study path receives prepared groups directly. No production queue is opened.
 export async function getStudyTransport(name, options = {}) {
-  if (!['openai', 'xiaomi', 'anthropic'].includes(name)) throw new Error('Unreviewed study route.');
+  if (!['openai', 'xiaomi', 'anthropic','google','meta','deepseek','mistral'].includes(name)) throw new Error('Unreviewed study route.');
   const { studyTransport } = await import('./study.js');
   return studyTransport(name, options);
 }

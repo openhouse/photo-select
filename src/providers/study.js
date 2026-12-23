@@ -1,3 +1,5 @@
+import { frontier } from '../core/frontier.js';
+import { newTransport } from './frontier.js';
 import { setTimeout as wait } from 'node:timers/promises';
 import { check } from '../core/anthropic.js';
 import { transport } from './anthropic.js';
@@ -5,6 +7,8 @@ import { XIAOMI_BASE_URL } from '../core/xiaomi.js';
 
 export function studyTransport(provider, env = {}) {
   if (provider === 'anthropic') return transport(env);
+  if (frontier(provider)) return newTransport(provider, env);
+  check(['openai', 'xiaomi'].includes(provider), 'Unknown study route.');
   const mi = provider === 'xiaomi';
   const base = mi ? XIAOMI_BASE_URL : 'https://api.openai.com/v1';
   const key = env.key || process.env[mi ? 'MIMO_API_KEY' : 'OPENAI_API_KEY'];
@@ -64,7 +68,11 @@ export function studyTransport(provider, env = {}) {
       return id(
         (
           await (
-            await call('/batches', { input_file_id: file, endpoint: '/v1/responses', completion_window: '24h' })
+            await call('/batches', {
+              input_file_id: file,
+              endpoint: '/v1/responses',
+              completion_window: '24h',
+            })
           ).json()
         ).id,
       );

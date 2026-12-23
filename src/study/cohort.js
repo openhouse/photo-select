@@ -1,3 +1,4 @@
+import { expanded, edition } from './expanded.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -113,10 +114,12 @@ async function freeze(root, o) {
 }
 async function legacy(root, o) {
   const from = path.resolve(o.from);
+  if (from === edition) return expanded(root, o.packets);
   const manifest = path.join(from, 'manifest.json');
   if (fs.existsSync(manifest) && read(manifest).format === 'photo-select-study-v1') {
     const c = open(from, read(manifest).cohort);
     for (const g of c.groups) if (g.packet) seal(root, open(from, g.packet));
+    if (c.numeric) seal(root, open(from, c.numeric));
     if (c.archive) seal(root, open(from, c.archive));
     return c;
   }

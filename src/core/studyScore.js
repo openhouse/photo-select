@@ -108,3 +108,10 @@ export function pairs(rows, groups, seed) {
     }
   return out;
 }
+export function promotions(rows) {
+  const candidates = rows.filter((r) => r.complete && !r.same);
+  return candidates
+    .filter((r) => !r.legacy && !candidates.some((other) => other.usd <= r.usd && other.hits > r.hits + 1))
+    .map((r) => r.id)
+    .sort();
+}

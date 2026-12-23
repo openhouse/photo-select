@@ -12,6 +12,10 @@ preserves the original 24 settings and independent repeats. See the
 [study and Anthropic operator guide](docs/specs/anthropic-study.md) before any
 remote action.
 
+[Plan the new provider comparison](docs/specs/frontier-study.md) for Meta, Google, DeepSeek
+and the two held Mistral previews. Check which keys are present locally with
+`./photo-select-here.sh study credentials`. These routes are confined to studies.
+
 A command‑line workflow that **selects up to 10 random images (four for DeepInfra), asks a vision model which to “keep” or “set aside,”
 moves the files accordingly, and then recurses until a directory is fully triaged.**
 
