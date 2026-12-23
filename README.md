@@ -12,6 +12,10 @@ preserves the original 24 settings and independent repeats. See the
 [study and Anthropic operator guide](docs/specs/anthropic-study.md) before any
 remote action.
 
+[Which photographs survive a second opinion?](wiki/multiround.md) Compare
+[6,162 simulated schedules](docs/specs/multiround-study.md) offline.
+[RFC 0020](docs/rfcs/0020-multiround-selection.md) proposes a blind regrouping trial.
+
 [Plan the new provider comparison](docs/specs/frontier-study.md) for Meta, Google, DeepSeek
 and the two held Mistral previews. Check which keys are present locally with
 `./photo-select-here.sh study credentials`. These routes are confined to studies.

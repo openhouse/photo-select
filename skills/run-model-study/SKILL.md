@@ -36,3 +36,18 @@ Read `matched160` first. Freeze eligibility with `study promote`, then plan only
 For an independently authorized full comparison, use `--all-matched` on the verified 500-photo cohort without promotion. When `--isolate-holds` is approved, preserve metered invalid replies as holds, audit decisions separately and keep incomplete rows off the frontier.
 
 For Google, check the plan’s scheduling mode. Verify both keys in the initial pair, the measured text denominator and actual cached tokens before scaling. Preserve a zero-read hold. Reuse counts on an approved replacement plan only with `study count --reuse-counts PRIOR_COUNTED_ID` for byte-identical pending inputs. Follow the [cache checks](../../docs/specs/frontier-study.md#google-batch-cache-checks).
+
+## Compare multiple rounds
+
+Read [RFC 0020](../../docs/rfcs/0020-multiround-selection.md) and the [study contract](../../docs/specs/multiround-study.md). Start with the [three evidence questions](../../wiki/multiround.md). For a local replay in a fresh directory run
+
+```sh
+out="$(mktemp -d)" &&
+python3 -B evals/cascade_study.py > "$out/schedules.csv" &&
+npm run evals:model-study &&
+printf '%s\n' "$out"
+```
+
+With NumPy available, run `python3 -B evals/cascade_study.py --resample` for the seeded cost check. Expect 6,162 schedules. Find `J-max` followed by `J-max|E-xhigh` with a staged finish. Check 307 simulated overruns against 2,779 with the pair throughout large rounds. Distinguish standalone cost, actual spending and unsettled reservations.
+
+To review a new proposal, verify the frozen editor reference, equal-size random control, fresh grouping seed and first-round exclusions. A later selector cannot reopen those exclusions. Preserve the old edition. Run `npm run hillclimb` before handoff. The fresh pilot is proposed only. Do not substitute a production command or treat the budget illustration as authorization.

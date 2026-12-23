@@ -8,7 +8,7 @@ sensitivity: low
 last_reviewed: 2026-12-23
 canonical_path: wiki/model-comparison.md
 summary: Compare matched photograph decisions, cost and review workload using anonymous evidence.
-relations: [{type: related_to, target: photo-select-rfc-0019, href: ../docs/rfcs/0019-frontier-providers.md, context: Screen new settings on the same groups.}, {type: related_to, target: photo-select-rfc-0018, href: ../docs/rfcs/0018-anthropic-provider.md, context: Review the study protocol.}, {type: related_to, target: photo-select-openai-batch, href: openai-batch.md, context: Check what counted as cache reuse.}]
+relations: [{type: uses_method, target: photo-select-multiround, href: multiround.md, context: Trace which additions survive the next cut.}, {type: related_to, target: photo-select-rfc-0019, href: ../docs/rfcs/0019-frontier-providers.md, context: Screen new settings on the same groups.}, {type: related_to, target: photo-select-rfc-0018, href: ../docs/rfcs/0018-anthropic-provider.md, context: Review the study protocol.}, {type: related_to, target: photo-select-openai-batch, href: openai-batch.md, context: Check what counted as cache reuse.}]
 ---
 
 # Which photographs did a model bring back?
@@ -18,6 +18,8 @@ For a first pass I would ask how much work comes back to the editor. Luna Max an
 [Rebuild the chart](../docs/specs/expanded-model-study.md) · [Run the study](../skills/run-model-study/SKILL.md) · [See the original benchmark](../evals/model-study/README.md)
 
 ![Recall against a single Astra Max selection, with cost per 40 photos and a shaded table for ten settings](../evals/model-study/expanded/matched.png)
+
+For the subsequent Meta comparison, see [What survives the next cut?](multiround.md). The ten-setting chart here stays frozen. [RFC 0020](../docs/rfcs/0020-multiround-selection.md) uses the same 500 photos to plan a fresh trial.
 
 ## What changed with the larger sample?
 

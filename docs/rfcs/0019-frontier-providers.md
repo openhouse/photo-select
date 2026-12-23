@@ -4,7 +4,7 @@ title: Test six new models on the same photographs
 kind: research-inquiry
 status: draft
 stage: offline-validation
-implementation: Study adapters and offline tests implemented. Hosted Mistral Max remains held. No live comparative results yet.
+implementation: Study adapters and offline tests implemented. Hosted Mistral Max remains held. RFC 0020 replays the later Meta decisions separately.
 rfc: 0019
 visibility: public-safe
 sensitivity: low

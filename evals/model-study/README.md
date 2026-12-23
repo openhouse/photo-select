@@ -2,6 +2,12 @@
 
 **December 23, 2026 · 44 settings on 160 photographs · ten on 500 shared photographs**
 
+For the later [multiround replay](../../docs/specs/multiround-study.md), use
+`python3 -B evals/cascade_study.py`. The [supplement](cascade/selectors.csv)
+preserves the ten-setting comparison and adds Meta for schedule modeling.
+Read [the proposed experiment](../../docs/rfcs/0020-multiround-selection.md)
+before interpreting modeled survival.
+
 Read the [findings and limits](../../wiki/model-comparison.md). With Python 3.9+ and an unused output directory, run the following offline.
 
 ```sh

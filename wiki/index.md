@@ -8,12 +8,14 @@ sensitivity: low
 last_reviewed: 2026-12-23
 canonical_path: wiki/index.md
 summary: Read proposals, methods and their bounded evidence without importing private curation records.
-relations: [{type: uses_method, target: photo-select-model-comparison, href: model-comparison.md, context: Compare matched photograph decisions and costs.}, {type: related_to, target: photo-select-rfc-0018, href: ../docs/rfcs/0018-anthropic-provider.md, context: Review the study and Claude proposal.}, {type: uses_method, target: photo-select-openai-batch, href: openai-batch.md, context: Check the local OpenAI Batch route.}, {type: uses_method, target: photo-select-hosted-open-weights, href: hosted-open-weights.md, context: Hosted-provider method.}, {type: uses_method, target: photo-select-xiaomi-batch, href: xiaomi-batch.md, context: Proposed asynchronous curation method.}, {type: uses_method, target: photo-select-apfs-clone-verification, href: apfs-clone-verification.md, context: Verify independent copies and storage sharing.}]
+relations: [{type: uses_method, target: photo-select-multiround, href: multiround.md, context: Separate first-round evidence from later projections.}, {type: uses_method, target: photo-select-model-comparison, href: model-comparison.md, context: Compare matched photograph decisions and costs.}, {type: related_to, target: photo-select-rfc-0018, href: ../docs/rfcs/0018-anthropic-provider.md, context: Review the study and Claude proposal.}, {type: uses_method, target: photo-select-openai-batch, href: openai-batch.md, context: Check the local OpenAI Batch route.}, {type: uses_method, target: photo-select-hosted-open-weights, href: hosted-open-weights.md, context: Hosted-provider method.}, {type: uses_method, target: photo-select-xiaomi-batch, href: xiaomi-batch.md, context: Proposed asynchronous curation method.}, {type: uses_method, target: photo-select-apfs-clone-verification, href: apfs-clone-verification.md, context: Verify independent copies and storage sharing.}]
 ---
 
 # Photo Select Knowledge Wiki
 
 Start with [Which photographs did a model bring back?](model-comparison.md) for the 500-photo study and the 44-setting pilot. Use the [study guide](../docs/specs/anthropic-study.md) and [RFC 0018](../docs/rfcs/0018-anthropic-provider.md) when planning another comparison.
+
+Follow [What survives the next cut?](multiround.md) from the 34 Meta additions to the [proposed blind trial](../docs/rfcs/0020-multiround-selection.md).
 
 For the proposed model change workflow, see [RFC 0017](../docs/rfcs/0017-openai-model-portability.md) and its [offline checks](../docs/specs/openai-model-portability.md).
 
