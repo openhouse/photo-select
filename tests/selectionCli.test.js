@@ -149,3 +149,53 @@ it('checks previously kept files before submitting anything when adopting an old
   expect(code).toBe(1);
   expect(await f.lines('sends')).toEqual([]);
 },15000);
+
+it.each(['current','pending'])('recovers a %s edition offline after marker loss without permitting forced replacement',async state=>{
+  const f=await fixture();
+  await f.run('first','--no-recurse');
+  const marker=path.join(f.dir,'.photo-select-people-v1');
+  const original=await fs.readFile(marker,'utf8');
+  const evidence=path.join(f.state,(await fs.readdir(f.state))[0]);
+  await fs.unlink(marker);
+  const pointer=path.join(evidence,'current');
+  if(state==='pending') await fs.rename(pointer,path.join(evidence,'pending'));
+  const {withSelectionPeople}=await import('../src/selectionPeople.js');
+  const options={root:f.dir,store:f.state,force:true};
+  await expect(withSelectionPeople(options,async()=>{})).rejects.toMatchObject({code:'PEOPLE_SNAPSHOT_HELD'});
+  expect(await fs.readFile(path.join(evidence,state),'utf8')).toBe(original);
+  await f.run('offline');
+  expect(await f.lines('wire')).toHaveLength(1);
+  expect(await fs.readFile(pointer,'utf8')).toBe(original);
+  expect(await fs.readFile(marker,'utf8')).toBe(original);
+},28000);
+
+it('cannot turn on metadata after losing a disabled selection marker',async()=>{
+  const f=await fixture();
+  await f.run('first','--no-recurse','--disable-photo-filter');
+  const marker=path.join(f.dir,'.photo-select-people-v1');
+  await fs.unlink(marker);
+  const result=await f.run('first').then(()=>0,e=>e.code);
+  expect(result).toBe(1);
+  expect(await f.lines('wire')).toEqual([]);
+  expect(await f.lines('sends')).toHaveLength(1);
+  await f.run('first','--disable-photo-filter');
+  expect(await fs.readFile(marker,'utf8')).toBe('disabled');
+  expect(await f.lines('wire')).toEqual([]);
+},32000);
+
+it('holds surviving group preparations when both people pins and the edition are missing',async()=>{
+  const f=await fixture();
+  await f.run('first','--no-recurse');
+  const marker=path.join(f.dir,'.photo-select-people-v1');
+  const original=await fs.readFile(marker,'utf8');
+  const dir=path.join(f.state,(await fs.readdir(f.state))[0]);
+  await fs.unlink(marker);
+  await fs.unlink(path.join(dir,'current'));
+  await fs.unlink(path.join(dir,original+'.json'));
+  const result=await f.run('first').then(()=>0,e=>e.code);
+  expect(result).toBe(1);
+  expect(await f.lines('wire')).toHaveLength(1);
+  expect(await f.lines('sends')).toHaveLength(1);
+  expect(await fs.readdir(path.join(dir,'groups'))).toHaveLength(1);
+  await expect(fs.stat(marker)).rejects.toMatchObject({code:'ENOENT'});
+},28000);

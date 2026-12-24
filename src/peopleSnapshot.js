@@ -67,7 +67,11 @@ async function current(dir) {
     // rename, leaves exactly one edition and its matching pending pin.
     const names = await readdir(dir);
     const editions = names.filter(f=>isDigest(path.basename(f,'.json')));
-    if (!editions.length) return null;
+    if (!editions.length) {
+      if (names.includes('groups') && (await readdir(path.join(dir,'groups'))).length)
+        throw held('Restore the original people snapshot for existing group receipts.');
+      return null;
+    }
     if (editions.length !== 1 || !names.includes('pending'))
       throw held('Missing people snapshot pointer.');
     const pending = (await readPrivate(path.join(dir,'pending'))).toString();

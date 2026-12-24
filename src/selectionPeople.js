@@ -88,7 +88,6 @@ export async function withSelectionPeople({root,store,disabled,force,signal,poli
   if (prior && (prior==='disabled')!==Boolean(disabled))
     throw held('People lookup mode changed. Resume with the original setting.');
   if (disabled && (force || policyPath)) throw held('A disabled lookup cannot also request a refresh or people policy.');
-  if (prior && force) throw held('This selection has a fixed people edition. Use review-people to compare changes.');
 
   await mkdir(dir,{recursive:true,mode:0o700});
   const info=await lstat(dir);
@@ -100,10 +99,18 @@ export async function withSelectionPeople({root,store,disabled,force,signal,poli
   try {
     if (!await lock(writer,{wait:false})) throw held('This selection already has a people snapshot reader.');
     if (prior!==await readPin(pin)) throw held('Selection changed while waiting for its lock.');
-    const current=await readPin(path.join(dir,'current'));
+    const pointer=path.join(dir,'current');
+    const current=await readPin(pointer);
+    // Losing the project marker must never authorize changing metadata mode
+    // or replacing an existing edition. Plain restart can restore the marker.
+    if (force && (prior || current || await readPin(path.join(dir,'pending'))))
+      throw held('This selection has a fixed people edition. Use review-people to compare changes.');
+    if (current && (current==='disabled')!==Boolean(disabled))
+      throw held('People lookup mode changed. Resume with the original setting.');
     if (disabled) {
-      if (current || await lstat(path.join(dir,'groups')).catch(e=>{if(e.code!=='ENOENT') throw e;}))
+      if (await lstat(path.join(dir,'groups')).catch(e=>{if(e.code!=='ENOENT') throw e;}))
         throw held('Previously enabled people evidence requires reconciliation.');
+      if (!current) await seal(pointer,'disabled');
       if (!prior) await seal(pin,'disabled');
       return await sessions.run({disabled:true,get:()=>[]},action);
     }
