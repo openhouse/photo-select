@@ -1,0 +1,216 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { check, digest } from '../core/anthropic.js';
+import { CacheWindow, roles, reserve } from '../core/pairedPlan.js';
+import { checkDispatch } from '../core/pairWire.js';
+import { put, readSafe } from './journal.js';
+import { readWire, sendWire, PAIR_PROFILE } from './wire.js';
+import { verifyEdition } from './inputs.js';
+import { verifyText, verifyLuna } from './plan.js';
+
+const last = (s) => s.attempts.at(-1);
+const fileFor = (ctx, hash) => path.join(ctx.dir, 'replies', hash + '.json');
+const metadata = ({ request, ...wire }) => wire;
+
+// Jobs waiting for a reader permit have no dispatch intent. If the window
+// closes they are left reserved for the next explicit resume.
+export class Lane {
+  waiting = [];
+  failures = 0;
+  constructor(role, limit) {
+    this.gate = new CacheWindow(role, true, limit);
+  }
+  async enter(wire, ctx) {
+    while (!ctx.stop && !ctx.signal?.aborted && !this.gate.closed) {
+      const phase = this.gate.enter(wire, Date.now());
+      if (phase) return phase;
+      await new Promise((resolve) => this.waiting.push(resolve));
+    }
+  }
+  finish(ctx, phase, result) {
+    if (!this.gate.leave(phase, result)) ctx.stop ??= 'cache';
+    if (result) this.failures = 0;
+    else if (++this.failures >= 3) ctx.stop = 'reader-errors';
+    for (const wake of this.waiting.splice(0)) wake();
+  }
+}
+
+function update(ctx, key, r, fn) {
+  const row = ctx.j.get(key);
+  const state = structuredClone(row[r]);
+  fn(state);
+  ctx.j.set(key, { ...row, [r]: state });
+}
+
+export function claim(ctx, key, group) {
+  const old = ctx.j.get(key) ?? {};
+  if (old.joined) return true;
+  const prices = {};
+  for (const r of roles) {
+    if (r === 'luna' && group.proof) continue;
+    if (!old[r] || (old[r].held && last(old[r]).hash === ctx.replace))
+      prices[r] = PAIR_PROFILE[r].reserveMicros;
+  }
+  if (Object.keys(prices).length === 0) return true;
+  const slots = reserve(ctx.j.used, ctx.plan.policy.caps, prices, true);
+  if (!slots) return false;
+  const row = { ...old };
+  for (const r of Object.keys(prices)) {
+    const s = old[r];
+    row[r] = { left: slots[r].requests, reserve: prices[r], attempts: s?.attempts ?? [] };
+    if (s) row[r].replacementFor = ctx.replace;
+  }
+  if (group.proof && !old.luna) row.luna = { adopted: true, attempts: [], left: 0 };
+  ctx.j.set(key, row);
+  return true;
+}
+
+function record(ctx, key, r, raw) {
+  const s = ctx.j.get(key)[r];
+  const attempt = last(s);
+  let answer, problem, meter;
+  try {
+    answer = readWire(s.wire, raw);
+    meter = answer;
+  } catch (e) {
+    problem = e.code === 'PARSE' ? 'parse' : 'invalid';
+    meter = e.meter;
+  }
+  const responseId = raw?.id ? digest([r, raw.id]) : null;
+  const duplicate = responseId && ctx.responseIds.has(responseId);
+  if (duplicate) {
+    problem = 'duplicate';
+    answer = null;
+  }
+  if (responseId) ctx.responseIds.add(responseId);
+  const retry = problem === 'parse' && !attempt.repair && s.left > 0;
+  const success = !!answer;
+  const cacheOK =
+    attempt.phase === 'cold' ||
+    attempt.phase === 'adopted' ||
+    (attempt.phase === 'seed' ? meter?.seedRatio >= 0.95 : meter?.cacheRatio >= 0.95);
+  if (!meter) ctx.stop = 'meter';
+  else if (!cacheOK) ctx.stop = 'cache';
+  update(ctx, key, r, (x) => {
+    const a = last(x);
+    a.rawHash = digest(raw);
+    a.responseId = responseId;
+    if (meter) {
+      a.micros = meter.costMicros;
+      a.cacheRatio = meter.cacheRatio;
+      a.seedRatio = meter.seedRatio;
+    }
+    a.event = success ? (a.repair ? 'retry_recovered' : 'verified') : problem;
+    if (!retry) x.left = 0;
+    if (success) {
+      x.decisions = answer.decisions;
+      x.receipt = { hash: a.hash, rawHash: a.rawHash, requestHash: x.wire.requestHash };
+    } else if (retry) x.repair = true;
+    else {
+      x.held = problem;
+      if (problem === 'parse' && a.repair)
+        x.suggestion = {
+          type: 'repair_suggestion',
+          patch:
+            '--- invalid-response.json\n+++ response.json\n@@ -1 +1 @@\n-<invalid JSON>\n+<supply one validated JSON response>\n',
+        };
+    }
+  });
+  if (!success && s.adopted) throw Error('Invalid adopted receipt.');
+  return meter;
+}
+
+export async function adopt(ctx, key, g, wire) {
+  const { raw } = await verifyLuna(g, wire);
+  const hash = digest([ctx.id, key, 'adopted', g.proof.rawHash]);
+  const file = fileFor(ctx, hash);
+  put(file, raw);
+  update(ctx, key, 'luna', (x) => {
+    x.wire = metadata(wire);
+    x.attempts = [{ hash, phase: 'adopted', repair: g.proof.repair }];
+  });
+  record(ctx, key, 'luna', raw);
+}
+
+function fail(ctx, key, r, why) {
+  update(ctx, key, r, (x) => {
+    x.left = 0;
+    x.held = why;
+    last(x).event = why;
+  });
+}
+
+// Verify all old raw responses before sending anything. The only unacknowledged
+// request safe to finish automatically is one with an intact local response.
+export function reconcile(ctx, key) {
+  const row = ctx.j.get(key);
+  if (!row) return;
+  for (const r of roles) {
+    const s = row[r];
+    for (const a of s.attempts) {
+      const file = fileFor(ctx, a.hash);
+      if (a.rawHash) {
+        const raw = readSafe(file);
+        check(digest(raw) === a.rawHash, 'Saved response changed.');
+        check(!raw?.id || digest([r, raw.id]) === a.responseId, 'Changed response identity.');
+        if (s.receipt?.hash === a.hash) {
+          const result = readWire(s.wire, raw);
+          check(
+            digest(result.decisions) === digest(s.decisions) && result.costMicros === a.micros,
+            'Saved votes changed.'
+          );
+        }
+      } else if (!a.event) {
+        if (fs.existsSync(file)) record(ctx, key, r, readSafe(file));
+        else if (!s.adopted) fail(ctx, key, r, 'uncertain');
+      }
+    }
+  }
+}
+
+export async function dispatch(ctx, key, r, wire) {
+  const lane = ctx.lanes[r];
+  while (true) {
+    const s = ctx.j.get(key)[r];
+    if (s.held || s.receipt || !s.left) return;
+    const phase = await lane.enter(wire, ctx);
+    if (!phase) return;
+    let result;
+    try {
+      await verifyEdition(
+        ctx.plan.inv,
+        wire.filenameHashes.map((id) => ctx.map.get(id))
+      );
+      verifyText(ctx.plan);
+      if (ctx.stop || ctx.signal?.aborted) return;
+      checkDispatch(wire, Date.now());
+      const hash = digest([ctx.id, key, r, wire.requestHash, s.attempts.length]);
+      const file = fileFor(ctx, hash);
+      check(
+        !fs.existsSync(file) && (!s.wire || digest(s.wire) === digest(metadata(wire))),
+        'Unbound reply or different retry bytes.'
+      );
+      update(ctx, key, r, (x) => {
+        x.wire = metadata(wire);
+        x.left--;
+        x.attempts.push({ hash, phase, repair: !!x.repair, time: Date.now() });
+        delete x.repair;
+      });
+      let raw;
+      try {
+        raw = await sendWire(wire, { key: ctx.keys[r], fetcher: ctx.fetcher });
+      } catch (e) {
+        if ([400, 401, 402, 403, 404, 413, 429].includes(e.status)) ctx.stop = 'service';
+        fail(ctx, key, r, e.status ? 'HTTP_' + e.status : 'uncertain');
+        return;
+      }
+      put(file, raw);
+      result = record(ctx, key, r, raw);
+    } catch (e) {
+      ctx.stop = 'reconcile';
+      throw e;
+    } finally {
+      lane.finish(ctx, phase, result);
+    }
+  }
+}

@@ -3,8 +3,8 @@ id: photo-select-rfc-0024
 title: Give each photograph a second reading
 kind: research-inquiry
 status: draft
-stage: proposed
-implementation: Offline examples only. Paired production and adoption remain proposed.
+stage: implemented
+implementation: Opt-in paired workflow implemented. Live provider and editorial acceptance pending.
 rfc: "0024"
 visibility: public-safe
 sensitivity: low
@@ -16,6 +16,14 @@ relations: [{type: uses_method, target: photo-select-multiround, href: ../../wik
 ---
 
 # RFC 0024 · Give each photograph a second reading
+
+## Implementation addendum · 24 December 2026
+
+The opt-in `pair` command now supports `audit`, `plan`, `run`, `status` and `resume`. The [current contract](../specs/luna-meta.md) and [review guide](../../skills/verify-luna-meta/SKILL.md) supersede the availability and adapter notes in the original proposal below. Start with a [read-only audit](../../wiki/multiround.md#can-meta-join-an-existing-luna-run). Confirm the entire original level before reusing Luna work. A fresh start on survivors excludes earlier asides.
+
+[Workflow tests](../../tests/pairWorkflow.test.js) use synthetic inputs and simulated replies. Live paired acceptance and blind editorial review remain open. This implementation grants no transfer or spending authority.
+
+## Original proposal
 
 **Proposal.** Give Luna Max and Meta Xhigh the same ten photographs. Let each deliberate independently. Advance a photograph once if either keeps it. Set it aside only if both do. Leave single-model runs unchanged.
 

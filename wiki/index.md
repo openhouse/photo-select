@@ -17,7 +17,7 @@ relations: [{type: uses_method, target: photo-select-people-snapshot, href: peop
 
 Start with [Which photographs did a model bring back?](model-comparison.md) for the 500-photo study and the 44-setting pilot. Use the [study guide](../docs/specs/anthropic-study.md) and [RFC 0018](../docs/rfcs/0018-anthropic-provider.md) when planning another comparison.
 
-Read [RFC 0024](../docs/rfcs/0024-luna-meta.md) for the proposed Luna Max and Meta Xhigh workflow, including how to [join a closed level](multiround.md#can-meta-join-an-existing-luna-run).
+For Luna Max and Meta Xhigh, [check whether an existing level can be reused](multiround.md#can-meta-join-an-existing-luna-run). The [opt-in command](../docs/rfcs/0024-luna-meta.md) has offline tests. Live paired acceptance and editorial review remain open.
 
 Follow [What survives the next cut?](multiround.md) from the 34 Meta additions to the [proposed blind trial](../docs/rfcs/0020-multiround-selection.md).
 

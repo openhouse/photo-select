@@ -28,10 +28,18 @@ function render(file,maxEdge,quality){
           .toBuffer();
 }
 
+export function surrogateSettings() {
+  return {maxEdge:numEnv('PHOTO_SELECT_IMAGE_MAX_EDGE',1600), quality:numEnv('PHOTO_SELECT_JPEG_QUALITY',75)};
+}
+
+// Paired reads supply the exact bytes hashed on a pinned file descriptor.
+export function renderSurrogate(input, {maxEdge,quality}=surrogateSettings()) {
+  return render(input,maxEdge,quality);
+}
+
 export async function getSurrogateImage(file,{isolated=false}={}) {
   const info = await fs.stat(file);
-  const maxEdge = numEnv('PHOTO_SELECT_IMAGE_MAX_EDGE', 1600);
-  const quality = numEnv('PHOTO_SELECT_JPEG_QUALITY', 75);
+  const {maxEdge,quality} = surrogateSettings();
   if(isolated)return render(file,maxEdge,quality);
   const hash = crypto
     .createHash('sha1')

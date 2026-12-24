@@ -52,6 +52,12 @@ if [ -n "${PHOTO_SELECT_MAX_OLD_SPACE_MB:-}" ]; then
 fi
 
 
+if [ "${1:-}" = "pair" ]; then
+  export DOTENV_CONFIG_PATH="$SCRIPT_DIR/.env"
+  cd "$TARGET_DIR"
+  exec node "$SCRIPT_DIR/src/index.js" "$@"
+fi
+
 if [ "${1:-}" = "study" ]; then
   cd "$TARGET_DIR"
   exec node "$SCRIPT_DIR/src/index.js" "$@"

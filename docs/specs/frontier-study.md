@@ -2,7 +2,7 @@
 
 [Design](../rfcs/0019-frontier-providers.md) · [Matched evidence](../../wiki/model-comparison.md) · [Existing approvals and recovery](anthropic-study.md)
 
-Use Node 20 and Python 3.9+ from the repository root. These are study routes only. Study planning never opens a selection queue. The following commands stay local.
+Use Node 20 and Python 3.9+ from the repository root. These commands are study routes only. [Paired triage](luna-meta.md) has its own Meta adapter, approvals and journal. Study planning never opens a selection queue. The following commands stay local.
 
 ```sh
 nvm use

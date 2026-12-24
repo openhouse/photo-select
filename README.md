@@ -18,7 +18,13 @@ remote action.
 
 [Plan the new provider comparison](docs/specs/frontier-study.md) for Meta, Google, DeepSeek
 and the two held Mistral previews. Check which keys are present locally with
-`./photo-select-here.sh study credentials`. These routes are confined to studies.
+`./photo-select-here.sh study credentials`. The study command remains isolated from production.
+
+[Pair Luna Max with Meta Xhigh](docs/specs/luna-meta.md) with an independent
+reading of the same groups. Run `./photo-select-here.sh pair audit --dir "$SOURCE"`
+for a local handoff check. A complete pair records two sets of minutes and one
+joint keep manifest. See the [operator guide](skills/verify-luna-meta/SKILL.md).
+The paired route is opt-in and has offline acceptance evidence only.
 
 A command‑line workflow that **selects up to 10 random images (four for DeepInfra), asks a vision model which to “keep” or “set aside,”
 moves the files accordingly, and then recurses until a directory is fully triaged.**

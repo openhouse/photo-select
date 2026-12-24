@@ -13,6 +13,13 @@ import { configureHttpFromEnv, closeDispatcher } from "./net.js";
 import { scheduler } from "./scheduler.js";
 import { parsePositiveInteger } from "./core/parsePositiveInteger.js";
 
+if (process.argv[2] === 'pair') {
+  const {cli} = await import('./pair/cli.js');
+  await cli(process.argv.slice(3));
+  await new Promise(resolve=>process.stdout.write("",resolve));
+  process.exit(process.exitCode || 0);
+}
+
 if (process.argv[2] === 'study') {
   const {cli} = await import('./study/cli.js');
   await cli(process.argv.slice(3));

@@ -1,0 +1,170 @@
+// RFC 0024. Share the reviewed study codecs and prices, never the study ledger.
+import { check, digest, instructions, normalize, schema, validatePacket } from './anthropic.js';
+import { bound, capability, decode } from './studyAdapters.js';
+import { encode, validateRoute } from './frontier.js';
+import { openAIProfile, unitsPerUSD } from './openaiProfiles.js';
+import { buildCacheableResponsesPrompt } from './promptCaching.js';
+import { sanitizePeople } from '../lib/people.js';
+
+const micros = (units) => Math.ceil(units / (unitsPerUSD / 1e6));
+function pin(provider, model, transport, effort) {
+  const s = capability({ provider, model, transport }, effort, 'global');
+  check(s, 'Unreviewed paired profile.');
+  const p = provider === 'openai' ? openAIProfile(model) : s;
+  return Object.freeze({
+    ...s,
+    rates: Object.freeze([...p.rates]),
+    tariffDate: p.reviewed ?? s.tariffDate,
+    endpoint: s.endpoint ?? 'api.openai.com',
+    reserveMicros: micros(bound(s)),
+  });
+}
+export const PAIR_PROFILE = Object.freeze({
+  luna: pin('openai', 'gpt-6-luna', 'flex', 'max'),
+  meta: pin('meta', 'muse-ember-1.1', 'direct', 'xhigh'),
+});
+function profile(role) {
+  check(Object.hasOwn(PAIR_PROFILE, role), 'Unknown reader.');
+  return PAIR_PROFILE[role];
+}
+
+const nonempty = (x) => typeof x === 'string' && x.trim();
+export function packet(group, prompt, prefix) {
+  const { items, roster } = group;
+  check(Array.isArray(roster) && roster.every(nonempty), 'Invalid curator registry.');
+  const content = [{ type: 'input_text', text: 'Here are the images:\nRespond in json format.' }];
+  for (const { filename, people, dataUrl } of items) {
+    check(
+      nonempty(filename) &&
+        !/[\0/]/.test(filename) &&
+        Array.isArray(people) &&
+        people.every(nonempty) &&
+        sanitizePeople(people).length === people.length,
+      'Missing or invalid notes.'
+    );
+    check(
+      typeof dataUrl === 'string' &&
+        /^data:image\/(jpeg|png|webp|gif);base64,[a-zA-Z0-9+/]+={0,2}$/.test(dataUrl),
+      'A prepared local image is required.'
+    );
+    const text = JSON.stringify(people.length ? { filename, people } : { filename });
+    content.push({ type: 'input_text', text }, { type: 'input_image', image_url: dataUrl, detail: 'high' });
+  }
+  const p = {
+    files: items.map((i) => i.filename),
+    curators: [...roster],
+    prompt,
+    prefix,
+    content,
+    phase: 'triage',
+  };
+  validatePacket(p);
+  return p;
+}
+
+// The two services see identical developer instructions and ordered user blocks.
+// Only transport fields and decoding constraints differ.
+export function pairRequest(role, p, prefixTokens) {
+  const s = profile(role);
+  if (role === 'meta') {
+    validateRoute(s, 'api.meta.ai');
+    return encode(p, s);
+  }
+  const guard = instructions(p);
+  const fields = buildCacheableResponsesPrompt({
+    model: s.model,
+    instructions: p.prompt + '\n' + guard,
+    input: [{ role: 'user', content: [{ type: 'input_text', text: guard }, ...p.content] }],
+    promptCachePrefix: p.prefix,
+    prefixTokens,
+  });
+  if (fields.prompt_cache_key)
+    fields.prompt_cache_key = 'photo-select:pair:v1:' + digest([fields.prompt_cache_key, s]).slice(0, 32);
+  return {
+    model: s.model,
+    ...fields,
+    service_tier: 'flex',
+    store: false,
+    reasoning: { effort: s.effort },
+    max_output_tokens: s.max,
+    text: { format: { type: 'json_schema', name: 'curation', strict: true, schema: schema() } },
+  };
+}
+
+export function checkDispatch({ role, request, requestHash, reserveMicros }, now) {
+  const s = profile(role);
+  if (role === 'meta') validateRoute(s, s.endpoint);
+  check(now <= Date.parse(s.tariffDate) + 90 * 86400000, 'Review paired pricing before dispatch.');
+  check(
+    request?.model === s.model &&
+      requestHash === digest(request) &&
+      reserveMicros === s.reserveMicros &&
+      (role === 'luna'
+        ? request.reasoning?.effort === s.effort &&
+          request.service_tier === s.transport &&
+          request.max_output_tokens === s.max &&
+          request.store === false
+        : request.reasoning_effort === s.effort && request.max_completion_tokens === s.max),
+    'Paired request changed before dispatch.'
+  );
+  return s.provider;
+}
+
+export function readWire(wire, raw) {
+  const { role, files, roster, prefixTokens, cacheKey } = wire;
+  const s = profile(role);
+  const luna = role === 'luna';
+  check(typeof raw?.id === 'string' && raw.id.trim() && !raw.error, 'Missing response identity.');
+  check(
+    [raw.reasoning?.effort, raw.reasoning_effort].every((x) => x === undefined || x === s.effort),
+    'Returned reasoning effort differs from plan.'
+  );
+  if (luna) {
+    check(
+      /^resp_[A-Za-z0-9_-]+$/.test(raw.id) &&
+        (raw.model === s.model ||
+          (raw.model?.startsWith(s.model) && /^-\d{4}-\d{2}-\d{2}$/.test(raw.model.slice(s.model.length)))) &&
+        raw.usage?.input_tokens > 0 &&
+        (raw.usage.total_tokens === undefined ||
+          raw.usage.total_tokens === raw.usage.input_tokens + raw.usage.output_tokens),
+      'Unverified Flex response.'
+    );
+  }
+  const { charge, msg } = decode(s, raw);
+  const costMicros = micros(charge);
+  check(costMicros > 0 && costMicros <= s.reserveMicros, 'Price outside reservation.');
+  const u = msg.usage;
+  const read = u.cache_read_input_tokens;
+  // Meta has no explicit breakpoint. Treat the entire measured input as the denominator.
+  const fraction = (n) => (cacheKey ? Math.min(1, n / (luna ? prefixTokens : read + u.input_tokens)) : null);
+  const meter = {
+    id: raw.id,
+    costMicros,
+    usage: raw.usage,
+    cacheRatio: fraction(read),
+    seedRatio: fraction(read + u.cache_creation_input_tokens),
+  };
+  try {
+    const message = raw.choices?.[0]?.message;
+    const blocks = message?.content;
+    const valid = luna
+      ? !raw.incomplete_details &&
+        raw.output.every((x) => ['message', 'reasoning'].includes(x.type)) &&
+        raw.output.filter((x) => x.type === 'message').length === 1
+      : !message?.function_call &&
+        (message?.tool_calls == null || (Array.isArray(message.tool_calls) && !message.tool_calls.length)) &&
+        (typeof blocks === 'string' ||
+          (Array.isArray(blocks) &&
+            blocks.length === 1 &&
+            blocks[0]?.type === 'text' &&
+            typeof blocks[0].text === 'string'));
+    check(valid, 'Unexpected response blocks.');
+    return { ...meter, ...normalize(msg, { files, curators: roster, phase: 'triage' }) };
+  } catch (error) {
+    // Only a malformed *model answer* may use the pre-reserved parse repair.
+    throw Object.assign(Error('Paired answer held.'), {
+      code: error instanceof SyntaxError ? 'PARSE' : 'INVALID_REPLY',
+      meter,
+    });
+  }
+}

@@ -1,8 +1,58 @@
-# Luna Max and Meta Xhigh · proposed acceptance contract
+# Luna Max and Meta Xhigh · paired selection contract
 
 [RFC 0024](../rfcs/0024-luna-meta.md) · [Review guide](../../skills/verify-luna-meta/SKILL.md) · [Offline examples](../../evals/test_luna_meta_study.py)
 
-Only the replay and synthetic examples run today. Each requirement below needs a future implementation test.
+Implemented as an opt-in workflow. Offline acceptance covers the local CLI, real request builders and injected provider replies. Live transport acceptance, workload economics and blind editorial validation remain open. No existing selection opts in by upgrading.
+
+## Operating the command
+
+Use Node 20 or later, the installed checkout and absolute paths. The wrapper preserves your working directory for arguments and loads the checkout’s environment. Read `pair --help` for flags. Only a paid command needs credentials. Audit and preview make no outbound requests.
+
+```sh
+./photo-select-here.sh pair audit --dir "$SOURCE" --level 1
+```
+
+An audit checks for a closed Luna handoff. A candidate needs full verification at plan time. A hold on reuse can coexist with the option of a fresh replay once the source closes. Select one basis.
+
+| Intended comparison | Plan flags | What carries over |
+| --- | --- | --- |
+| All photographs, exact Luna receipts | `--level 1 --basis adopt-luna` | Complete compatible groups only. Optionally use `--luna-proof /absolute/path/level-001/luna.json`. |
+| All photographs, two new readings | `--level 1 --basis fresh` | The complete verified archive, including earlier asides. A plain folder also works. |
+| Only survivors of the first level | `--level 2 --basis fresh` | Verified first-level keeps. The preview reports earlier exclusions. |
+
+Use the project root as `--dir` for all three. A running selection owns the source. An ordinary recursive job can immediately enter the next level. For a planned handoff arrange a graceful stop, let outstanding work drain, then resume the same single-model command with `--no-recurse` while the first level still has work. Check its final drain and any holds. Do not launch a second writer. A legacy queue with mixed efforts, incomplete order, settlements, a different request schema or different prompt bytes cannot substitute for matched Max replies.
+
+The following template performs local planning only. Supply a new private workspace outside the source and Git. Set the two account labels to identify the intended accounts. Use the approved ceilings for the full run. Omitting ceilings or labels produces a preview-only workspace. Choose a new workspace to bind different terms.
+
+```sh
+./photo-select-here.sh pair plan --dir "$SOURCE" --workspace "$PAIR" \
+  --level 1 --basis fresh --context "$CONTEXT" --curators "$CURATORS" \
+  --luna-account "$OPENAI_LABEL" --meta-account "$META_LABEL" \
+  --budget-usd "$BASE_USD_LIMIT" --request-limit "$REQUEST_LIMIT" \
+  --luna-workers 4 --meta-workers 2 --rounds 12
+```
+
+The default limits are four simultaneous Luna requests and two Meta requests, with at most twelve levels. Use `--no-recurse` for one level or `--target-level-size N` for the incoming-size rule. Optional `--luna-budget-usd`, `--meta-budget-usd`, `--luna-request-limit` and `--meta-request-limit` constrain each reader within the total. Without those flags the same total ceiling also bounds each reader. All reserved requests count, including one possible repair per reader. At the pinned rates, one fresh group initially reserves four slots and $0.518102. The bound uses the largest reviewed input and output, even for short tails. Actual valid usage frees unused reserves. This is a base cost limit at pinned rates, excluding taxes and external charges.
+
+The standard prompt and pinned people snapshot apply. Supply `--people-file` for an existing private snapshot on plain inputs and `--people-policy` for its original label policy. Explicit `--no-people` is available only without a conflicting pin. An untagged photograph differs from a missing lookup. Use `--seed` to choose another deterministic order for a fresh plan.
+
+### Paid operation
+
+Before approving, review the private plan, intended account labels, roster, first-level totals, stopping conditions, data transfers and [editorial criterion](../rfcs/0020-multiround-selection.md). Set `OPENAI_API_KEY` and `META_API_KEY` privately. The first invocation binds credential fingerprints. Read-only commands never prove billing availability. Use this template only after the photographer approves the exact plan. The acceptance flags cover private context, photos, tags, curators, provider retention, cold charges and one malformed-answer repair. The explicit editorial flag records the operator’s confirmation. Automated tests cannot supply it.
+
+```sh
+./photo-select-here.sh pair run --workspace "$PAIR" --approve "$PLAN_DIGEST" \
+  --accept-private-inputs --accept-retention --allow-cold --allow-repair \
+  --confirm-editorial-review
+```
+
+Inspect `pair status --workspace "$PAIR"` locally. To continue use `pair resume` with the same workspace, digest and acceptance flags. A single `--replace ATTEMPT` on resume explicitly permits another potentially billable request for the exact held attempt, within all caps. Omit that flag to keep outstanding work held. A budget or round limit cannot be enlarged on resume. Resolve a hold before authorizing a new purchase. Never clear the journal or recreate a plan to force replay.
+
+Private files include `plan.json`, the append-only `events.ndjson`, `tip.json` and per-level `order.json`, `replies/`, `votes/`, `luna.json` and `seal.json`. The last file partitions IDs into keep and aside arrays. Join IDs to the plan inventory for original paths. Votes carry receipt hashes to the corresponding replies, including both discussions. This implementation uses manifests and reads original images in place. It creates no duplicate photo folders.
+
+Status distinguishes the current level from cumulative spend. A missing local reply keeps its full reservation. A stale started marker can survive a crash. Resume verifies local evidence under lock. An HTTP failure, duplicate identity, malformed second answer, invalid vote or unknown charge is never an aside. Stop admission on billing errors or a failed Flex cache check. Meta direct permits explicit cold pricing. Long Flex prefixes require at least 95% write or read coverage for the seed and 95% read coverage thereafter. Short ineligible inputs need cold approval too.
+
+## Acceptance requirements
 
 ## 1. Plan locally
 
@@ -32,5 +82,7 @@ Only the replay and synthetic examples run today. Each requirement below needs a
 - Derive the next level once from joint keeps only. Both roles judge fresh groups. No implicit switch to Sol or Astra. Cancellation leaves the prior sealed level readable.
 
 ## Release evidence
+
+Run `npm run evals:pair` for the [paired workflow](../../tests/pairWorkflow.test.js), [input](../../tests/pairInputs.test.js), [wire](../../tests/pairWire.test.js), [handoff](../../tests/pairAdopt.test.js), [journal](../../tests/pairJournal.test.js) and [group](../../tests/pairedPlan.test.js) tests plus the saved comparison. Use `npm run hillclimb` for the wider suite.
 
 Exercise the actual CLI with fake providers, reversed replies, short tails, missing tags, conflicting filenames, duplicate deliveries, timeouts, cache misses, exhausted caps and process death around each write. Verify no duplicate sends, original mutations or partial descent. Compare against the offline examples and rerun single-model regressions. Require a separate decision on [blinded editorial evidence](multiround-study.md) and confirmation on untouched groups for the actual schedule before enabling production use.
