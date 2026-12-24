@@ -198,7 +198,11 @@ async function extractTextWithLogging(rsp) {
   return { text, json, hasMessage };
 }
 
+import {currentPeopleSession} from './selectionPeople.js';
+
 export async function getPeople(filename) {
+  const session=currentPeopleSession();
+  if (session) return session.get(filename);
   if (peopleCache.has(filename)) return peopleCache.get(filename);
   if (isPeopleLookupDisabled()) {
     peopleCache.set(filename, []);

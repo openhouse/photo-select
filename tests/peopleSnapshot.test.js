@@ -190,3 +190,10 @@ it('holds a malformed base URL instead of backing off forever',async()=>{
   await expect(run({apiBase:'bad',fetchImpl})).rejects.toMatchObject({code:'PEOPLE_SNAPSHOT_HELD'});
   expect(fetchImpl).not.toHaveBeenCalled();
 });
+
+it('distinguishes a stale correction overlay from a transient server outage',async()=>{
+  const fetchImpl=vi.fn(async()=>Response.json({errors:[{code:'PEOPLE_SYNC_STALE',detail:'Private label'}]},{status:503}));
+  const sleep=vi.fn();
+  await expect(run({fetchImpl,sleep,maxRetries:1})).rejects.toThrow(/PEOPLE_SYNC_STALE.+Photo Filter/);
+  expect(sleep).not.toHaveBeenCalled();
+});

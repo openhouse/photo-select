@@ -101,7 +101,13 @@ async function requestPage({apiBase,fetchImpl,signal,timeoutMs}, query) {
     if (error instanceof SyntaxError) throw held('Malformed Photo Filter JSON.');
     return {reason:timeout.aborted ? 'timeout' : 'transport'};
   }
-  await response.body?.cancel().catch(()=>{});
+  if ([500,503].includes(response.status)) {
+    const payload=await response.json().catch(()=>null);
+    const code=payload?.errors?.[0]?.code;
+    if (typeof code==='string' && /^PEOPLE_(SYNC_[A-Z_]{1,40}|INDEX_(PERMISSIONS|INVALID_SOURCE))$/.test(code))
+      throw held(code+'. Check Photo Filter exports, permissions and sync evidence before retrying.');
+  }
+  if (!response.bodyUsed) await response.body?.cancel().catch(()=>{});
   const status = response.status;
   if (![408,409,429,500,502,503,504].includes(status))
     throw held('Photo Filter bulk lookup unavailable. HTTP '+status+'.');

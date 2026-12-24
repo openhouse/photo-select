@@ -2,6 +2,7 @@ import path from "node:path";
 import { appendFile, readFile, writeFile, mkdir, stat, rename, rm } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { currentPeopleSession } from './selectionPeople.js';
 import { batchStore } from "./batchContext.js";
 import crypto from "node:crypto";
 import { ensureArchiveLevel } from "./archive/ensureArchiveLevel.js";
@@ -899,7 +900,18 @@ async function triageLevel(options) {
     }
 
     const peopleStart = Date.now();
-    const peopleResult = provider.knowledge && !provider.supportsPeopleMetadata ? { mode: "disabled" } : await prefetchPeople(staged, {
+    const people = currentPeopleSession();
+    if (people && !people.disabled) {
+      const inMemory=Boolean(people.snapshot);
+      const kept=await listImages(path.join(dir,'_keep')).catch(e=>{if(e.code!=='ENOENT') throw e;return [];});
+      const snapshot=await people.prepare(staged,archiveResult,e=>{
+        if(e.stage==='waiting') console.warn('people-snapshot: waiting for Photo Filter ('+e.reason+'), next check in '+Math.ceil(e.delayMs/1000)+'s');
+        if(verbose && e.stage==='reading' && e.count%10000===0) console.log('people-snapshot: '+e.count+'/'+e.total);
+      },kept);
+      console.log('people-snapshot: '+(snapshot.reused || inMemory ? 'reused' : 'verified')+
+        ' photos='+snapshot.count+' edition='+snapshot.digest.slice(0,12)+' source_freshness=unknown');
+    }
+    const peopleResult = people || provider.knowledge && !provider.supportsPeopleMetadata ? { mode: "disabled" } : await prefetchPeople(staged, {
       force: refreshPeopleIndex,
     });
     if (verbose && peopleResult.mode === "bulk") {
@@ -921,6 +933,9 @@ async function triageLevel(options) {
       throw Error('Prior hold or interrupted groups changed before submission.');
     if (rolling) queue = rolling;
     let remainingCount = queue.length;
+    let filedCount = 0;
+    const readyAt = Date.now();
+    if (verbose) console.log('pipeline: metadata_ms='+(readyAt-peopleStart)+' ready_groups='+Math.ceil(queue.length/batchSize));
     let hostedPlanKey;
     let hostedPlanBinding;
     if (provider.journal?.workflowSnapshot) {
@@ -1104,6 +1119,8 @@ async function triageLevel(options) {
                     fieldNotes: fieldNotesText,
                     isSecondPass: false,
                   });
+                  await people?.record?.({level:depth+1,photos,base:curators,roster:finalCurators,
+                    model,effort:reasoningEffort,prompt:first.prompt});
                   await saveText('prompt', attemptNum, first.prompt);
                   preparedRequest = {
                     prompt: first.prompt,
@@ -1309,6 +1326,12 @@ async function triageLevel(options) {
                   completedBatches++;
                   const elapsedSec = (Date.now() - levelStart) / 1000;
                   remainingCount -= keep.length + aside.length;
+                  filedCount += keep.length+aside.length;
+                  if(verbose) log('pipeline: filed='+filedCount+
+                    ' filed_per_hour='+Math.round(3600000*filedCount/Math.max(1,Date.now()-levelStart))+
+                    ' queued_groups='+Math.ceil(queue.length/batchSize)+
+                    (rolling?' active='+provider.window.active+' target='+provider.window.control.targetConcurrency:''));
+
                   const remainingBatchesNow = Math.ceil(remainingCount / batchSize);
                   const tps = completedBatches / elapsedSec;
                   const etaSec = tps > 0 ? Math.ceil(remainingBatchesNow / tps) : Infinity;
@@ -1318,7 +1341,7 @@ async function triageLevel(options) {
                 }
               } catch (err) {
                 if (rolling) provider.window.stop(err);
-                if (err.code==='ARCHIVE_HELD' || rolling || queued || provider.knowledge || provider.preventAutomaticResubmit) { abortProcessing = true; queue.length = 0; if (hosted?.provider === 'xiaomi') provider.requestController?.stop(err); throw err; }
+                if (err.code==='PEOPLE_SNAPSHOT_HELD' || err.code==='ARCHIVE_HELD' || rolling || queued || provider.knowledge || provider.preventAutomaticResubmit) { abortProcessing = true; queue.length = 0; if (hosted?.provider === 'xiaomi') provider.requestController?.stop(err); throw err; }
                 if (isGatewayError(err)) noteGatewayError();
                 bar.update(4, { stage: "error" });
                 bar.stop();

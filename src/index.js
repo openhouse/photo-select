@@ -176,6 +176,7 @@ program
     "Disable photo-filter API lookups for this job",
     disablePhotoFilterDefault
   )
+  .option("--people-policy <path>", "Apply reviewed exact label exclusions and aliases to a new selection")
   .option(
     "--refresh-people-index",
     "Force one verified rebuild of Photo Filter's people index",
@@ -321,7 +322,8 @@ async function handleSignal(sig) {
   }
   if (shuttingDown) return;
   shuttingDown = true;
-  if (privateEnabled) { liveAbort.abort(); return; }
+  liveAbort.abort();
+  if (privateEnabled) return;
   console.log(`\n🛑  received ${sig}, shutting down…`);
   scheduler.setConcurrency(0);
   await scheduler.waitForIdle().catch(() => {});
@@ -482,7 +484,8 @@ process.env.PHOTO_SELECT_USER_EFFORT = finalReasoningEffort;
     }
     if (batchContext !== undefined) driver.contextText = batchContext;
     if (solPairedProbe) driver.solPairedProbe = true;
-    await triageDirectory({
+    const {withSelectionPeople} = await import('./selectionPeople.js');
+    const select = () => triageDirectory({
       dir: absDir,
       promptPath,
       provider: driver,
@@ -506,6 +509,8 @@ process.env.PHOTO_SELECT_USER_EFFORT = finalReasoningEffort;
       targetLevelSize,
       refreshPeopleIndex,
     });
+    if (driver.knowledge && !driver.supportsPeopleMetadata) await select();
+    else await withSelectionPeople({root:absDir,policyPath:program.opts().peoplePolicy,disabled:disablePhotoFilter,force:refreshPeopleIndex,signal:liveAbort.signal},select);
     } finally { restoreOutput(); await liveRun?.stop?.(); }
     console.log(liveRun ? `knowledge: curation and field notes saved in ${liveRun.root}` : "🎉  Finished triaging.");
   } catch (err) {

@@ -165,7 +165,10 @@ export async function ensureArchiveLevel({
       throw Object.assign(new Error("Archive changed before submission. Stop and check the group.",{cause}),{code:"ARCHIVE_HELD"});
     }
   }
-  return { ...counters, generationHits, verifyGroup, failed: failedFiles.map((f) => f.src) };
+  return { ...counters, generationHits, verifyGroup,
+    identity: name=>manifest.get(name)?.sha256,
+    names: ()=>manifest.map.keys(),
+    failed: failedFiles.map((f) => f.src) };
 }
 
 export default ensureArchiveLevel;
