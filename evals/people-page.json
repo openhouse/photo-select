@@ -1,0 +1,16 @@
+{
+  "source": [
+    {"filename":"a.jpg","persons":["Robin","Robin"]},
+    {"filename":"b.jpg","original_filename":"pair.jpg","persons":["Robin","Ash"]},
+    {"filename":"c.jpg","persons":[]}
+  ],
+  "request": {"filenames":["a.jpg","unique-pair.jpg","c.jpg"],"refresh":"verify"},
+  "response": {
+    "data": [
+      {"filename":"a.jpg","resolvedFilename":"a.jpg","people":["Robin"],"status":"exact"},
+      {"filename":"unique-pair.jpg","resolvedFilename":"b.jpg","people":["Ash","Robin"],"status":"alias"},
+      {"filename":"c.jpg","resolvedFilename":"c.jpg","people":[],"status":"exact"}
+    ],
+    "meta": {"schemaVersion":1,"corpusSha256":"90b766ab4191fe2059cf94b130e3a0dd57b46b3c0092dbb8a215983984b462c5","sourceCount":1,"entryCount":3,"indexStatus":"rebuilt","sourceFreshness":"unknown"}
+  }
+}

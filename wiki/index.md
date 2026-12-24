@@ -5,13 +5,15 @@ kind: index
 status: maintained
 visibility: public-safe
 sensitivity: low
-last_reviewed: 2026-12-23
+last_reviewed: 2026-12-24
 canonical_path: wiki/index.md
 summary: Read proposals, methods and their bounded evidence without importing private curation records.
-relations: [{type: uses_method, target: photo-select-multiround, href: multiround.md, context: Separate first-round evidence from later projections.}, {type: uses_method, target: photo-select-model-comparison, href: model-comparison.md, context: Compare matched photograph decisions and costs.}, {type: related_to, target: photo-select-rfc-0018, href: ../docs/rfcs/0018-anthropic-provider.md, context: Review the study and Claude proposal.}, {type: uses_method, target: photo-select-openai-batch, href: openai-batch.md, context: Check the local OpenAI Batch route.}, {type: uses_method, target: photo-select-hosted-open-weights, href: hosted-open-weights.md, context: Hosted-provider method.}, {type: uses_method, target: photo-select-xiaomi-batch, href: xiaomi-batch.md, context: Proposed asynchronous curation method.}, {type: uses_method, target: photo-select-apfs-clone-verification, href: apfs-clone-verification.md, context: Verify independent copies and storage sharing.}]
+relations: [{type: uses_method, target: photo-select-people-snapshot, href: people-snapshot.md, context: Trace an export to the group roster.}, {type: uses_method, target: photo-select-multiround, href: multiround.md, context: Separate first-round evidence from later projections.}, {type: uses_method, target: photo-select-model-comparison, href: model-comparison.md, context: Compare matched photograph decisions and costs.}, {type: related_to, target: photo-select-rfc-0018, href: ../docs/rfcs/0018-anthropic-provider.md, context: Review the study and Claude proposal.}, {type: uses_method, target: photo-select-openai-batch, href: openai-batch.md, context: Check the local OpenAI Batch route.}, {type: uses_method, target: photo-select-hosted-open-weights, href: hosted-open-weights.md, context: Hosted-provider method.}, {type: uses_method, target: photo-select-xiaomi-batch, href: xiaomi-batch.md, context: Proposed asynchronous curation method.}, {type: uses_method, target: photo-select-apfs-clone-verification, href: apfs-clone-verification.md, context: Verify independent copies and storage sharing.}]
 ---
 
 # Photo Select Knowledge Wiki
+
+[Who joined the discussion?](people-snapshot.md) follows one person from a photo tag to a group roster and the proposed restart checks.
 
 Start with [Which photographs did a model bring back?](model-comparison.md) for the 500-photo study and the 44-setting pilot. Use the [study guide](../docs/specs/anthropic-study.md) and [RFC 0018](../docs/rfcs/0018-anthropic-provider.md) when planning another comparison.
 
