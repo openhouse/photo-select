@@ -14,11 +14,12 @@
     "docs/rfcs/0018-anthropic-provider.md": "9ab2d57c7c3500ab51d85c7f10fd3fb226ef8aa4ab01a641ad1d2e3780b66b56",
     "docs/rfcs/0019-frontier-providers.md": "d6d5a389a201e5562ff4166a2c3926904ca7a869f68ba8cedea2f488c3de8082",
     "docs/rfcs/0020-multiround-selection.md": "ce316df51ce0770622cc4453bf79d75b14c7933b4b3024d7dbc49dcb5f2a93c9",
+    "docs/rfcs/0022-selection-people-snapshot.md": "fc9eb6351e30ba8dd9d1913f3bb443cdd217046a35535a56b1b0ce36acf5208b",
     "evals/hosted-open-weights.json": "c45e1da58a7b3f7a38aad703b88c79c290effd64e389c443453c00ddd373a075",
     "evals/reports/xiaomi-direct-compatibility-pilot-2026-10-26.json": "402d892a8e45af9e9a29e358ccd878565a84cd50ebfe4440746c440025a260d7",
     "evals/xiaomi-open-weights.json": "a93e5e36822f609f75784405118177888924443a6a4a7599b7772f88ffa8ce94",
     "package-lock.json": "df416a656c649d27253902014c35586c00da38c3a71e8d086dfce040eb37bfaa",
-    "package.json": "5890fce6e570cb13576322125d719e428628e5a29ff41d44b358f4f98a865941",
+    "package.json": "c6cd133aada99e1e7ff7485b275caf64cca9063c5b94a89b32bfe6fe93c8026b",
     "prompts/default_prompt.hbs": "023f46922a720fa796b504bb682562fb5788457d0ebf2fac125f83a9f57963f2",
     "prompts/default_prompt.txt": "6f0f19a16928c8297dc86edb6021cf5fabb6dd1c0a00b2b9c669bc46630b581b",
     "prompts/default_prompt_olympia.txt": "eae668be8281a775e39cacf992d5098e922d8753fbdfdbf4b01bac73d6fb7134",
@@ -135,17 +136,18 @@
     "tests/xiaomiProvider.test.js": "c28f5d1a0b1782c32ffe74386690578d54330a446ab83ae8706d3f4ff388e369",
     "tests/xiaomiWorkflow.test.js": "e7b392b7548f7d8108087073670b13bccf8b0218de25e7217d0010cc83507362",
     "wiki/apfs-clone-verification.md": "909204531b7ee3c3964aa6d4804b6ed44d9ac4b1d0b93d42e1af0f27fe729254",
-    "wiki/graph.json": "d85345a81771087c8928092c56379fa9ef18f0d7965b95a6f9d5282c10f28cb2",
+    "wiki/graph.json": "9ea2e6409a7eda918e28e1af63a60adfc64d1906513eafc59b6aa595ad7ef629",
     "wiki/hosted-open-weights.md": "5604198756590032da36f387ca8ffa56e31366a52c4fc13312933f670ab31fd9",
-    "wiki/index.md": "f3188573d0602c88371b7e09ae1a3dee99792f8ea4a133d9ba157793c9f62acd",
+    "wiki/index.md": "9a042c8c815a2ebfc156c7e609d832e3b5add896e5eb423772c27474596285fa",
     "wiki/model-comparison.md": "c596aefd5d237b229d4c1dbb7185841dca17d0a364f19fd55b612316c2e5d958",
     "wiki/multiround.md": "d732ce08f02de7af1e86f4cfec0f9ee4aa9c74dac743b56d2ad236ed4d645bd5",
     "wiki/openai-batch.md": "a6cae5ed177e163f84dc6856228673fc5ab389b826707b6d6e7dc6fc7f52630f",
+    "wiki/people-snapshot.md": "8dc0b3c30803e014924696729c6abaacf747f3c74c9c3ce17cf01e3320741f0d",
     "wiki/xiaomi-batch.md": "3f01654fa618cf521bb2735bce721e2e5b8cf0817b5e03d5571782612cc5eca1"
   },
   "graph": {
-    "nodes": 67,
-    "edges": 95
+    "nodes": 75,
+    "edges": 104
   },
   "tests": {
     "passed": 330,
