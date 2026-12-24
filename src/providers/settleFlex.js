@@ -4,9 +4,10 @@ import path from 'node:path';
 import {readFile,writeFile,lstat,mkdir,realpath} from 'node:fs/promises';
 import {sha256} from '../core/knowledgeLive.js';
 import {existing,verifyDecisions,replace} from './openaiQueue.js';
-import {withFlexLock} from './flexResume.js';
-import {readPriorHold,checkHistory} from './flexWindow.js';
-import {safeId} from './openai-batch.js';
+import {responseModelMatches,withFlexLock} from './flexResume.js';
+import {additionalSettlements,readPriorHold,checkHistory} from './flexWindow.js';
+import {reconcileDecisionFilenames} from '../core/reconcileDecisionFilenames.js';
+import {safeId,extractStructured} from './openai-batch.js';
 import {verifyArchiveBytes,moveWorkingFile} from '../storage/materialize.js';
 
 function requireValid(ok,why) {
@@ -65,26 +66,70 @@ async function checkPhoto(dir,level,{filename:name,decision,reason}) {
   };
 }
 
+// Only a reviewed packet may opt into the narrow camera-clock correction.
+// Preserve the raw response and its original dialogue, including any typo.
+function verifyLater(packet,reviews) {
+  const seen=new Set();
+  requireValid(packet.groups.length>0,'Empty review.');
+  for (const g of packet.groups) {
+    const entry=reviews.get(g.request), raw=g.raw;
+    requireValid(entry && !seen.has(g.request) && entry.digest===g.requestDigest && entry.model===g.model && entry.effort===g.effort &&
+      sha256(entry.labels)===sha256(g.used) && sha256(g.used)===sha256(g.apply) &&
+      raw?.id===g.response && /^resp_[A-Za-z0-9_-]+$/.test(raw.id) && raw.status==='completed' &&
+      responseModelMatches(raw.model,g.model) && (!raw.reasoning?.effort || raw.reasoning.effort===g.effort) &&
+      raw.service_tier==='flex' && sha256(raw)===g.evidence &&
+      (g.kind==='recovered' ? typeof entry.result==='object' && sha256(entry.result)===g.evidence :
+        g.kind==='replacement' && entry.result==='520'),'Changed request or response.');
+    if (g.kind==='replacement') {
+      const {claim,receipt,text}=g.replacement??{};
+      requireValid(claim?.custom_id===g.request && claim.digest===entry.digest &&
+        /^[0-9a-f]{64}$/.test(claim.approval) && receipt?.approval===claim.approval &&
+        receipt.claimHash===sha256(claim) && receipt.id===raw.id && receipt.status===200 &&
+        typeof text==='string' && receipt.responseHash===sha256(text) &&
+        sha256(JSON.parse(text))===g.evidence,'Invalid replacement receipt.');
+    }
+    seen.add(g.request);
+    const text=extractStructured(raw,{customId:g.request}).text;
+    const {reply,repairs}=reconcileDecisionFilenames(text,g.used,{repairCameraTime:g.kind==='recovered'});
+    requireValid(sha256(JSON.parse(reply))===sha256(g.reply) &&
+      sha256(repairs)===sha256(g.repairs??[]),'Changed decision or undisclosed correction.');
+  }
+}
+
 export async function settle({packet,expected,apply=false,progress=()=>{}}) {
   const {level}=packet, dir=path.dirname(level), root=path.join(level,'.batch');
-  requireValid(packet.version===1 && sha256(packet)===expected && await realpath(root)===root,'Changed packet or level.');
+  const later=packet.version===2;
+  requireValid((packet.version===1 || later) && sha256(packet)===expected && await realpath(root)===root,'Changed packet or level.');
   return withFlexLock(level,async()=>{
     const order=await existing(path.join(root,'queued-order-v1.json'));
     const prior=await readPriorHold(level);
-    requireValid(order?.flex && sha256(order)===packet.order && prior?.digest===packet.prior,'Order or hold changed.');
-    if(prior.closed) {
-      requireValid(prior.closed.packet===expected,'Another settlement exists.');
-      await checkHistory(level,[],order,prior,safeId);
-      return {applied:true,count:prior.closed.moves.length};
+    requireValid(order?.flex && sha256(order)===packet.order && (prior?.digest??null)===packet.prior &&
+      (later ? !prior?.names.size : Boolean(prior)),'Order or hold changed.');
+    const previous=await additionalSettlements(level,order,prior,expected);
+    if(prior?.closed) previous.push(prior.closed);
+    const filed=new Set(previous.flatMap(s=>s.moves.map(([n])=>n)));
+    const queue=order.queue.filter(f=>!filed.has(path.basename(f)));
+    const reviews=new Map();
+    const interrupted=await checkHistory(level,queue,order,prior,safeId,reviews,expected);
+    const done=previous.find(s=>s.packet===expected);
+    if(done) return {applied:true,count:done.moves.length};
+    requireValid(later || !prior.closed,'Another settlement exists.');
+    if(later) {
+      verifyLater(packet,reviews);
+      const chosen=new Set(packet.groups.flatMap(g=>g.apply));
+      for(const file of interrupted) if(!chosen.has(path.basename(file))) interrupted.delete(file);
+    } else {
+      // The legacy packet can only cover the no-outcome claims it originally supported.
+      const next=new Set([...reviews.values()].filter(r=>r.result!=='unknown').flatMap(r=>r.labels));
+      for(const file of interrupted) if(next.has(path.basename(file))) interrupted.delete(file);
     }
-    const interrupted=await checkHistory(level,order.queue,order,prior,safeId);
     const claims=[];
     for (let i=0;i<order.queue.length;i+=order.batchSize) {
       if (!interrupted.has(order.queue[i])) continue;
       const file='flex-v1-'+sha256([order.queue.slice(i,i+order.batchSize),false])+'.json';
       claims.push([file,sha256(await existing(path.join(root,'tickets',file)))]);
     }
-    const held=new Set([...prior.names,...Array.from(interrupted,n=>path.basename(n))]);
+    const held=new Set([...(prior?.names??[]),...Array.from(interrupted,n=>path.basename(n))]);
     const {decisions,minutes}=reviewedGroups(packet,held);
     for (const role of ['_keep','_aside']) {
       const folder=path.join(dir,role);
@@ -97,7 +142,8 @@ export async function settle({packet,expected,apply=false,progress=()=>{}}) {
     }
     for (const [id,text] of minutes) await checkText(path.join(dir,'minutes-'+id+'.json'),text,false);
     if (apply) {
-      const journal=path.join(root,'flex-review-v1.json');
+      const suffix=later?'v2-'+expected+'.json':'v1.json';
+      const journal=path.join(root,'flex-review-'+suffix);
       await checkText(journal,JSON.stringify(packet),true);
       for (const role of ['_keep','_aside']) await mkdir(path.join(dir,role),{recursive:true});
       for (const [id,text] of minutes) await checkText(path.join(dir,'minutes-'+id+'.json'),text,true);
@@ -106,8 +152,8 @@ export async function settle({packet,expected,apply=false,progress=()=>{}}) {
         moves.push(await action());
         if (moves.length%100===0) progress('Filed',moves.length);
       }
-      const record={version:1,packet:expected,order:packet.order,prior:packet.prior,claims,moves};
-      await replace(path.join(root,'flex-settled-v1.json'),{record,digest:sha256(record)});
+      const record={version:packet.version,packet:expected,order:packet.order,prior:packet.prior,claims,moves};
+      await replace(path.join(root,'flex-settled-'+suffix),{record,digest:sha256(record)});
     }
     return {applied:apply,count:held.size};
   });

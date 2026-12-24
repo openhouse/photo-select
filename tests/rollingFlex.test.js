@@ -419,3 +419,93 @@ it('consumes an immutable provider plan through the final partial group without 
   expect(submitted.sort()).toEqual(order.map(file=>path.basename(file)).sort());
   expect(create).toHaveBeenCalledTimes(6);
 });
+
+// A new reader can fail after the previous migration has already been settled.
+async function lateReader(kind='520') {
+  const {root,level,packet,close}=await closeoutFixture();
+  await close({apply:true});
+  const base=await readFile(path.join(root,'flex-settled-v1.json'),'utf8');
+  const {queue}=JSON.parse(await readFile(path.join(root,'queued-order-v1.json')));
+  const files=queue.slice(6,8), used=files.map(f=>path.basename(f));
+  const {ensureArchiveLevel}=await import('../src/archive/ensureArchiveLevel.js');
+  await ensureArchiveLevel({levelDir:level,files});
+  const request='ps:later',response='resp_later',custom_id=request;
+  const body={model,service_tier:'flex',reasoning:{effort:'max'},input:[{role:'user',content:used.flatMap(filename=>
+    [{type:'input_text',text:JSON.stringify({filename})},{type:'input_image',image_url:'synthetic'}])}]};
+  const claim=path.join(root,'tickets','flex-v1-'+digest([files,false])+'.json');
+  await writeFile(claim,JSON.stringify({role:'reader',digest:digest([request,body])}));
+  await writeFile(path.join(root,'inputs/ps_later.jsonl'),JSON.stringify({custom_id,body,method:'POST',url:'/v1/responses'}));
+  const usage={input_tokens:4000,input_tokens_details:{cached_tokens:3000,cache_write_tokens:0}};
+  const reply={minutes:[{speaker:'A',text:'Next?'}],decisions:used.map(filename=>({filename,decision:'aside',reason:'valid'}))};
+  const raw={id:response,model,status:'completed',service_tier:'flex',usage,output_text:JSON.stringify(reply)};
+  const common={custom_id,endpoint:'/v1/responses',service_tier:'flex',cache_role:'reader'};
+  const row=kind==='520'?{...common,event:'submit_error',status:520}:
+    {...common,event:'completed',status:'completed',batch_id:response,usage};
+  if(kind!=='520'){
+    for(const sub of ['status','results'])await mkdir(path.join(root,sub),{recursive:true});
+    await writeFile(path.join(root,'tickets/ps_later.ticket.json'),JSON.stringify({...row,model,required_cached_tokens:2000,used_images:used}));
+    await writeFile(path.join(root,'status/ps_later.status.json'),JSON.stringify({id:response,status:'completed',service_tier:'flex',usage}));
+    await writeFile(path.join(root,'results/'+response+'.jsonl'),JSON.stringify({custom_id,response:{status_code:200,body:raw}}));
+  }
+  const log=path.join(root,'jobs.ndjson');
+  await writeFile(log,JSON.stringify(row)+'\n');
+  const requestDigest=digest([custom_id,body]);
+  const approval=digest('review');
+  const proof={custom_id,digest:requestDigest,approval};
+  const replacement={claim:proof,receipt:{approval,claimHash:digest(proof),responseHash:digest(raw),status:200,id:response},text:JSON.stringify(raw)};
+  const group={used,apply:[...used],effort:'max',model,request,response,requestDigest,replacement,kind:kind==='520'?'replacement':'recovered',
+    evidence:digest(raw),reply,raw};
+  const review={...packet,version:2,groups:[group]};
+  const {settle}=await import('../src/providers/settleFlex.js');
+  return {level,root,files,base,group,log,row,claim,review,submit:(apply=false)=>settle({packet:review,expected:digest(review),apply})};
+}
+it.each(['520','saved'])('keeps an exact %s reader behind the gate and drains the rest',async kind=>{
+  const {files}=await lateReader(kind);
+  await expect(run()).rejects.toMatchObject({code:'FLEX_HELD',blockedCount:2});
+  expect(create).toHaveBeenCalledTimes(4);
+  expect((await readdir(dir)).filter(n=>n.endsWith('.jpg')).sort()).toEqual(files.map(f=>path.basename(f)));
+});
+it.each(['520','saved'])('seals a later %s review without replacing a prior settlement',async kind=>{
+  const {root,level,base,submit,files,claim}=await lateReader(kind);
+  expect(await submit()).toMatchObject({count:2,applied:false});
+  const {moveWorkingFile}=await import('../src/storage/materialize.js');
+  await moveWorkingFile(files[0],path.join(dir,'_aside',path.basename(files[0])),'_aside');
+  expect(await submit(true)).toMatchObject({count:2,applied:true});
+  expect(await submit(true)).toMatchObject({count:2,applied:true});
+  expect(await readFile(path.join(root,'flex-settled-v1.json'),'utf8')).toEqual(base);
+  expect(create).not.toHaveBeenCalled();
+  options.recurse=false;
+  await run();
+  expect(create).toHaveBeenCalledTimes(4);
+  await providers().assertFlexDrained(level);
+  await writeFile(claim,'{}');
+  await expect(providers().assertFlexDrained(level)).rejects.toThrow();
+});
+it.each(['repeat','unknown','usage','vote','wire','order','receipt','journal','receipt id','payment','claim binding'])('blocks changed later evidence before settlement for %s',async fault=>{
+  const {group,row,log,submit,files}=await lateReader(fault==='usage'?'saved':'520');
+  if(fault==='journal')await writeFile(path.join(path.dirname(log),'flex-review-v2-'+digest('earlier')+'.json'),'{}');
+  if(fault==='receipt id')group.replacement.receipt.id='resp_different';
+  if(fault==='claim binding')group.requestDigest=digest('other');
+  if(fault==='payment')await writeFile(log,JSON.stringify({...row,message:'Billing hard limit'}));
+  if(fault==='repeat')await writeFile(log,JSON.stringify(row)+'\n'+JSON.stringify(row));
+  if(fault==='unknown')await writeFile(log,JSON.stringify({...row,status:500}));
+  if(fault==='usage')await writeFile(log,JSON.stringify({...row,usage:{}}));
+  if(fault==='vote')group.reply.decisions[0].decision='keep';
+  if(fault==='wire')group.request='ps:another';
+  if(fault==='order')group.used.reverse();
+  if(fault==='receipt')group.evidence=digest({});
+  await expect(submit(true)).rejects.toThrow();
+  expect((await readdir(dir)).filter(n=>files.includes(path.join(dir,n)))).toHaveLength(2);
+  expect(create).not.toHaveBeenCalled();
+});
+
+it('resumes only the matching unsealed v2 journal and detects a missing review',async()=>{
+  const {root,review,submit}=await lateReader();
+  const file=path.join(root,'flex-review-v2-'+digest(review)+'.json');
+  await writeFile(file,JSON.stringify(review));
+  await expect(run()).rejects.toThrow(/unfinished/i);
+  await submit(true);
+  await rm(file);
+  await expect(run()).rejects.toThrow();
+  expect(create).not.toHaveBeenCalled();
+});
