@@ -3,35 +3,31 @@ id: photo-select-rfc-0024
 title: Give each photograph a second reading
 kind: research-inquiry
 status: draft
-stage: implemented
-implementation: Opt-in paired workflow implemented. Live provider and editorial acceptance pending.
+stage: proposed
+implementation: Version 1 is opt-in. Version 2 and full-run acceptance are pending.
 rfc: "0024"
 visibility: public-safe
 sensitivity: low
 last_reviewed: 2026-12-24
 canonical_path: docs/rfcs/0024-luna-meta.md
-summary: Let Luna Max and Meta Xhigh judge the same groups independently and advance their combined keeps.
+summary: Let Meta catch up on verified Luna work and minimize the time to finish each level.
 decision_owner: Jamie Burkart
-relations: [{type: uses_method, target: photo-select-multiround, href: ../../wiki/multiround.md, context: Trace the extra photographs.}, {type: related_to, target: photo-select-rfc-0020, href: 0020-multiround-selection.md, context: Test the value of a second reading.}]
+relations: [{type: uses_method, target: photo-select-multiround, href: ../../wiki/multiround.md, context: Trace the extra photographs.}, {type: related_to, target: photo-select-rfc-0020, href: 0020-multiround-selection.md, context: Test the value of a second reading.}, {type: uses_method, target: photo-select-pair-scheduling, href: ../../wiki/pair-scheduling.md, context: Compare schedules and verify handoff.}]
 ---
 
 # RFC 0024 · Give each photograph a second reading
 
-## Implementation addendum · 24 December 2026
+## Revision 2 · Proposed
 
-The opt-in `pair` command now supports `audit`, `plan`, `run`, `status` and `resume`. The [current contract](../specs/luna-meta.md) and [review guide](../../skills/verify-luna-meta/SKILL.md) supersede the availability and adapter notes in the original proposal below. Start with a [read-only audit](../../wiki/multiround.md#can-meta-join-an-existing-luna-run). Confirm the entire original level before reusing Luna work. A fresh start on survivors excludes earlier asides.
+Imagine Luna set aside a photograph on Monday. On Thursday Meta sees it with the same nine neighbors, without seeing Luna’s answer. Meta keeps it. The photograph advances once, and the editor can read both discussions.
 
-[Workflow tests](../../tests/pairWorkflow.test.js) use synthetic inputs and simulated replies. Live paired acceptance and blind editorial review remain open. This implementation grants no transfer or spending authority.
+Give Luna Max and Meta Xhigh the same assignments. Let either finish first. **Advance every photograph that either keeps. Set one aside only when both agree.**
 
-## Original proposal
+[Version 1](https://github.com/openhouse/photo-select/blob/6fbf6e7070748f5fe4df7cbc14af08745a9ef121/docs/rfcs/0024-luna-meta.md) waits for both replies per worker and requires a complete closed level for reuse. This revision proposes independent queues, group-by-group reuse and a reviewed launch from Level 1.
 
-**Proposal.** Give Luna Max and Meta Xhigh the same ten photographs. Let each deliberate independently. Advance a photograph once if either keeps it. Set it aside only if both do. Leave single-model runs unchanged.
+## Why start at the first cut?
 
-Imagine a quiet frame at the edge of a meeting. Luna passes over it. Meta keeps it. At the next cut the frame gets new neighbors and two fresh readings. The photographer can still open both original discussions and see why it survived.
-
-## What we measured
-
-[Replay of 500 photographs](../../wiki/multiround.md) in 50 matched groups. Astra 6.3 Max kept 304.
+[Saved votes on 500 photographs](../../wiki/multiround.md) used 304 Astra Max selections as the reference.
 
 | Reading | Kept | Astra picks recovered | Base USD per 40 |
 | --- | ---: | ---: | ---: |
@@ -39,30 +35,33 @@ Imagine a quiet frame at the edge of a meeting. Luna passes over it. Meta keeps 
 | Meta Xhigh | 274 (54.8%) | 222 (73.0%) | $0.0255 |
 | Either keeps | 344 (68.8%) | 268 (88.2%) | $0.0957 |
 
-Meta added 34 frames, including 16 of Luna’s 52 misses. The other 18 deserve a look too. The pair missed 36 Astra picks. First-pass base cost rose 36% at observed cache rates. These figures measure agreement on saved decisions. The [study](../specs/multiround-study.md) flags seven discussions across all three Meta efforts. A usable vote for analysis can still fail the production checks.
+Starting Meta at Level 2 excludes all 34 additions, including 16 Astra picks. Review all 34. Agreement measures overlap. Editorial value and later-round cost remain open.
 
-## One plan for both readers
+## Keep the work we can prove
 
-Proposed interface, unavailable today. Start with a local preview that spends nothing.
+Audit the full archive across earlier orders, moves, repairs and settlements. Drain the old writer at an approved handoff, prevent its restart or descent, then give one coordinator exclusive control. Luna can continue unfinished work while Meta catches up.
 
-    photo-select pair plan --dir "$SOURCE" --workspace "$PAIR" --level 1 --basis adopt-luna
+- **Verified Luna Max group** — Preserve its reply. Send Meta the complete original group, including asides.
+- **Proven unsent** — Schedule each missing reader once.
+- **Incompatible or regrouped** — Preserve the history. Price a fresh paired reading for explicit approval.
+- **Uncertain, missing or conflicting evidence** — Hold the affected groups and reserve possible charges. Reconcile before replacement.
 
-Choose `fresh` for two new readings. A separate `pair run` requires the approved plan digest and spending limits. `pair status` shows each reader’s progress, holds, spend and the four vote counts. `pair resume` continues from durable receipts.
+Verify each receipt against its original request. Require proof of equivalent photographic instructions, ordered image bytes, context, people tags and curator roster. Matching effort alone is insufficient. Account for every archive ID exactly once.
 
-Use one verified archive and a private sibling workspace. For fresh work, shuffle once per level and keep the short final group. Freeze each group once, including order, prepared images, context, people tags and curator roster. Send the same content to OpenAI Flex (`gpt-6-luna`, `max`) and Meta direct (`muse-ember-1.1`, `xhigh`). Neither sees the other’s answer. Meta currently has a study adapter only.
+## Run independently
 
-## Joining an existing Luna run
+Freeze each assignment once. Give OpenAI Flex (`gpt-6-luna`, `max`) and Meta direct (`muse-ember-1.1`, `xhigh`) separate queues. Keep completed work on disk. Either reader may finish the level while the other trails, within approved limits.
 
-Wait for a closed level and an exclusive handoff. Reconstruct every original group, including asides. Reuse a whole Luna group only when its inputs, settings and validated result match exactly. Give Meta the entire original group. Showing only Luna’s asides changes the comparison.
+Reserve missing requests and allowed repairs together. Save intent before sending. Preserve each reply independently. Never automatically repeat an uncertain charge. Join verified votes as they arrive. Only a complete level may feed the next one. Regroup the combined keeps and repeat under the approved stop rules.
 
-Report earlier efforts, missing evidence and changed groups as holds. Offer a separately approved fresh replay or start pairing at the next level from Luna’s sealed keeps. That later start cannot recover earlier asides. Leave the original run intact.
+## Optimize time to the last verified decision
 
-## When a reader stops
+Start by lending idle capacity to the other reader. Compare adaptive allocation with that baseline and a fixed split. Use measured completions at each concurrency, remaining work, throttling, cache reuse, host pressure and cost. Change future assignments only. Fall back when the evidence is weak. An early finish by one reader is fine.
 
-Reserve both readers’ costs together before dispatch. Save each reply independently. Missing, invalid or uncertain work holds its group. Preserve the good reply, continue independent work within limits and reconcile before any replacement. Never repeat an uncertain charge automatically.
+## What makes Go available?
 
-One writer records both votes and files each photograph once. Only a complete level can advance. Regroup the joint keeps and repeat within the approved limits and existing stop rules. Keep every earlier reason available.
+One private plan must show coverage, exceptions, reuse, new requests, prior spend, exposure, limits and projected time. Prove restart safety, test both providers under a bounded approval and complete the [blind editorial check](0020-multiround-selection.md). Preserve qualifying pilot work.
 
-## Decision before rollout
+Only a matching, approved, ready plan may offer one full-run command. Otherwise show the blocking evidence and the next action. A design review grants no spending or transfer authority.
 
-Implement the [paired-run contract](../specs/luna-meta.md) behind an opt-in command. Prove restart safety offline. Then use [RFC 0020](0020-multiround-selection.md) to compare Meta’s additions with an equal number of random additions under blind review. That pilot starts with Luna’s survivors. Before adoption, test pairing from the first cut on untouched groups against Luna alone and the same random control. Agree on editorial gain, cost and review limits in advance. This proposal authorizes no spending or transfers.
+[Launch requirements](../specs/luna-meta-v2.md) · [Scheduling examples](../../wiki/pair-scheduling.md) · [Operator guide](../../skills/verify-luna-meta/SKILL.md)

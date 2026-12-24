@@ -2,7 +2,7 @@
 
 [RFC 0024](../rfcs/0024-luna-meta.md) · [Review guide](../../skills/verify-luna-meta/SKILL.md) · [Offline examples](../../evals/test_luna_meta_study.py)
 
-Implemented as an opt-in workflow. Offline acceptance covers the local CLI, real request builders and injected provider replies. Live transport acceptance, workload economics and blind editorial validation remain open. No existing selection opts in by upgrading.
+**Installed v1.** See the separate [proposed v2 handoff and scheduling requirements](luna-meta-v2.md). This contract describes the opt-in workflow available today. Offline acceptance covers the local CLI, real request builders and injected provider replies. Live transport acceptance, workload economics and blind editorial validation remain open. No existing selection opts in by upgrading.
 
 ## Operating the command
 

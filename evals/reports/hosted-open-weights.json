@@ -17,7 +17,7 @@
     "docs/rfcs/0021-rolling-flex.md": "972019096dad879a6b7edec547b4873c6a4bbea410f6f8116c9ca91b20fb7183",
     "docs/rfcs/0022-selection-people-snapshot.md": "374961a30d23488405fa1ff9881e78f78b49142ac1e2bb051534979ef1cbada0",
     "docs/rfcs/0023-people-review.md": "6d10673019e99d12d5bb45fcf42dfe9dcb36996d0b0e21b73cce2728977e7d33",
-    "docs/rfcs/0024-luna-meta.md": "5acfb1b28b9e3ed16ea01fa9ad07217ff8a88d427bdc488dbb4952103a9f4d0e",
+    "docs/rfcs/0024-luna-meta.md": "57f4ad934b75a93b64ac3af597eaaacfb26c7cb474ebbfb1ef9508176ea1a72e",
     "evals/hosted-open-weights.json": "c45e1da58a7b3f7a38aad703b88c79c290effd64e389c443453c00ddd373a075",
     "evals/reports/xiaomi-direct-compatibility-pilot-2026-10-26.json": "402d892a8e45af9e9a29e358ccd878565a84cd50ebfe4440746c440025a260d7",
     "evals/xiaomi-open-weights.json": "a93e5e36822f609f75784405118177888924443a6a4a7599b7772f88ffa8ce94",
@@ -159,18 +159,19 @@
     "tests/xiaomiProvider.test.js": "c28f5d1a0b1782c32ffe74386690578d54330a446ab83ae8706d3f4ff388e369",
     "tests/xiaomiWorkflow.test.js": "e7b392b7548f7d8108087073670b13bccf8b0218de25e7217d0010cc83507362",
     "wiki/apfs-clone-verification.md": "c2a3bc512ccb00f66d0f42e3f4f526b32dedd1e417eab795c1b3604d481354fa",
-    "wiki/graph.json": "6082d01aac0cf60711c975b14e38bab903b475b59a15a03f3b2e322589762289",
+    "wiki/graph.json": "b780460f51d90ddfe9f5faebc08c92b01776e067508adc45455f7dd10f70209e",
     "wiki/hosted-open-weights.md": "5604198756590032da36f387ca8ffa56e31366a52c4fc13312933f670ab31fd9",
-    "wiki/index.md": "407b3002577227cd7b63d530c28bc14cd90b12c9cfa0e2f23d579a0631172f23",
+    "wiki/index.md": "41dc344163e2c2a7a7c6fd4d6ee67390904d5a34656665218f8070823adafd05",
     "wiki/model-comparison.md": "c596aefd5d237b229d4c1dbb7185841dca17d0a364f19fd55b612316c2e5d958",
-    "wiki/multiround.md": "7a6c6d9962673c172cac72af2da2106385a678ebf763fc0157b65350382898e4",
+    "wiki/multiround.md": "d459843c19164c123a3c3bbf5a8daada239a63d5b0f2a575913a7a66ef2e78ba",
     "wiki/openai-batch.md": "34ce2740388c9533af86424210147475b58cd4b5299060def8913b2d9fee8f03",
+    "wiki/pair-scheduling.md": "11f7adb72e38efd14ff7078828b3734bf6c692fa403df0420ebdac43ce8cb156",
     "wiki/people-snapshot.md": "35d498f3250f54e44e527137fdd064de64b2a8e0bec88b440c4bc9dcae7cade0",
     "wiki/xiaomi-batch.md": "3f01654fa618cf521bb2735bce721e2e5b8cf0817b5e03d5571782612cc5eca1"
   },
   "graph": {
-    "nodes": 115,
-    "edges": 149
+    "nodes": 118,
+    "edges": 162
   },
   "tests": {
     "passed": 330,
