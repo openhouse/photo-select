@@ -1,19 +1,21 @@
 // Aggregate-only diagnostic. A completion is not proof of a filed decision.
 // The ledger samples concurrency at completion, not continuously. A token
-// read is observable, but the required prefix length is absent from tickets.
+// read alone cannot establish verified reuse. Older tickets lack a threshold.
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { completedIntervals } from '../src/core/completedIntervals.js';
 import { safeId } from '../src/providers/openai-batch.js';
-import { chargeUSD, openAIProfile } from '../src/core/openaiProfiles.js';
+import { chargeUSD, openAIProfile, verifiedRead } from '../src/core/openaiProfiles.js';
 
 export async function measureFlex(level, { minutes=60, now=Date.now() }={}) {
   if (!Number.isSafeInteger(minutes) || minutes<1) throw Error('Invalid minutes');
   const base=path.join(level,'.batch');
   const events=await readFile(path.join(base,'jobs.ndjson'),'utf8');
-  const times=[], durations=[], models=new Set(), ids=new Set(), photos=new Set(), groups=[];
+  const intervals=[], times=[], durations=[], models=new Set(), ids=new Set(), photos=new Set(), groups=[];
   const report={minutes,asOf:new Date(now).toISOString(),malformedRows:0,submitErrors:0,tierMismatches:0,
-    duplicateIds:0,duplicatePhotos:0,ticketGaps:0,unpricedGroups:0,conflictingFiles:0,unfiled:0};
+    duplicateIds:0,duplicatePhotos:0,ticketGaps:0,unpricedGroups:0,conflictingFiles:0};
+  let verifiedReads=0, unknownReads=0;
   let usd=0, samples=0, target=0, active=0, peak=0, input=0, cached=0, positive=0, observed=0;
   for (const line of events.split('\n')) {
     if (!line.trim()) continue;
@@ -45,10 +47,14 @@ export async function measureFlex(level, { minutes=60, now=Date.now() }={}) {
     }
     models.add(t.model);
     times.push(ts);
+    intervals.push([start,end]);
     durations.push((end-start)/1000);
     try { usd+=chargeUSD(t.model,r.usage); } catch { report.unpricedGroups++; }
     if (r.cache_role==='reader') {
       samples++; target+=r.window; active+=r.in_flight; peak=Math.max(peak,r.in_flight);
+      const required=t.required_cached_tokens;
+      if (!Number.isSafeInteger(required) || required<=0 || !r.usage) unknownReads++;
+      else if (verifiedRead(r.usage,required)) verifiedReads++;
       const n=r.usage?.input_tokens, c=r.usage?.input_tokens_details?.cached_tokens;
       if (Number.isSafeInteger(n) && n>0 && Number.isSafeInteger(c) && c>=0 && c<=n) {
         input+=n; cached+=c; observed++; if (c>0) positive++;
@@ -72,28 +78,29 @@ export async function measureFlex(level, { minutes=60, now=Date.now() }={}) {
       else filed.add(entry.name);
     }
   }
-  report.unfiled=photos.size-filed.size-report.conflictingFiles;
+  const missing=photos.size-filed.size-report.conflictingFiles;
   times.sort((a,b)=>a-b);
   durations.sort((a,b)=>a-b);
   let gap=null;
   for (let i=1;i<times.length;i++) gap=Math.max(gap,(times[i]-times[i-1])/1000);
   const priced=times.length-report.unpricedGroups;
-  const issues=report.submitErrors+report.tierMismatches+report.ticketGaps+report.unpricedGroups+
+  const issues=missing+report.submitErrors+report.tierMismatches+report.ticketGaps+report.unpricedGroups+
     report.duplicateIds+report.conflictingFiles+report.duplicatePhotos+report.malformedRows;
-  return {...report,models:[...models],completedGroups:groups.length,completedPhotos:photos.size,
-    completeGroupsFiled:groups.filter(g=>g.every(f=>filed.has(f))).length,
-    filedPhotos:filed.size,filedPerHour:filed.size*60/minutes,
+  return {...report,completedIntervals:completedIntervals(intervals,now-minutes*60000,now),models:[...models],completedGroups:groups.length,completedPhotos:photos.size,
+    placementProxy:{photos:filed.size,perHour:filed.size*60/minutes,missing,
+      completeGroups:groups.filter(g=>g.every(f=>filed.has(f))).length},
     pricedBaseUSD:priced ? usd : null,pricedGroups:priced,
     secondsSinceLast:times.length ? (now-times.at(-1))/1000 : null,maxGapSeconds:gap,
     latencySeconds:{p50:durations[Math.ceil(times.length*.50)-1]??null,p95:durations[Math.ceil(times.length*.95)-1]??null},
     readers:{samples,meanTarget:samples?target/samples:null,meanInFlight:samples?active/samples:null,
+      verifiedReads,unknownReads,failedReads:samples-verifiedReads-unknownReads,
       peakInFlight:peak||null,observedCacheRows:observed,positiveCacheReads:positive,cacheReadShare:input?cached/input:null},
     guidance:issues ? 'Review errors or gaps before tuning.' :
       !samples ? 'Collect reader samples before tuning.' :
-      positive!==samples ? 'Verify cache reuse before tuning.' :
+      verifiedReads!==samples ? 'Verify cache reuse before tuning.' :
       active<target*.8 ? 'Inspect preparation delays and provider pacing before raising the worker limit.' :
       'Compare matched windows, rate limits and cost before changing concurrency.',
-    scope:'Rolling Flex completion window. Filing is current direct folder membership. Costs cover priced tickets only. Reader samples are taken at completion.'};
+    scope:'Only completed tickets contribute intervals. Gaps may include outstanding requests. Rolling Flex completion window. Placement reflects current direct folder membership of these completions. Later moves can lower this proxy for filing throughput. Costs cover priced tickets only. Reader samples are taken at completion.'};
 }
 
 if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

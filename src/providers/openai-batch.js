@@ -714,6 +714,7 @@ export default class OpenAIBatchProvider {
         endpoint: DEFAULT_ENDPOINT,
         service_tier: FLEX_SERVICE_TIER,
         cache_role: cacheRole,
+        ...(this.window ? {required_cached_tokens:item.responsesRequest.requiredCachedTokens} : {}),
         status: response.status,
         submitted_at: submittedAt,
         completed_at: completedAt,

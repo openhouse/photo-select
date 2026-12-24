@@ -983,8 +983,16 @@ async function triageLevel(options) {
         };
         let batchIdx = 0;
         let abortProcessing = false;
-        const nextBatch = () =>
-          !abortProcessing && !(rolling && provider.window.failure) && queue.length ? queue.splice(0, batchSize) : null;
+        // Preserve the provider's order. Shift no pending rows as each worker
+        // claims a group. Keep any retry tail local to this dispatcher.
+        const pending = queue.slice();
+        let cursor = 0;
+        const nextBatch = () => {
+          if (abortProcessing || (rolling && provider.window.failure) || cursor >= pending.length) return null;
+          const group = pending.slice(cursor, cursor + batchSize);
+          cursor += group.length;
+          return group;
+        };
 
         async function workerFn() {
           while (true) {
@@ -1316,7 +1324,7 @@ async function triageLevel(options) {
                   log(`${indent}▶️  Billing pause cleared after successful progress.`);
                 }
                   if (unclassified.length && keep.length + aside.length > 0) {
-                    queue.push(...unclassified);
+                    pending.push(...unclassified);
                   }
                 log(
                   `📂  Moved: ${keep.length} keep → ${keepDir}, ${aside.length} aside → ${asideDir}`
@@ -1329,7 +1337,7 @@ async function triageLevel(options) {
                   filedCount += keep.length+aside.length;
                   if(verbose) log('pipeline: filed='+filedCount+
                     ' filed_per_hour='+Math.round(3600000*filedCount/Math.max(1,Date.now()-levelStart))+
-                    ' queued_groups='+Math.ceil(queue.length/batchSize)+
+                    ' queued_groups='+Math.ceil((pending.length-cursor)/batchSize)+
                     (rolling?' active='+provider.window.active+' target='+provider.window.control.targetConcurrency:''));
 
                   const remainingBatchesNow = Math.ceil(remainingCount / batchSize);
@@ -1341,7 +1349,7 @@ async function triageLevel(options) {
                 }
               } catch (err) {
                 if (rolling) provider.window.stop(err);
-                if (err.code==='PEOPLE_SNAPSHOT_HELD' || err.code==='ARCHIVE_HELD' || rolling || queued || provider.knowledge || provider.preventAutomaticResubmit) { abortProcessing = true; queue.length = 0; if (hosted?.provider === 'xiaomi') provider.requestController?.stop(err); throw err; }
+                if (err.code==='PEOPLE_SNAPSHOT_HELD' || err.code==='ARCHIVE_HELD' || rolling || queued || provider.knowledge || provider.preventAutomaticResubmit) { abortProcessing = true; cursor = pending.length; if (hosted?.provider === 'xiaomi') provider.requestController?.stop(err); throw err; }
                 if (isGatewayError(err)) noteGatewayError();
                 bar.update(4, { stage: "error" });
                 bar.stop();
@@ -1374,7 +1382,7 @@ async function triageLevel(options) {
                 if (isPromptCacheSafetyError(err)) {
                   const alreadyAborting = abortProcessing;
                   abortProcessing = true;
-                  queue.length = 0;
+                  cursor = pending.length;
                   if (!alreadyAborting) {
                     log(`${indent}🛑  Prompt-cache verification failed. Stopping remaining batches to prevent uncached fanout.`);
                   }
@@ -1383,7 +1391,7 @@ async function triageLevel(options) {
                 if (isBillingLimitError(err)) {
                   if (!abortProcessing) {
                     abortProcessing = true;
-                    queue.length = 0;
+                    cursor = pending.length;
                   }
                   throw err;
                 }

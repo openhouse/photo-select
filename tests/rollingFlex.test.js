@@ -407,3 +407,15 @@ it('closeout still allows subsequent keep rounds after original keep files move 
   await providers().assertFlexDrained(level);
   expect(create).toHaveBeenCalledTimes(5);
 });
+
+it('consumes an immutable provider plan through the final partial group without shifting the plan',async()=>{
+  await photos(11);
+  const p=providers(), start=p.startFlex.bind(p);
+  let order;
+  p.startFlex=async opts=>{order=Object.freeze(await start(opts));return order;};
+  await triageDirectory({...options,provider:p,batchSize:2});
+  expect(order.length).toBe(11);
+  const submitted=create.mock.calls.flatMap(([body])=>body.input.at(-1).content.map(row=>row.text));
+  expect(submitted.sort()).toEqual(order.map(file=>path.basename(file)).sort());
+  expect(create).toHaveBeenCalledTimes(6);
+});
