@@ -1,6 +1,9 @@
 import path from 'node:path';
 import {constants} from 'node:fs';
 import {mkdir, open, readFile, readdir, writeFile} from 'node:fs/promises';
+import {isBillingLimitError} from '../core/providerErrors.js';
+import {verifiedRead} from '../core/openaiProfiles.js';
+import {existing} from './openaiQueue.js';
 import {lock} from '../storage/native.js';
 import {sha256} from '../core/knowledgeLive.js';
 
@@ -32,9 +35,41 @@ export async function rememberPriorHold(level, prior) {
 
 const uncertain = () => Error('Uncertain prior request. Cannot verify the complete interrupted Flex group.');
 
-// For a stopped run, a primary claim with no outcome can exclude exactly
+// A reader may already have logged an outcome when decision validation stopped.
+// Bind all independent receipts before isolating the frozen group. A hold
+// never implies that the API did or did not bill the request.
+export const responseModelMatches=(value,model)=>typeof model==='string' &&
+  (value===model || (value?.startsWith(model+'-') && /^-\d{4}-\d{2}-\d{2}$/.test(value.slice(model.length))));
+
+async function outcome(root,row,role,safe,events,hasTicket,hasStatus,labels) {
+  if (!events.length && !hasTicket && !hasStatus) return 'unknown';
+  const [e]=events;
+  if (events.length!==1 || role!=='reader' || e.cache_role!==role ||
+      e.service_tier!=='flex' || e.endpoint!=='/v1/responses' ||
+      row.method!=='POST' || row.url!==e.endpoint) throw uncertain();
+  if (e.event==='submit_error' && e.status===520 && !e.batch_id && !e.usage &&
+      !isBillingLimitError(e) && !e.code && !e.type && !hasTicket && !hasStatus) return '520';
+  if (e.event!=='completed' || e.status!=='completed' || !hasTicket || !hasStatus ||
+      !/^resp_[a-zA-Z0-9_-]+$/.test(e.batch_id)) throw uncertain();
+  const ticket=await existing(path.join(root,'tickets',safe+'.ticket.json'));
+  const status=await existing(path.join(root,'status',safe+'.status.json'));
+  const result=await existing(path.join(root,'results',e.batch_id+'.jsonl'));
+  const raw=result?.response?.body;
+  if (ticket?.custom_id!==row.custom_id || ticket.batch_id!==e.batch_id ||
+      ticket.cache_role!==role || ticket.model!==row.body.model || ticket.endpoint!==e.endpoint ||
+      ticket.status!==e.status || ticket.service_tier!=='flex' ||
+      !Array.isArray(ticket.used_images) || sha256(ticket.used_images)!==sha256(labels) ||
+      !Number.isSafeInteger(ticket.required_cached_tokens) || ticket.required_cached_tokens<1 ||
+      !verifiedRead(e.usage,ticket.required_cached_tokens) || result?.custom_id!==row.custom_id ||
+      result.response?.status_code!==200 || [status,raw].some(r=>r?.id!==e.batch_id ||
+        r.status!==e.status || r.service_tier!=='flex' || !r.usage || sha256(r.usage)!==sha256(e.usage)) ||
+      !responseModelMatches(raw.model,ticket.model)) throw uncertain();
+  return raw;
+}
+
+// For a stopped run, a primary claim with no verified decision can exclude exactly
 // one complete frozen group. It never earns a receipt or a retry.
-export async function interruptedGroups(root, order, active, pending, tickets, prior, safeId) {
+export async function interruptedGroups(root, order, active, pending, tickets, prior, safeId, reviews) {
   const isolated = new Set();
   if (!pending.size) return isolated;
   if (!order?.flex || !Array.isArray(order.queue) || order.orderHash!==sha256(order.queue) ||
@@ -47,7 +82,7 @@ export async function interruptedGroups(root, order, active, pending, tickets, p
     const {digest,role,...other}=pending.get(claim) || {};
     if (!['seed','probe','reader'].includes(role) || !/^[a-f0-9]{64}$/.test(digest) || Object.keys(other).length ||
         !group.every(f=>active.has(path.basename(f))) || groups.has(digest)) throw uncertain();
-    groups.set(digest,group);
+    groups.set(digest,{group,role});
   }
   if (groups.size!==pending.size) throw uncertain();
 
@@ -60,22 +95,36 @@ export async function interruptedGroups(root, order, active, pending, tickets, p
     if (e.code!=='ENOENT') throw e;
     return '';
   });
-  const recorded=new Set(ledger.split('\n').filter(Boolean).map(line=>JSON.parse(line).custom_id));
+  const recorded=new Map();
+  for (const line of ledger.split('\n').filter(Boolean)) {
+    const event=JSON.parse(line);
+    if (!recorded.has(event.custom_id)) recorded.set(event.custom_id,[]);
+    recorded.get(event.custom_id).push(event);
+  }
+  // Avoid scanning gigabytes of previously completed image bodies. Only
+  // a missing ticket or a still-active full group can be in this repair.
+  const candidates=new Set([...groups.values()].map(({group})=>sha256(group.map(f=>path.basename(f)))));
   for (const file of await readdir(inputs)) {
-    if (!file.startsWith('ps_') || !file.endsWith('.jsonl') ||
-        tickets.has(file.slice(0,-6)+'.ticket.json') || prior?.orphans.some(o=>o.file===file)) continue;
+    if (!file.startsWith('ps_') || !file.endsWith('.jsonl') || prior?.orphans.some(o=>o.file===file)) continue;
+    const safe=file.slice(0,-6), name=safe+'.ticket.json', hasTicket=tickets.has(name);
+    if (hasTicket) {
+      const ticket=await existing(path.join(root,'tickets',name));
+      if (!Array.isArray(ticket?.used_images) || !candidates.has(sha256(ticket.used_images))) continue;
+    }
     const row=JSON.parse(await readFile(path.join(inputs,file),'utf8'));
     const digest=sha256([row.custom_id,row.body]);
-    const group=groups.get(digest);
-    if (!group) continue;
+    if (!groups.has(digest)) continue;
+    const {group,role}=groups.get(digest);
     const user=row.body?.input?.at(-1);
     if (row.body?.service_tier!=='flex' || user?.role!=='user' || !Array.isArray(user.content) ||
-        !row.custom_id?.startsWith('ps:') || safeId(row.custom_id)+'.jsonl'!==file ||
-        recorded.has(row.custom_id) || statuses.has(safeId(row.custom_id)+'.status.json')) throw uncertain();
+        !row.custom_id?.startsWith('ps:') || safeId(row.custom_id)!==safe) throw uncertain();
     const labels=user.content.filter(c=>c.type==='input_text' && c.text?.startsWith('{'))
       .map(c=>JSON.parse(c.text).filename);
     if (labels.length!==group.length || user.content.filter(c=>c.type==='input_image').length!==group.length ||
         group.some((f,i)=>path.basename(f)!==labels[i] || isolated.has(f))) throw uncertain();
+    const result=await outcome(root,row,role,safe,recorded.get(row.custom_id)||[],hasTicket,
+      statuses.has(safe+'.status.json'),labels);
+    reviews?.set(row.custom_id,{result,labels,model:row.body.model,effort:row.body.reasoning?.effort,digest});
     for (const f of group) isolated.add(f);
     groups.delete(digest);
   }

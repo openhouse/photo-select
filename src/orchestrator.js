@@ -982,6 +982,7 @@ async function triageLevel(options) {
           else multibar.log(text);
         };
         let batchIdx = 0;
+        let heldByReaders = 0;
         let abortProcessing = false;
         // Preserve the provider's order. Shift no pending rows as each worker
         // claims a group. Keep any retry tail local to this dispatcher.
@@ -1348,6 +1349,14 @@ async function triageLevel(options) {
                   );
                 }
               } catch (err) {
+                if (rolling && provider.window.isReaderHold?.(err)) {
+                  heldByReaders += batch.length;
+                  bar.update(4, { stage: "held" });
+                  bar.stop();
+                  multibar.remove(bar);
+                  log(`${indent}⚠️  Batch ${idx} held (${err.message}). Leaving ${batch.length} photos in place without retry.`);
+                  return;
+                }
                 if (rolling) provider.window.stop(err);
                 if (err.code==='PEOPLE_SNAPSHOT_HELD' || err.code==='ARCHIVE_HELD' || rolling || queued || provider.knowledge || provider.preventAutomaticResubmit) { abortProcessing = true; cursor = pending.length; if (hosted?.provider === 'xiaomi') provider.requestController?.stop(err); throw err; }
                 if (isGatewayError(err)) noteGatewayError();
@@ -1421,6 +1430,7 @@ async function triageLevel(options) {
             remainingBatches: pause.remainingBatches,
           });
         }
+        if (heldByReaders) stopForHolds(heldCount + heldByReaders);
       } finally {
         if (rolling) options.onFlexWindow?.(undefined);
         multibar.stop();

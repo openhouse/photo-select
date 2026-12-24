@@ -4,9 +4,12 @@ import {readFile, writeFile, readdir, unlink} from 'node:fs/promises';
 import {sha256} from '../core/knowledgeLive.js';
 import {verifiedRead} from '../core/openaiProfiles.js';
 import {existing, replace, verifyDecisions} from './openaiQueue.js';
-import {isBillingLimitError} from '../core/providerErrors.js';
+import {isBillingLimitError, providerErrorSummary} from '../core/providerErrors.js';
 
 const held = reason => Error('Reconcile Flex work before continuing. ' + reason);
+// Only an attempted primary reader can issue this signal. Neither a status
+// code from preparation nor a failure replaying old evidence qualifies.
+class ReaderHold extends Error {}
 
 // One dispatcher per level. Only its pump can admit a request. Jobs may finish
 // in any order, and a newly available worker can join the same warm window.
@@ -14,6 +17,7 @@ export class FlexWindow {
   waiting = [];
   active = 0;
   role = 'seed';
+  consecutiveHolds = 0;
 
   constructor(controller) { this.control = controller; }
 
@@ -29,7 +33,11 @@ export class FlexWindow {
     this.stop(Object.assign(Error('Paused. Rerun the same command to resume.'),{code:'FLEX_PAUSED'}));
   }
 
+  isReaderHold(error) { return error instanceof ReaderHold; }
+
   stop(error) {
+    // submit also calls stop when propagating the rejection to its worker.
+    if (this.isReaderHold(error)) return;
     this.failure ??= error;
     for (const job of this.waiting.splice(0)) job.reject(this.failure);
   }
@@ -62,13 +70,20 @@ export class FlexWindow {
   async execute(job, role, start) {
     try {
       const handle = await job.send(role);
+      if (role==='reader') this.consecutiveHolds = 0;
       this.last = Math.max(this.last, start);
       this.role = role === 'seed' ? 'probe' : 'reader';
       this.control.observe({...handle.adaptiveObservation, cacheHit:role==='seed'?undefined:true});
       job.resolve(handle);
     } catch (error) {
-      this.control.observe({error,...error.adaptiveObservation});
-      this.stop(error);
+      const isolated = this.isReaderHold(error);
+      const cause = isolated ? error.cause : error;
+      this.control.observe({error:cause,...cause.adaptiveObservation});
+      if (!isolated) this.stop(error);
+      else if (++this.consecutiveHolds >= 3) {
+        this.stop(Object.assign(held('Three consecutive Flex readers held. Stopping new requests.'),
+          {code:'FLEX_READER_FAILURES',cause}));
+      }
       job.reject(error);
     } finally {
       this.active--;
@@ -107,21 +122,49 @@ export async function readPriorHold(level, file, digest) {
         closed.order!==sha256(await existing(path.join(root,'queued-order-v1.json'))) ||
         closed.packet!==sha256(await existing(path.join(root,'flex-review-v1.json'))))
       throw held('Changed settlement evidence.');
-    // Later rounds may have moved a keeper again. Check its immutable move
-    // receipt here instead of assuming the photo is still in the first folder.
-    for (let i=0;i<closed.moves.length;i+=16) {
-      await Promise.all(closed.moves.slice(i,i+16).map(async ([n,vote,id,hash])=>{
-        if (!['keep','aside'].includes(vote) || path.basename(n)!==n) throw held('Invalid settled path.');
-        const key=sha256(n),dir=path.dirname(level);
-        const receipt=await existing(path.join(dir,'_'+vote,'.photo-materialization',key.slice(0,2),key+'.json'));
-        const move=receipt?.current;
-        if (receipt?.name!==n || receipt.pending || move?.outcome!=='moved' || move.operationId!==id ||
-            move.sha256!==hash || move.role!=='_'+vote || move.sourcePath!==path.join(dir,n))
-          throw held('Changed settlement move receipt.');
-      }));
-    }
+    await verifyFiled(level,closed);
   }
   return {text,digest,closed,names:new Set(closed?[]:plan.hold),orphans:plan.orphans};
+}
+
+async function verifyFiled(level,closed) {
+  // Later rounds may have moved a keeper again. Check its immutable move
+  // receipt here instead of assuming the photo is still in the first folder.
+  for (let i=0;i<closed.moves.length;i+=16) {
+    await Promise.all(closed.moves.slice(i,i+16).map(async ([n,vote,id,hash])=>{
+      if (!['keep','aside'].includes(vote) || path.basename(n)!==n) throw held('Invalid settled path.');
+      const key=sha256(n),dir=path.dirname(level);
+      const receipt=await existing(path.join(dir,'_'+vote,'.photo-materialization',key.slice(0,2),key+'.json'));
+      const move=receipt?.current;
+      if (receipt?.name!==n || receipt.pending || move?.outcome!=='moved' || move.operationId!==id ||
+          move.sha256!==hash || move.role!=='_'+vote || move.sourcePath!==path.join(dir,n))
+        throw held('Changed settlement move receipt.');
+    }));
+  }
+}
+
+// Each later review has its own digest-named journal and seal. The original
+// migration record remains immutable, even after subsequent interruptions.
+export async function additionalSettlements(level,order,prior,resume) {
+  const root=path.join(level,'.batch');
+  const found=[];
+  const entries=new Set(await namesIn(root));
+  for (const file of entries) {
+    if (file.startsWith('flex-review-v2-') && file.endsWith('.json') &&
+        file!=='flex-review-v2-'+resume+'.json' && !entries.has(file.replace('review','settled')))
+      throw held('Unfinished review. Resume the matching packet first.');
+    if (!file.startsWith('flex-settled-v2-') || !file.endsWith('.json')) continue;
+    const sealed=await existing(path.join(root,file));
+    const closed=sealed?.record;
+    if (!order?.flex || closed?.version!==2 || !/^[0-9a-f]{64}$/.test(closed.packet) ||
+        file!=='flex-settled-v2-'+closed.packet+'.json' || sealed.digest!==sha256(closed) ||
+        closed.order!==sha256(order) || closed.prior!==(prior?.digest??null) ||
+        closed.packet!==sha256(await existing(path.join(root,'flex-review-v2-'+closed.packet+'.json'))))
+      throw held('Changed additional settlement.');
+    await verifyFiled(level,closed);
+    found.push(closed);
+  }
+  return found;
 }
 
 function heldInput(prior, file, line, row, active) {
@@ -136,7 +179,7 @@ function heldInput(prior, file, line, row, active) {
     labels.every(n=>typeof n==='string' && path.basename(n)===n && !active.has(n));
 }
 
-export async function checkHistory(level, files, order, prior, safeId) {
+export async function checkHistory(level, files, order, prior, safeId, reviews, resume) {
   const resuming=Boolean(order?.flex), pending=new Map();
   const root = path.join(level,'.batch');
   const active = new Set(files.map(f=>path.basename(f)));
@@ -155,9 +198,11 @@ export async function checkHistory(level, files, order, prior, safeId) {
         ticket.used_images.some(f=>typeof f!=='string' || !f || active.has(path.basename(f))))
       throw held('Unresolved prior ticket in this level.');
   }
-  if (prior?.closed) {
-    if (prior.closed.moves.some(([n])=>active.has(n))) throw held('Settled photo returned.');
-    for (const [name,digest] of prior.closed.claims) {
+  const closedRecords=await additionalSettlements(level,order,prior,resume);
+  if (prior?.closed) closedRecords.push(prior.closed);
+  for (const closed of closedRecords) {
+    if (closed.moves.some(([n])=>active.has(n))) throw held('Settled photo returned.');
+    for (const [name,digest] of closed.claims) {
       if (!pending.has(name) || sha256(pending.get(name))!==digest) throw held('Changed settled claim.');
       pending.delete(name);
     }
@@ -170,7 +215,7 @@ export async function checkHistory(level, files, order, prior, safeId) {
         throw held('Changed prior hold input.');
     }
   }
-  if (resuming) return interruptedGroups(root,order,active,pending,tickets,prior,safeId);
+  if (resuming) return interruptedGroups(root,order,active,pending,tickets,prior,safeId,reviews);
   for (const name of await namesIn(path.join(root,'inputs'))) {
     if (!name.endsWith('.jsonl') || tickets.has(name.replace(/\.jsonl$/,'.ticket.json'))) continue;
     const input = await readFile(path.join(root,'inputs',name),'utf8');
@@ -229,10 +274,15 @@ async function attempt(window, item, send, ledger, extract) {
   if (ticket!==undefined) throw held('Missing claim for an existing ticket.');
   return window.add(key,async role=>{
     await writeFile(claim,JSON.stringify({digest,role}),{flag:'wx',mode:0o600});
+    const primaryReader = role==='reader' && !item.repair;
     let handle;
     try { handle = await send(role); }
     catch (error) {
       if (error.code==='FLEX_UNSENT') { await unlink(claim); throw error.cause; }
+      if (primaryReader && error.status===520 && !isBillingLimitError(error)) {
+        const {code,type} = providerErrorSummary(error);
+        if (!code && !type) throw new ReaderHold('HTTP 520, delivery unknown',{cause:error});
+      }
       if (error.status===429 && (isBillingLimitError(error) || error.code==='rate_limit_exceeded')) {
         await unlink(claim);
       }
@@ -241,11 +291,22 @@ async function attempt(window, item, send, ledger, extract) {
     if (!verifiedRead(handle.completedResult.usage,requiredCachedTokens,role==='seed')) {
       throw Object.assign(held('Cache verification failed.'),{code:'PROMPT_CACHE_'+role.toUpperCase()+'_MISS'});
     }
-    // A non-repairable decision failure must hold the window before it refills.
-    try { verifyDecisions(handle,false); }
-    catch (error) { if (!(error instanceof SyntaxError)) throw error; }
     const id = handle.batchId;
     const line = await readFile(path.join(dirs.results,id+'.jsonl'),'utf8');
+    try { verifyDecisions(handle,false); }
+    catch (error) {
+      if (primaryReader && error.code==='INVALID_DECISIONS') {
+        const {custom_id,response} = JSON.parse(line);
+        const result = response?.body;
+        if (custom_id!==customId || response?.status_code!==200 || result?.id!==id ||
+            result.service_tier!=='flex' || sha256(result.usage)!==sha256(handle.completedResult.usage) ||
+            extract(result,{customId}).text!==handle.completedResult.raw) throw held('Unverified reader result.');
+        // Leave the exclusive claim pending. The saved reply is evidence
+        // for reconciliation, never a successful decision or a retry.
+        throw new ReaderHold('invalid file decisions',{cause:error});
+      }
+      if (!(error instanceof SyntaxError)) throw error;
+    }
     await replace(claim,{digest,role,id,result:sha256(line)});
     return handle;
   });
