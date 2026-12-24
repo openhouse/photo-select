@@ -66,3 +66,10 @@ the [operator skill](../skills/verify-openai-batch/SKILL.md).
 The [offline eval](../tests/openaiUpgrade.test.js) and
 [launcher rehearsal](../tests/openaiLauncher.test.js) exercise software behavior.
 An editor still needs to judge what the model noticed in the photographs.
+
+## Rolling Flex
+
+[RFC 0021](../docs/rfcs/0021-rolling-flex.md) lets verified readers refill
+individual slots. Compare delivered decisions per hour with provider completion
+times. A cache hit alone cannot establish throughput. Check the
+[recovery rules](../docs/specs/openai-model-upgrade.md#rolling-flex) before resuming.

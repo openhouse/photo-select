@@ -9,7 +9,7 @@ import { listImages, pickRandom, moveFiles } from "./imageSelector.js";
 import { parseReply, getPeople, prefetchPeople } from "./chatClient.js";
 import { buildPrompt } from "./templates.js";
 import FieldNotesWriter from "./fieldNotesWriter.js";
-import { MultiBar, Presets } from "cli-progress";
+import { terminalProgress } from "./terminalProgress.js";
 import { sanitizePeople } from "./lib/people.js";
 import { finalizeCurators } from "./core/finalizeCurators.js";
 import { evaluateLevelOutcome } from "./core/evaluateLevelOutcome.js";
@@ -329,6 +329,7 @@ export async function findShallowestLevelWithEligibleImages(rootDir, options = {
       console.log(`${"  ".repeat(depth)}📊  level ${level}: ${state.eligibleImages.length} eligible image(s), ${state.needsReviewImages.length} NEEDS_REVIEW held`);
       return { dir: current, depth, level, state };
     }
+    await options.provider?.assertFlexDrained?.(path.join(current,'_level-'+String(level).padStart(3,'0')));
     if (state.needsReviewImages.length > 0) {
       console.warn(`${"  ".repeat(depth)}⚠️  level ${level}: 0 eligible image(s), ${state.needsReviewImages.length} held for NEEDS_REVIEW in ${current}`);
       if (!allowDescendWithNeedsReview) {
@@ -562,6 +563,19 @@ export async function resolveResumeLevel(startDir) {
 * @param {number} [options.depth=0]         Internal recursion depth (for logging)
 */
 export async function triageDirectory(options) {
+  if (options.recurse===false && options.provider?.withLevelLock) {
+    const level=path.join(options.dir, '_level-'+String((options.depth ?? 0)+1).padStart(3,'0'));
+    return options.provider.withLevelLock(level,options.model,()=>triageLevel(options));
+  }
+  return triageLevel(options);
+}
+
+function stopForHolds(count) {
+  throw Object.assign(Error(count+' photos held for prior requests. Reconcile before continuing.'),
+    {code:'FLEX_HELD',blockedCount:count});
+}
+
+async function triageLevel(options) {
   let {
     dir,
     promptPath,
@@ -597,6 +611,12 @@ export async function triageDirectory(options) {
     provider = new m.default();
   }
   const queued = provider.queuedBatch?.(model);
+  const holdFile = process.env.PHOTO_SELECT_PRIOR_HOLD;
+  const holdDigest = process.env.PHOTO_SELECT_PRIOR_HOLD_SHA256;
+  if ((holdFile || holdDigest) && (!holdFile || !holdDigest || !provider.readPriorHold || queued ||
+      recurse || depth || _cascadeLevel || fieldNotes || retryNeedsReview || forceRebuild || !update)) {
+    throw Error("Prior hold requires single-level Flex with --no-recurse, normal archive checks and no review retries.");
+  }
   const hosted = provider.hostedCuration || (provider.name === 'deepinfra' ? {
     provider: 'deepinfra', maxImages: DEEPINFRA_MAX_IMAGES, credentialEnv: 'DEEPINFRA_API_KEY', label: 'DeepInfra',
   } : null);
@@ -697,6 +717,9 @@ export async function triageDirectory(options) {
 
   // Archive original images at this level
   const levelDir = path.join(dir, `_level-${String(depth + 1).padStart(3, '0')}`);
+  const priorHold = await provider.readPriorHold?.(levelDir,holdFile,holdDigest);
+  if (priorHold && (queued || retryNeedsReview || fieldNotes || !update || forceRebuild))
+    throw Error('Prior hold requires the original Flex run without review retries or rebuild.');
   const billingPausePath = path.join(levelDir, ".batch", "billing-pause.json");
   const billingLedgerPath = path.join(levelDir, ".batch", "jobs.ndjson");
   const appendBillingLedger = async (entry) => {
@@ -800,6 +823,14 @@ export async function triageDirectory(options) {
       heldCount: retryableHeldImages.length,
     });
     let images = activeImages;
+    if (priorHold?.names.size) {
+      const present = new Set(state.allImages.map(f=>path.basename(f)));
+      if ([...priorHold.names].some(n=>!present.has(n))) throw Error('Missing prior hold image.');
+      images = images.filter(f=>!priorHold.names.has(path.basename(f)));
+      const message = priorHold.names.size + " photos held for prior requests";
+      if (!images.length) stopForHolds(priorHold.names.size);
+      console.warn(message + ". Only unclaimed images will be processed.");
+    }
     if (retryPlan.shouldRetry) {
       needsReviewRetriesUsed = retryPlan.retriesUsed;
       await writeNeedsReviewRetryState(needsReviewRetryStatePath, {
@@ -842,9 +873,17 @@ export async function triageDirectory(options) {
       break;
     }
 
+    const preflight = !queued && await provider.preflightFlex?.({levelDir,queue:images,model,contextPath,fieldNotes,retryNeedsReview,priorHold});
+    const interrupted=preflight?.interrupted;
+    const staged=interrupted?.size ? images.filter(f=>!interrupted.has(f)) : images;
+    const heldCount=(priorHold?.names.size || 0)+(interrupted?.size || 0);
+    if (interrupted?.size) {
+      console.warn(interrupted.size+' photos in interrupted Flex groups. Leaving those groups in place.');
+      if (!staged.length) stopForHolds(heldCount);
+    }
     const archiveResult = await ensureArchiveLevel({
       levelDir,
-      files: images,
+      files: staged,
       update,
       forceRebuild,
       stageConcurrency,
@@ -860,7 +899,7 @@ export async function triageDirectory(options) {
     }
 
     const peopleStart = Date.now();
-    const peopleResult = provider.knowledge && !provider.supportsPeopleMetadata ? { mode: "disabled" } : await prefetchPeople(images, {
+    const peopleResult = provider.knowledge && !provider.supportsPeopleMetadata ? { mode: "disabled" } : await prefetchPeople(staged, {
       force: refreshPeopleIndex,
     });
     if (verbose && peopleResult.mode === "bulk") {
@@ -873,9 +912,15 @@ export async function triageDirectory(options) {
       );
     }
 
-    console.log(`${indent}📊  ${images.length} unclassified image(s) found`);
+    console.log(`${indent}📊  ${staged.length} unclassified image(s) found`);
     let queue = pickRandom(images, images.length);
     if (queued) queue = await provider.resumeOrder(levelDir, queue, batchSize);
+    const rolling = !queued && await provider.startFlex?.({levelDir,queue,batchSize,model,workers,
+      contextPath,promptPath,curators,reasoningEffort,verbosity,fieldNotes,retryNeedsReview,priorHold});
+    if (heldCount && (!rolling || rolling.length!==staged.length || rolling.some(f=>interrupted?.has(f))))
+      throw Error('Prior hold or interrupted groups changed before submission.');
+    if (rolling) queue = rolling;
+    let remainingCount = queue.length;
     let hostedPlanKey;
     let hostedPlanBinding;
     if (provider.journal?.workflowSnapshot) {
@@ -909,14 +954,8 @@ export async function triageDirectory(options) {
       `${indent}⏳  Processing ${queue.length} image(s) with ${dynamicWorkers} worker(s)…`
     );
 
-    const multibar = new MultiBar(
-        {
-          clearOnComplete: false,
-          hideCursor: true,
-          format: `${indent}{prefix} |{bar}| {stage}`,
-        },
-        Presets.shades_classic
-      );
+    const multibar = terminalProgress({workers:dynamicWorkers,indent});
+    if (rolling) options.onFlexWindow?.(provider.window);
       try {
         const stageMap = { encoding: 1, request: 2, waiting: 3, stream: 3, done: 4 };
         const getBar = (idx) =>
@@ -924,13 +963,13 @@ export async function triageDirectory(options) {
         const log = (msg) => {
           if (hosted?.provider === 'anthropic') return;
           const text = String(msg).endsWith("\n") ? String(msg) : `${String(msg)}\n`;
-          multibar.log(text);
           if (process.env.NODE_ENV === "test") console.log(text.trimEnd());
+          else multibar.log(text);
         };
         let batchIdx = 0;
         let abortProcessing = false;
         const nextBatch = () =>
-          !abortProcessing && queue.length ? queue.splice(0, batchSize) : null;
+          !abortProcessing && !(rolling && provider.window.failure) && queue.length ? queue.splice(0, batchSize) : null;
 
         async function workerFn() {
           while (true) {
@@ -940,6 +979,7 @@ export async function triageDirectory(options) {
             const bar = getBar(idx);
             await batchStore.run({ batch: idx }, async () => {
               try {
+                await archiveResult.verifyGroup?.(batch);
                 const batchStart = Date.now();
                 const maxStreak =
                   batch.length <= SMALL ? MAX_SMALL : MAX_LARGE;
@@ -1058,7 +1098,7 @@ export async function triageDirectory(options) {
                   const first = await buildPrompt(promptPath, {
                     curators: finalCurators,
                     contextPath,
-                    contextText: queued ? provider.contextText : provider.preservePrompt ? provider.brief : freezeInputs ? frozenInputs.contextText : undefined,
+                    contextText: queued || rolling ? provider.contextText : provider.preservePrompt ? provider.brief : freezeInputs ? frozenInputs.contextText : undefined,
                     images: batch,
                     hasFieldNotes: hosted && fieldNotes,
                     fieldNotes: fieldNotesText,
@@ -1104,7 +1144,7 @@ export async function triageDirectory(options) {
                   meta
                 ));
                 if (keep.length + aside.length === 0) {
-                  if (provider.preventAutomaticResubmit) {
+                  if (rolling || provider.preventAutomaticResubmit) {
                     throw Object.assign(new Error('Hosted response has no valid file decisions; receipt held without another submission.'), { code: 'INVALID_DECISIONS' });
                   }
                   attempts++;
@@ -1168,7 +1208,7 @@ export async function triageDirectory(options) {
                   keep,
                   aside,
                   batch,
-                  requireComplete: queued || Boolean(firstResult?.json),
+                  requireComplete: queued || Boolean(rolling) || Boolean(firstResult?.json),
                 });
                 if (hosted && fieldNotes) {
                   const triageJson = firstResult.json || extractJsonBlock(reply);
@@ -1268,8 +1308,8 @@ export async function triageDirectory(options) {
                 if (keep.length + aside.length > 0) {
                   completedBatches++;
                   const elapsedSec = (Date.now() - levelStart) / 1000;
-                  const remainingNow = (await listLevelState(dir, { retryNeedsReview: false })).eligibleImages.length;
-                  const remainingBatchesNow = Math.ceil(remainingNow / batchSize);
+                  remainingCount -= keep.length + aside.length;
+                  const remainingBatchesNow = Math.ceil(remainingCount / batchSize);
                   const tps = completedBatches / elapsedSec;
                   const etaSec = tps > 0 ? Math.ceil(remainingBatchesNow / tps) : Infinity;
                   log(
@@ -1277,7 +1317,8 @@ export async function triageDirectory(options) {
                   );
                 }
               } catch (err) {
-                if (queued || provider.knowledge || provider.preventAutomaticResubmit) { abortProcessing = true; queue.length = 0; if (hosted?.provider === 'xiaomi') provider.requestController?.stop(err); throw err; }
+                if (rolling) provider.window.stop(err);
+                if (err.code==='ARCHIVE_HELD' || rolling || queued || provider.knowledge || provider.preventAutomaticResubmit) { abortProcessing = true; queue.length = 0; if (hosted?.provider === 'xiaomi') provider.requestController?.stop(err); throw err; }
                 if (isGatewayError(err)) noteGatewayError();
                 bar.update(4, { stage: "error" });
                 bar.stop();
@@ -1333,7 +1374,9 @@ export async function triageDirectory(options) {
           () => workerFn()
         );
         const outcomes = await Promise.allSettled(pool);
-        const failure = (hosted?.provider === 'xiaomi' && outcomes.find(outcome => outcome.status === 'rejected' && (outcome.reason?.code === 'BILLING_LIMIT' || isBillingLimitError(outcome.reason)))) || outcomes.find((outcome) => outcome.status === "rejected");
+        const failure = (hosted?.provider === 'xiaomi' && outcomes.find(outcome => outcome.status === 'rejected' && (outcome.reason?.code === 'BILLING_LIMIT' || isBillingLimitError(outcome.reason)))) ||
+          outcomes.find(o=>o.status==='rejected' && o.reason?.code!=='FLEX_PAUSED');
+        if (!failure && rolling && provider.window.failure) throw provider.window.failure;
         if (failure) {
           if (failure.reason?.code !== "BILLING_LIMIT" && !isBillingLimitError(failure.reason)) throw failure.reason;
           const pause = await writeBillingPause(failure.reason);
@@ -1348,12 +1391,15 @@ export async function triageDirectory(options) {
           });
         }
       } finally {
+        if (rolling) options.onFlexWindow?.(undefined);
         multibar.stop();
       }
       const nextState = await listLevelState(dir, { retryNeedsReview: false });
       const remaining = nextState.eligibleImages.filter(
-        (file) => !retrySuppressedNames.has(path.basename(file))
+        (file) => !retrySuppressedNames.has(path.basename(file)) &&
+          !priorHold?.names.has(path.basename(file)) && !interrupted?.has(file)
       ).length;
+      if (!remaining && heldCount) stopForHolds(heldCount);
       const remainingBatches = Math.ceil(remaining / batchSize);
       console.log(`${indent}🔎  level drain check: level=${depth + 1} source=${dir} eligible=${remaining}`);
       if (remaining > 0) console.log(`${indent}🔁  level still has eligible files; repeating level=${depth + 1}`);

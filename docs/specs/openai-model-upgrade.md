@@ -84,3 +84,46 @@ bounds requests in flight and provides no absolute spending guarantee.
    context, identify unsupported claims and assess useful disagreement. Revise
    criteria on calibration cases. Score held-out groups separately. Do not require
    identical selections. No editorial result has been measured for this release.
+
+## Rolling Flex
+
+[RFC 0021](../rfcs/0021-rolling-flex.md) applies to ordinary local runs with a reviewed Flex model, cacheable context, at least three workers and at least three initial groups. Within that level even single replacements stay on Flex. Notebook runs, explicit review retries, capped planning, study and queued providers retain their separate routes.
+
+- Serialize a seed and probe. Scope reuse to level, model, prefix key, schema, verbosity, effort and cache options. Recheck after 30 minutes without fresh evidence. Verify the same 95% minimum on every read.
+- Grow within the worker ceiling. Respect reported token and request headroom. On failed proof or transport failure, hold new work and preserve independently verified siblings. Disable SDK retries. Give malformed JSON one separately claimed repair.
+- Freeze the randomized order. Require exact request and result digests for replay. Hold split groups, changed inputs, unresolved older tickets, uncertain submissions and duplicate result IDs. A recovered receipt cannot warm the queue.
+- Run `npm run evals:openai-upgrade` offline. Block one reader and require both file movement and new admissions before releasing it.
+- On restart acquire the level writer lock. Read the saved order and any exact
+  prior-hold-v1.json from the level's .batch directory. The original Flex
+  binding still includes the digest of that file. Keep the original queue.
+- An interrupted seed, probe or reader with a matching claim, exact request body and full
+  ordered group, without a ticket, status or ledger outcome, can remain in
+  place while other groups resume. Never retry it automatically. Interrupted repairs
+  and unverifiable interruptions still stop the run. Require fresh cache
+  proof for new calls and keep the existing archive checks for every admission.
+- On reaching only held photos, pause with exit 75 before descent. A second
+  writer exits 75 without admitting work. A hold does not count as a decision.
+
+- During rolling Flex, the first Ctrl+C stops admissions and lets active work
+  save before exit 130. A second Ctrl+C forces exit. Preserve genuine errors.
+- Terminal progress must fit the current dimensions. Collapse to a single
+  summary when all workers cannot fit. Resize without changing concurrency.
+  Keep redirected output free of progress frames and write each log once.
+
+### Reconcile held work before resuming
+
+A stopped rolling Flex level with a bound prior hold may accept one reviewed,
+digest-pinned recovery packet. Use `scripts/settle-flex.mjs` offline. Every
+interrupted claim must still match its complete frozen group and wire input.
+The packet must cover the union of prior and interrupted names exactly once.
+Keep original effort and response IDs, preserve full minutes and decisions
+in the private review, and project only the selected decisions into filing.
+A conflict requires an explicit resolution outside the filing operation.
+
+Verify every registered archive and working image, refuse a competing writer,
+and write the review before the first move. Replaying a partially filed
+packet uses the original move receipts. Publish the completion record last.
+Preserve the original requests, claims, hold and queue binding. Only the
+exact settled claims can be excluded from later checks. A new interruption
+remains a separate hold. Before descending, verify the record and its move
+receipts even if the next level has already moved the keepers.

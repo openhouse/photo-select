@@ -3,6 +3,7 @@
   "rootId": "photo-select-wiki",
   "registry": "authored-local-adaptation",
   "nodes": [
+    {"id":"photo-select-rfc-0021","kind":"research-inquiry","status":"draft","path":"docs/rfcs/0021-rolling-flex.md","visibility":"public-safe","sensitivity":"low"},
     {"id":"source.people-snapshot-interop","kind":"source","status":"maintained","url":"https://github.com/openhouse/photo-select/blob/feature/open-weights/evals/check-people-interoperability.mjs","visibility":"public-safe","sensitivity":"low","title":"Exercise both checkouts on the same synthetic records."},
     {"id":"photo-select-rfc-0022","kind":"research-inquiry","status":"draft","path":"docs/rfcs/0022-selection-people-snapshot.md","visibility":"public-safe","sensitivity":"low"},
     {"id":"photo-select-people-snapshot","kind":"method","status":"draft","path":"wiki/people-snapshot.md","visibility":"public-safe","sensitivity":"low"},
@@ -80,6 +81,8 @@
     {"id":"source.apfs-integration-inventory","kind":"source","status":"maintained","url":"https://github.com/openhouse/photo-select/blob/feature/open-weights/tests/integratedSelection.test.js","title":"Integration inventories and preservation of historical access dates","visibility":"public-safe","sensitivity":"low"}
   ],
   "edges": [
+    {"from":"photo-select-rfc-0021","type":"uses_method","to":"photo-select-openai-batch","layer":"semantic","href":"../../wiki/openai-batch.md","context":"Check cache and recovery evidence."},
+    {"from":"photo-select-openai-batch","type":"related_to","to":"photo-select-rfc-0021","layer":"semantic","href":"../docs/rfcs/0021-rolling-flex.md","context":"Inspect rolling Flex admission and recovery."},
     {"from":"photo-select-people-snapshot","type":"uses_source","to":"source.people-snapshot-interop","layer":"evidence","href":"https://github.com/openhouse/photo-select/blob/feature/open-weights/evals/check-people-interoperability.mjs","context":"Exercise both checkouts on the same synthetic records."},
     {"from":"photo-select-wiki","type":"uses_method","to":"photo-select-people-snapshot","layer":"semantic","href":"people-snapshot.md","context":"Trace an export to the group roster."},
     {"from":"photo-select-people-snapshot","type":"related_to","to":"photo-select-rfc-0022","layer":"semantic","href":"../docs/rfcs/0022-selection-people-snapshot.md","context":"Review the proposed selection snapshot."},

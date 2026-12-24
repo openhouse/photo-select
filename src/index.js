@@ -310,8 +310,15 @@ if (adaptiveWorkers) {
   console.log(`⚙️  adaptive=on range=${adaptiveMinWorkers}..${workers}`);
 }
 
-let shuttingDown = false;
+let shuttingDown = false, activeFlex;
 async function handleSignal(sig) {
+  if (sig==='SIGINT' && activeFlex && !privateEnabled) {
+    if (shuttingDown) process.exit(130);
+    shuttingDown = true;
+    activeFlex.pause();
+    console.warn('Pausing Flex. Saving active replies. Press Ctrl+C again to exit immediately.');
+    return;
+  }
   if (shuttingDown) return;
   shuttingDown = true;
   if (privateEnabled) { liveAbort.abort(); return; }
@@ -479,6 +486,7 @@ process.env.PHOTO_SELECT_USER_EFFORT = finalReasoningEffort;
       dir: absDir,
       promptPath,
       provider: driver,
+      onFlexWindow: current => { activeFlex=current; },
       model: finalModel,
       recurse,
       curators,
@@ -519,6 +527,16 @@ process.env.PHOTO_SELECT_USER_EFFORT = finalReasoningEffort;
         console.error("  ↳ cause:", err.cause);
       }
       process.exitCode = err?.exitCode || 75;
+      return;
+    }
+    if (err?.code==='FLEX_PAUSED') {
+      console.warn(err.message);
+      process.exitCode=130;
+      return;
+    }
+    if (err?.code==='FLEX_HELD' || err?.code==='FLEX_BUSY') {
+      console.warn('⏸️  ' + err.message);
+      process.exitCode=75;
       return;
     }
     if (err?.repairSuggestion) {

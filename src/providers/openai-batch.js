@@ -1,11 +1,13 @@
 import { openPlan, submitFlex } from './openaiPlan.js';
 import { planWave, chargeUSD, unitsPerUSD } from '../core/openaiProfiles.js';
 import { OpenAI } from 'openai';
-import { queuedResponses, resumeOrder } from './openaiQueue.js';
+import { withFlexLock, rememberPriorHold } from './flexResume.js';
+import { FlexWindow, checkHistory, dispatchFlex, readPriorHold } from './flexWindow.js';
+import { queuedResponses, resumeOrder, existing } from './openaiQueue.js';
 import { openAIProfile, checkBatchModel, verifiedRead, prefixEstimate, queuedCachePolicy, cachePolicyFor } from '../core/openaiProfiles.js';
 import { countGithubTextTokens } from '../core/githubBrief.js';
 import { sha256, CURATORS } from '../core/knowledgeLive.js';
-import { buildPrompt } from '../templates.js';
+import { buildPrompt, DEFAULT_PROMPT_PATH } from '../templates.js';
 import { listImages } from '../imageSelector.js';
 import { mkdir, writeFile, appendFile, readFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
@@ -64,7 +66,7 @@ function estimatedRateLimitTokens(item) {
     Number(budget?.maxOutputTokens || 0);
 }
 
-function safeId(customId) {
+export function safeId(customId) {
   const sanitized = customId.replace(/[^a-zA-Z0-9._-]/g, '_');
   if (sanitized.length <= MAX_SAFE_ID_LENGTH) {
     return sanitized;
@@ -290,6 +292,16 @@ export default class OpenAIBatchProvider {
   name = 'openai-batch';
   queuedBatch = model => Boolean(this.sharedPlan) || openAIProfile(model)?.transport === 'batch';
   resumeOrder = resumeOrder;
+  readPriorHold = readPriorHold;
+  async assertFlexDrained(level) {
+    const prior=await readPriorHold(level);
+    if (prior?.names.size) throw Error('Missing prior hold image. Reconcile before descending.');
+    const order=await existing(path.join(level,'.batch','queued-order-v1.json'));
+    if (order?.flex) await checkHistory(level,[],order,prior,safeId);
+  }
+  withLevelLock(level, model, run) {
+    return openAIProfile(model)?.transport==='flex' && !this.queuedBatch(model) ? withFlexLock(level,run) : run();
+  }
   seeded = new Map();
   supportsAsync = true;
   supportsDeferredPreparation = true;
@@ -316,6 +328,7 @@ export default class OpenAIBatchProvider {
     this.enableFallback = enableFallback;
     this.solPairedProbe = solPairedProbe;
     this.pendingSubmissionGroups = new Map();
+    this.adaptiveOptions = adaptiveOptions;
     this.adaptiveController = adaptiveConcurrency
       ? new AdaptiveConcurrencyController({
           minConcurrency: Number(process.env.PHOTO_SELECT_ADAPTIVE_MIN_WORKERS || 1),
@@ -330,6 +343,43 @@ export default class OpenAIBatchProvider {
       buildReplySchema,
       ...helpers,
     };
+  }
+
+  async preflightFlex({levelDir,queue,model,contextPath,fieldNotes,retryNeedsReview,priorHold}) {
+    const order = await existing(path.join(levelDir,'.batch','queued-order-v1.json'));
+    const eligible = !this.queuedBatch(model) && openAIProfile(model)?.transport==='flex' &&
+      contextPath && !fieldNotes && !retryNeedsReview;
+    if (priorHold && !eligible) throw Error('Prior hold requires rolling Flex.');
+    if (order?.flex && !eligible) throw Error('Resume the original Flex selection.');
+    const interrupted = eligible ? await checkHistory(levelDir,queue,order,priorHold,safeId) : undefined;
+    return {order,eligible,interrupted};
+  }
+
+  async startFlex({levelDir,queue,batchSize,model,workers,contextPath,promptPath=DEFAULT_PROMPT_PATH,curators,
+                   reasoningEffort,verbosity,fieldNotes,retryNeedsReview,priorHold}) {
+    this.window = null;
+    const {order,eligible,interrupted}=await this.preflightFlex({levelDir,queue,model,contextPath,fieldNotes,retryNeedsReview,priorHold});
+    if (!eligible || (!order?.flex && (workers<3 || queue.length<=2*batchSize))) {
+      if (priorHold) throw Error('Prior hold requires rolling Flex.');
+      return;
+    }
+    const contextText = await readFile(contextPath,'utf8');
+    const rendered = await buildPrompt(promptPath,{contextText,curators,images:queue.slice(0,batchSize)});
+    if (!contextText.trim() || !rendered.prompt.includes(contextText)) throw Error('Missing selection context.');
+    if (this.#countPrefix(rendered.promptCachePrefix)<1024 && !order?.flex) {
+      if (priorHold) throw Error('Prior hold requires a cacheable context.');
+      return;
+    }
+    const binding = sha256([model,reasoningEffort,verbosity,curators,contextText,await readFile(promptPath,'utf8'),
+      ...(priorHold?[priorHold.digest]:[])]);
+    const frozen = await resumeOrder(levelDir,queue,batchSize,binding);
+    await rememberPriorHold(levelDir,priorHold);
+    this.contextText = contextText;
+    const control = new AdaptiveConcurrencyController({...this.adaptiveOptions,
+      minConcurrency:Math.min(workers,this.adaptiveController?.minConcurrency ?? 1),
+      maxConcurrency:Math.min(workers,this.adaptiveController?.maxConcurrency ?? workers)});
+    this.window = new FlexWindow(control);
+    return interrupted?.size ? frozen.filter(file=>!interrupted.has(file)) : frozen;
   }
 
   async submit(options = {}) {
@@ -365,6 +415,7 @@ export default class OpenAIBatchProvider {
       } = preparedOptions;
       checkBatchModel(model, preparedReasoningEffort);
       const dirs = await ensureDirs(levelDir);
+      if (this.window) preparedOptions.onProgress?.('encoding');
       const responsesRequest = await this.buildResponsesRequest({
         prompt,
         promptCachePrefix,
@@ -403,8 +454,24 @@ export default class OpenAIBatchProvider {
         minutesMax,
         verbosity,
         responsesRequest,
+        onProgress: preparedOptions.onProgress,
       };
     });
+    if (this.window) {
+      try {
+        const item = await prepare();
+        item.onProgress?.('queued');
+        const line = JSON.stringify({custom_id:item.customId,method:'POST',url:DEFAULT_ENDPOINT,
+          body:{...item.responsesRequest.body,service_tier:FLEX_SERVICE_TIER}});
+        if (Buffer.byteLength(line)+1>this.maxBatchInputBytes)
+          throw Error('Flex input exceeds configured byte limit.');
+        const send = async (row,role) => (await this.#submitPreparedFlexGroup([row],role))[0];
+        return await dispatchFlex(this.window,item,send,appendLedger,extractStructured);
+      } catch (error) {
+        this.window.stop(error);
+        throw error;
+      }
+    }
     return this.#enqueueSubmission({ levelDir, model, prepare });
   }
 
@@ -597,7 +664,11 @@ export default class OpenAIBatchProvider {
       let responseHeaders;
       const submittedAt = new Date().toISOString();
       try {
+        if (this.window?.failure) throw Object.assign(Error('Flex held before send.'),
+          {code:'FLEX_UNSENT',cause:this.window.failure});
+        if (this.window) item.onProgress?.('request');
         const apiPromise = this.client.responses.create(requestBody, {
+          ...(this.window ? {maxRetries:0} : {}),
           headers: { 'Idempotency-Key': crypto.randomUUID() },
           timeout: FLEX_TIMEOUT_MS,
         });
@@ -625,6 +696,11 @@ export default class OpenAIBatchProvider {
         await appendLedger(item.dirs.base, { event:'tier_mismatch', custom_id:item.customId,
           actual:response?.service_tier ?? null, usage:response?.usage });
         throw Object.assign(Error('Flex response tier unverified. Stopping.'), {code:'PROMPT_CACHE_TIER'});
+      }
+      if (this.window && (!/^resp_[a-zA-Z0-9_-]+$/.test(response?.id) || response.status!=='completed' ||
+          !(response.model===item.model || (response.model?.startsWith(item.model+'-') &&
+            /^-\d{4}-\d{2}-\d{2}$/.test(response.model.slice(item.model.length)))))) {
+        throw Error('Unexpected Flex response identity or status. Reconcile this request.');
       }
       const parsed = extractStructured(response, { customId: item.customId });
       const completedAt = new Date().toISOString();
@@ -656,10 +732,11 @@ export default class OpenAIBatchProvider {
       await writeFile(resultPath, JSON.stringify({
         custom_id: item.customId,
         response: { status_code: 200, body: response },
-      }) + '\n', 'utf8');
+      }) + '\n', this.window ? {flag:'wx',mode:0o600} : 'utf8');
       await appendLedger(item.dirs.base, {
         custom_id: item.customId,
         event: 'completed',
+        ...(this.window ? {window:this.window.control.targetConcurrency, in_flight:this.window.active} : {}),
         batch_id: response.id,
         endpoint: DEFAULT_ENDPOINT,
         service_tier: FLEX_SERVICE_TIER,
@@ -712,7 +789,7 @@ export default class OpenAIBatchProvider {
       return handle;
     };
 
-    if (!this.adaptiveController || cacheRole !== 'reader') {
+    if (this.window || !this.adaptiveController || cacheRole !== 'reader') {
       return Promise.all(items.map(async (item) => accept(await submitOne(item))));
     }
     const cacheKey = items[0]?.responsesRequest.body.prompt_cache_key;

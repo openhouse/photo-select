@@ -8,12 +8,12 @@ import { verifiedRead, canRecheckRewrite, queuedCachePolicy } from '../core/open
 import { partitionBatchItems } from '../core/batchAggregation.js';
 import { isBillingLimitError } from '../core/providerErrors.js';
 
-async function existing(file) {
+export async function existing(file) {
   try { return JSON.parse(await readFile(file, 'utf8')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
 }
 
-async function replace(file, data) {
+export async function replace(file, data) {
   const temp = file + '.' + randomUUID();
   await writeFile(temp, JSON.stringify(data), {mode:0o600, flag:'wx'});
   await rename(temp, file);
@@ -21,14 +21,15 @@ async function replace(file, data) {
 
 // The ordinary queue is randomized. Freeze it once so resuming a remote job
 // reproduces its image groups even if other workers have already moved files.
-export async function resumeOrder(level, queue, batchSize) {
+export async function resumeOrder(level, queue, batchSize, flex) {
   const file = path.join(level, '.batch', 'queued-order-v1.json');
   await mkdir(path.dirname(file), { recursive:true });
   const saved = await existing(file);
   if (!saved) {
-    await writeFile(file, JSON.stringify({batchSize, queue}), {flag:'wx', mode:0o600});
+    await writeFile(file, JSON.stringify({batchSize, queue, flex, orderHash:flex && sha256(queue)}), {flag:'wx', mode:0o600});
     return queue;
   }
+  if (saved.flex !== flex || (flex && saved.orderHash!==sha256(saved.queue))) throw Error('Changed Flex selection. Reconcile the original queue first.');
   const active = new Set(queue);
   const remaining = [];
   if (saved.batchSize !== batchSize) throw Error('Batch size changed. Reconcile the original queue first.');
@@ -54,7 +55,7 @@ function bindRequest(row, comparison) {
   row.comparison = comparison;
 }
 
-function verifyDecisions(handle, strict) {
+export function verifyDecisions(handle, strict) {
   const expected = new Set(handle.used.map(file => path.basename(file)));
   const {reply} = reconcileDecisionFilenames(handle.completedResult.raw, [...expected]);
   const parsed=JSON.parse(reply);

@@ -48,3 +48,42 @@ both `paired_probe` rows and distinct response IDs in one job. A single
 miss holds the next job. Preserve both original claims across recovery.
 Use `npm run evals:openai-upgrade` to check paired failure, partial replay,
 stale evidence, individual usage and the default singleton path offline.
+
+## Rolling Flex
+
+Read [RFC 0021](../../docs/rfcs/0021-rolling-flex.md). Keep a single writer.
+Check Flex ticket start and end times against the filed decisions. A completed
+ledger row records concurrency at completion. Reconstruct peak overlap from
+timestamps. Count reused receipts separately. Preserve the frozen order,
+claims, tickets and results together. Before switching an older run, reconcile
+any outstanding requests against the source photos. A hold requires inspection.
+Never delete a pending claim or restart an active process to test throughput.
+
+To resume a stopped rolling run, repeat the original selection command.
+Preserve the level's `.batch/prior-hold-v1.json` if present. This private
+list belongs to that saved queue. Count earlier holds, interrupted groups and
+remaining photos separately. Confirm the held groups have no new submissions.
+A pause with exit 75 identifies outstanding holds or an active writer in the
+message. Check receipts before doing anything with those groups. Repeating
+archive preparation cannot resolve a missing provider outcome.
+
+
+Resize the terminal during a mock run. Check that the bars collapse to one
+line, expand when there is room, and stop drawing on idle or redirected output.
+During rolling Flex use Ctrl+C once, then wait for the prompt. A second Ctrl+C
+forces exit and may leave uncertain work. In an offline rehearsal, interrupt a
+seed, a probe and a reader separately. Only isolate an intact group whose exact
+request is saved without a recorded outcome. Check fresh cache verification
+and zero resubmissions of held photos after each restart.
+
+For a reviewed Flex recovery, join actual request IDs, ticketed responses,
+verified filenames, roster, effort, prior holds and archive identities. Poll
+existing Batch jobs first. Separate new spending from read-only retrieval.
+Do not repeat an uncertain submission without scoped authorization.
+
+Use `node scripts/settle-flex.mjs PACKET SHA256` after the original writer
+has drained. Pin the independently reviewed packet digest. Compare the count
+with the held set before repeating with `--apply`. This command makes no API
+calls. Keep the same packet for an interruption during filing. Verify the
+completion record, then resume with the same launch command. Stop on drift,
+an incomplete review or a new hold. Never edit the prior hold to bypass it.
