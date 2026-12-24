@@ -314,7 +314,8 @@ through to the script unchanged.
 | `--target-level-size` | *(unset)* | Continue recursive refinement until a completed `_level-*` contains at most this many source photos |
 | `--retry-needs-review` | `false` | Automatically retry held `NEEDS_REVIEW` files without restarting the CLI |
 | `--needs-review-retries` | `2` | Maximum automatic repair passes per `_level-*` when retries are enabled |
-| `--refresh-people-index` | `false` | Force one atomic rebuild of Photo Filter's people index before the level prefetch |
+| `--refresh-people-index` | `false` | Rebuild Photo Filter’s index before the first selection snapshot |
+| `--people-policy <path>` | unset | Apply exact exclusions or aliases from an owner-only JSON file |
 | `--parallel` | *(deprecated)* | Maps to `--workers` and prints a warning |
 | `--field-notes` | `false` | Enable notebook updates via field-notes workflow |
 | `--verbose` | `false` | Print extra logs |
@@ -535,9 +536,13 @@ on startup.
 
 ### People metadata (optional)
 
-Set `PHOTO_FILTER_API_BASE` to the base URL of your [photo‑filter](https://github.com/openhouse/photo-filter) service to include face‑tag data in the prompt. The CLI assumes the service is available at `http://localhost:3000` when the variable is unset and logs a warning if requests fail. Before each level, supported servers bulk-resolve the filenames from one content-addressed `photos.json` snapshot and prime the existing per-filename cache. Older servers fall back to `/api/photos/by-filename/<filename>/persons`. In either case the prompt receives the same JSON blob, such as `{ "filename": "DSCF1234.jpg", "people": ["Alice", "Bob"] }` before the image itself. If duplicate album exports for one semantic photograph disagree, the bulk index keeps the deterministic union of their known people labels rather than whichever album happened to be scanned first.
+The selection CLI verifies names through [Photo Filter](https://github.com/openhouse/photo-filter) before paid work. Set `PHOTO_FILTER_API_BASE` for a service other than `http://localhost:3000`. A compatible bulk endpoint is required. Transient outages wait and reconnect. Unresolved or ambiguous photos hold the selection for review. A verified empty list is valid.
 
-Pass `--refresh-people-index` (or set `PHOTO_SELECT_REFRESH_PEOPLE_INDEX=1`) when the derived index may be stale. This forces one atomic rebuild from the active `photos.json` files. The returned corpus hash proves the index matches those files; it cannot prove the files match the current Apple Photos library, so upstream source freshness remains reported separately as `unknown`. Pass `--disable-photo-filter` (or set `PHOTO_SELECT_DISABLE_PEOPLE=1`) to skip people lookups for a single job.
+The first pass reads up to 500 names at a time. Later levels and restarts reuse one private edition under `~/.local/share/photo-select/people-v1` or `PHOTO_SELECT_PEOPLE_DIR`. Back it up along with the selection’s `.photo-select-people-v1` marker. Store it outside the photograph tree and Git. Preserve the original path, lookup mode and policy on restart.
+
+Use `--refresh-people-index` only when creating a selection. An index rebuild verifies the exported metadata and any reviewed corrections. Later Apple Photos edits require an upstream refresh. Decide on `--disable-photo-filter` before starting. That choice also stays fixed. By default descriptive tags can enter a prompt. For a new selection, an optional private `--people-policy` file can contain `{"exclude":["Tentative label"],"aliases":{"Earlier spelling":"Reviewed spelling"}}`.
+
+Run `npm run people:review -- "/path/to/selection"` to assess the effects of later name changes without changing decisions or calling a model. Run `npm run performance:flex -- "/path/to/selection/_level-001" --minutes 60` to distinguish completed requests from filed photos. See [operator checks](skills/verify-people-snapshot/SKILL.md) and the [selection and review design](wiki/people-snapshot.md).
 
 Example:
 

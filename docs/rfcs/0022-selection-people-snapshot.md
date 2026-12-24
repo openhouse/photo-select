@@ -2,7 +2,7 @@
 id: photo-select-rfc-0022
 kind: research-inquiry
 status: draft
-stage: proposed
+stage: implemented
 visibility: public-safe
 sensitivity: low
 canonical_path: docs/rfcs/0022-selection-people-snapshot.md
@@ -10,12 +10,12 @@ relations: [{type: uses_method, target: photo-select-people-snapshot, href: ../.
 ---
 # RFC 0022 — Preserve people tags throughout a selection
 
-**Proposed · 24 December 2026** · [Photo Filter RFC 0010](https://github.com/openhouse/photo-filter/blob/56a89cbe6b8f15da331ba1a1bfd5b1e4db30290e/rfcs/0010-durable-people-index.md)
+**Implemented in the draft branch · 24 December 2026** · Production acceptance pending · [Photo Filter RFC 0010](https://github.com/openhouse/photo-filter/blob/d71bc053df5bb2ac4f433f1215b219bd018ea590/rfcs/0010-durable-people-index.md)
 
 ## Why
 
 A name on a second photograph can add a voice to the discussion of all
-ten. Today a failed lookup can become an empty list. The per-file fallback
+ten. In the earlier CLI a failed lookup can become an empty list. The per-file fallback
 can also leave workers waiting after the bulk service recovers.
 
 ## Decision
@@ -32,7 +32,7 @@ names. Surface missing, ambiguous or invalid records together for review.
 During an outage, wait and reconnect automatically. Discard mixed or
 incomplete generations. Publish the complete snapshot atomically and
 bind it to the archive manifest. A restart with matching evidence needs
-no Photo Filter connection. Refresh creates a new edition.
+no Photo Filter connection. Review later changes in a detached edition under [RFC 0023](0023-people-review.md).
 
 ## Deliberation and recovery
 
@@ -45,7 +45,7 @@ Bound the queue of prepared groups. Show metadata waits, ready groups,
 active requests and filed decisions separately. Keep provider cache
 accounting separate from metadata reuse.
 
-For older runs, compare saved requests with available evidence. Flag
+For older runs, compare saved requests manually with available evidence. Automatic review covers recorded preparations only. Flag
 the whole group when tags differ. Preserve earlier decisions and hold
 uncertain requests. Review alone never authorizes another paid pass.
 

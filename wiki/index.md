@@ -13,7 +13,7 @@ relations: [{type: uses_method, target: photo-select-people-snapshot, href: peop
 
 # Photo Select Knowledge Wiki
 
-[Who joined the discussion?](people-snapshot.md) follows one person from a photo tag to a group roster and the proposed restart checks.
+[Who joined the discussion?](people-snapshot.md) follows one person from a photo tag to a group roster through a restart, then traces how a later correction could change that roster.
 
 Start with [Which photographs did a model bring back?](model-comparison.md) for the 500-photo study and the 44-setting pilot. Use the [study guide](../docs/specs/anthropic-study.md) and [RFC 0018](../docs/rfcs/0018-anthropic-provider.md) when planning another comparison.
 
