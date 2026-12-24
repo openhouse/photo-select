@@ -1,6 +1,6 @@
 ---
 name: verify-luna-meta
-description: Verify Luna Max and Meta Xhigh selection, distinguish v1 from proposed v2 takeover and evaluate full-run readiness.
+description: Verify Luna Max and Meta Xhigh selection, distinguish v1 from v2 takeover and evaluate full-run readiness.
 ---
 
 # Review a second reading
@@ -13,16 +13,19 @@ Read [RFC 0024](../../docs/rfcs/0024-luna-meta.md) and its [acceptance contract]
 4. Record separately what the saved decisions establish, what synthetic cases check and what still needs live and editorial acceptance. Keep private inputs local. This review starts no jobs, authorizes no transfers and changes no production folders.
 5. Before recommending adoption, compare the [blinded pilot](../../docs/rfcs/0020-multiround-selection.md) with a matched review workload. Report losses outside the Astra reference too.
 
-## Review a proposed v2 full run
+## Work through a v2 handoff
 
-Read the [takeover requirements](../../docs/specs/luna-meta-v2.md) and [scheduling example](../../wiki/pair-scheduling.md). These steps evaluate a proposal. The installed v1 flags below cannot take over part of an active run. Never use two writers or point separate processes at duplicate folders.
+Read the [installed contract and policy example](../../docs/specs/luna-meta-v2.md) and [scheduling evidence](../../wiki/pair-scheduling.md). Follow the steps below in the installed checkout. An active ordinary job stays in charge until a separate, authorized handoff.
 
-1. Run the read-only audit. Record observation time, active owner, archive count, order counts and unexplained difference privately. Treat a missing queue entry as unclassified. Distinguish files outside one order from lost images. Do not infer reuse from the number of Max tickets.
-2. Verify the planned handoff stops the predecessor’s admissions and recursive descent, drains outstanding calls and excludes stale writers after restart. On the frozen inventory, account for every ID across earlier orders, short tails, repairs and settlements. Require a native Flex fixture from the real single-model builder and verify its exact instructions before claiming compatibility.
-3. Report verified reuse, each missing reader, proven unsent groups, priced replacements, held evidence and possible charges separately. Review first-round asides with their original peers. Retain sourcebook edition, tag snapshot, finalized roster and photo identities. Record excluded IDs for a later start.
-4. Run `npm run evals:pair`. Compare independent scheduling against fixed and idle-slot lending traces. Show elapsed time to seal, holds, backlog, cache reuse, cost and pressure on the host. Keep the simpler policy unless the measured gain survives the stronger comparison.
-5. For a future launch packet, verify `HOLD`, `PILOT_ONLY` or `READY` against the full evidence checklist. Show the next action for any hold. Confirm provider accounts, private transfers, retention, bounded live results, blind review and approved ceilings. A green simulation cannot declare readiness. Give the photographer a single full command only after a fresh locked check and matching approval.
-6. On interruption, retain verified work and all unsettled reservations. Reconcile by attempt. Confirm the recorded owner before resume or rollback. Keep generated plans, receipts and any identifiers outside Git.
+1. Use `./photo-select-here.sh pair audit --dir "$SOURCE" --legacy`. Record both timestamps, writer state, full archive and latest order, missing status, other efforts and corrections. Counters overlap. A gap only identifies records to investigate. Never claim that these are lost photographs or adoptable receipts.
+2. Before takeover, get a graceful drain before Level 2 and retire any launcher that ignores the new owner marker. Inspect the full project with `pair plan --basis catch-up --level 1 --policy "$POLICY" --schedule auto` and the original root, people, context, curators and a fresh private workspace. Never duplicate the folder or merge keeps manually. Use `--basis fresh` only for an unused source.
+3. Check the original ordered peers of every assignment including short tails, ordinary Flex prompt, bytes, account evidence, usage, prior spend and paired request hashes. Check both group and photo counts for reuse, fresh, replacement and held work. Compare the remaining costs, cold reserve, repair limits, retention and workers with the photographer's limits. Resolve every gap before launch. Never use a forecast as authority.
+4. Use `pair takeover` only with the plan digest. Explicitly approve priced replacements if present. Use `pair ready`. At `HOLD`, report the reason and next step. At `PILOT_ONLY`, inspect subset and ceiling and obtain specific pilot authority before `pair pilot`. Check long-context seed and probe, account binding, Meta spending and minutes. Preserve the pilot receipts.
+5. Compare fixed, lending and adaptive policies with the same traces and limits. Log median, p95, cost, losses, stalls and cache fraction. Choose lending on sparse evidence. Only include verified comparisons in the policy. Check ETA against actual completions, including throttle time. An idle slot can move to a different reader without changing any photo assignment.
+6. Obtain independent blind review of untouched groups against the two controls. Check reviewed count, extra cost and improvement. Bind the private review to the evidence and the review digest through `pair approve`. Only give the photographer the command emitted at `READY`. Review separate consent for destinations, private images, complete context, tags, retention, cold pricing and repair. An offline pass, a credential and a previous benchmark each provide no spending authority.
+7. On interruption, use `pair status`. Re-enter the same pilot or `pair resume` for full work with its launch digest and original switches. Never repeat an uncertain send automatically. For an explicitly funded replacement, target the exact attempt with `--replace`. Check `unsettled` and use `pair settle` with private confirmation for all superseded charges before approval or sealing. A settled liability stays in the conservative budget.
+8. Verify the disjoint four-way counts, both raw replies and each parent-linked seal. Use only the joint keeps for another level. For authorized rollback drain the writer and use `pair release` with the plan digest and any required acknowledgement and billing proof. Retain receipts outside Git. Report test, live and editorial results separately.
+
 
 ## Prepare a v1 selection
 

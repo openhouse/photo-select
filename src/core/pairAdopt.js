@@ -11,7 +11,7 @@ export function requireProof(ok, reason = 'Incomplete Luna evidence.') {
   if (!ok) throw hold(reason);
 }
 
-function partition(groups, expected) {
+function partition(groups, expected, multipleTails) {
   const ids = new Set(),
     replies = new Set(),
     requests = new Set(),
@@ -22,7 +22,7 @@ function partition(groups, expected) {
       Array.isArray(g?.ids) &&
         g.ids.length > 0 &&
         g.ids.length <= 10 &&
-        (i === groups.length - 1 || g.ids.length === 10),
+        (multipleTails || i === groups.length - 1 || g.ids.length === 10),
       'Unexpected Luna peer group or short tail.'
     );
     for (const id of g.ids) {
@@ -51,7 +51,7 @@ function partition(groups, expected) {
 
 // Bind by stable source ID. Sorting is for verification only. The order inside
 // each group is itself evidence and must remain unchanged.
-export function sealLuna({ level, items, groups, peopleEdition }) {
+export function sealLuna({ level, items, groups, peopleEdition, version = 1 }) {
   requireProof(
     Number.isSafeInteger(level) &&
       level >= 1 &&
@@ -79,9 +79,9 @@ export function sealLuna({ level, items, groups, peopleEdition }) {
     names.add(filename);
     return sha256([id, filename, hash, preparedHash, people]);
   });
-  partition(groups, expected);
+  partition(groups, expected, version === 2);
   const record = {
-    format,
+    format: version === 2 ? 'photo-select/luna-max-flex/2' : format,
     level,
     inventory: sha256(evidence.sort()),
     peopleEdition,

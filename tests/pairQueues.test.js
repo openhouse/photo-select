@@ -1,0 +1,302 @@
+import { it, expect, afterEach, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import sharp from 'sharp';
+import { runQueues } from '../src/pair/queues.js';
+import { ALLOCATION_DEFAULTS } from '../src/core/pairAllocation.js';
+import { Lane } from '../src/pair/dispatch.js';
+import { folder, Journal } from '../src/pair/journal.js';
+import { planPair, loadPlan } from '../src/pair/plan.js';
+
+vi.setConfig({ testTimeout: 30000 });
+let base;
+afterEach(() => {
+  if (base) fs.rmSync(base, { recursive: true, force: true });
+});
+async function fixture({ long = false, budget = 4, sharedWorkers = 2, per = 1 } = {}) {
+  base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pair-queues-')));
+  const dir = folder(base, 'input'),
+    workspace = path.join(base, 'work');
+  const img = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'blue' } })
+    .jpeg()
+    .toBuffer();
+  for (let i = 0; i < 34; i++) fs.writeFileSync(path.join(dir, i + '.jpg'), img);
+  const context = path.join(base, 'brief.md');
+  const text = long ? 'A quiet meeting. '.repeat(300) : '';
+  fs.writeFileSync(context, text);
+  await planPair(
+    {
+      dir,
+      workspace,
+      basis: 'fresh',
+      'no-people': true,
+      curators: 'A, B',
+      'luna-account': 'a',
+      'meta-account': 'b',
+      'budget-usd': String(budget),
+      'request-limit': '32',
+      ...(long && { context }),
+    },
+    {}
+  );
+  const { digest: id, plan } = loadPlan(workspace);
+  plan.version = 2;
+  Object.assign(plan.policy, {
+    sharedWorkers,
+    schedule: 'auto',
+    allocation: ALLOCATION_DEFAULTS,
+    workers: { luna: per, meta: per },
+  });
+  const level = folder(workspace, 'level-001');
+  folder(level, 'replies');
+  const calls = [],
+    joined = new Set();
+  const ctx = {
+    level: 1,
+    id,
+    dir: level,
+    j: await Journal.open(workspace, id),
+    plan,
+    text,
+    keys: { luna: 'test-key-luna', meta: 'test-key-meta' },
+    responseIds: new Set(),
+    lanes: { luna: new Lane('luna', per), meta: new Lane('meta', per) },
+    map: new Map(plan.inv.items.map((i) => [i.id, i])),
+    hostPressure: () => null,
+    fetcher: async (url, init) => {
+      const role = url.includes('openai.com') ? 'luna' : 'meta';
+      const body = JSON.parse(init.body);
+      const files = (body.input?.at(-1) ?? body.messages[1]).content
+        .filter((c) => c.text?.startsWith('{"filename"'))
+        .map((c) => JSON.parse(c.text).filename);
+      const index = calls.length;
+      calls.push({ role, files });
+      const output = JSON.stringify({
+        minutes: [{ speaker: 'A', text: 'What comes next?' }],
+        decisions: files.map((filename) => ({ filename, decision: 'keep', reason: 'Symmetry' })),
+      });
+      const envelope =
+        role === 'luna'
+          ? {
+              id: 'resp_' + index,
+              model: body.model,
+              status: 'completed',
+              service_tier: 'flex',
+              output: [{ type: 'message', content: [{ type: 'output_text', text: output }] }],
+              usage: {
+                input_tokens: 5500,
+                output_tokens: 109,
+                input_tokens_details: {
+                  cached_tokens: 0,
+                  cache_write_tokens: long && calls.filter((a) => a.role === 'luna').length === 1 ? 5000 : 0,
+                },
+              },
+            }
+          : {
+              id: 'meta_' + index,
+              model: body.model,
+              choices: [{ finish_reason: 'stop', message: { content: output } }],
+              usage: {
+                prompt_tokens: 5500,
+                completion_tokens: 109,
+                prompt_tokens_details: { cached_tokens: 0 },
+              },
+            };
+      return (await ctx.intercept?.(role, envelope)) ?? Response.json(envelope);
+    },
+  };
+  const run = () =>
+    runQueues(ctx, plan.groups, {
+      keyFor: (l, i) => l + '-' + i,
+      join(ctx, key, g, i) {
+        const row = ctx.j.get(key);
+        if (!row?.luna.receipt || !row?.meta.receipt) return false;
+        joined.add(i);
+        return true;
+      },
+    });
+  const count = (r) => calls.filter((c) => c.role === r).length;
+  return { ctx, calls, joined, run, count };
+}
+
+it.each(['luna', 'meta'])('lets %s finish while its peer holds one open request', async (fast) => {
+  const { ctx, run, count, joined } = await fixture();
+  let unblock;
+  const wait = new Promise((r) => {
+    unblock = r;
+  });
+  ctx.intercept = (role) => (role === fast ? null : wait);
+  const work = run();
+  try {
+    await vi.waitFor(() => expect(count(fast)).toBe(4), { timeout: 10000, interval: 10 });
+    expect(joined.size).toBe(0);
+  } finally {
+    unblock();
+    await work;
+  }
+  expect(joined.size).toBe(4);
+  expect(ctx.j.get('schedule').active).toEqual({ luna: 0, meta: 0 });
+});
+it('can always finish an already reserved counterpart, even at exactly zero free slots', async () => {
+  const { ctx, run, calls, joined } = await fixture({ budget: 0.55, sharedWorkers: 1 });
+  ctx.plan.policy.caps.total.requests = 10;
+  expect(await run()).toBeUndefined();
+  expect(joined.size).toBe(4);
+  expect(calls.map((a) => a.role)).toEqual(['luna', 'meta', 'luna', 'meta', 'luna', 'meta', 'luna', 'meta']);
+  expect(ctx.j.used.luna.requests + ctx.j.used.meta.requests).toBe(8);
+});
+it('isolates a throttle, keeps a liability, and resumes only missing work', async () => {
+  const { ctx, count, run } = await fixture();
+  ctx.intercept = (r) =>
+    r === 'meta' ? Response.json({ error: { code: 'rate_limit_exceeded' } }, { status: 429 }) : null;
+  expect(await run()).toBe('service');
+  expect(count('luna')).toBe(4);
+  expect(count('meta')).toBe(1);
+  expect(ctx.j.get('schedule').pauses.meta).toBe('service');
+  expect(ctx.j.get('schedule').etaSeconds).toBeNull();
+  ctx.intercept = null;
+  expect(await run()).toBe('held');
+  expect(count('meta')).toBe(4);
+  expect(count('luna')).toBe(4);
+  ctx.replace = ctx.j.get('1-0').meta.attempts[0].hash;
+  expect(await run()).toBeUndefined();
+  expect(count('meta')).toBe(5);
+  expect(count('luna')).toBe(4);
+});
+it('only reserves the authorized pilot subset and preserves the verified pilot at launch', async () => {
+  const { ctx, joined, count, run } = await fixture();
+  ctx.allowed = new Set([3, 1]);
+  expect(await run()).toBeUndefined();
+  expect(joined).toEqual(new Set([3, 1]));
+  expect(ctx.j.get('1-0')).toBeUndefined();
+  expect(count('luna')).toBe(2);
+  ctx.allowed = null;
+  expect(await run()).toBeUndefined();
+  expect(count('luna')).toBe(4);
+  expect(count('meta')).toBe(4);
+});
+it('holds a failed cache probe without blocking Meta', async () => {
+  const { ctx, run, count } = await fixture({ long: true, per: 3, sharedWorkers: 4 });
+  expect(await run()).toBe('cache');
+  expect(count('luna')).toBe(2);
+  expect(count('meta')).toBe(4);
+  expect(ctx.j.get('schedule').pauses.luna).toBe('cache');
+});
+it('drains in flight work before stopping both readers when metering is unknown', async () => {
+  const { ctx, run, calls } = await fixture();
+  ctx.intercept = (role, envelope) => {
+    if (role === 'luna') delete envelope.usage;
+  };
+  expect(await run()).toBe('meter');
+  expect(calls.length).toBeLessThanOrEqual(2);
+  expect(ctx.j.used.luna.micros).toBeGreaterThan(0);
+});
+it('holds before sending on stale ownership', async () => {
+  const { ctx, run, calls } = await fixture();
+  ctx.validateOwnership = async () => {
+    throw Error('stale');
+  };
+  await expect(run()).rejects.toThrow(/stale/);
+  expect(calls.length).toBe(0);
+});
+it('uses the last slot after a restart for funded Meta even when a fresh Luna pair cannot fit', async () => {
+  const { ctx, run, joined, calls } = await fixture({ sharedWorkers: 1, budget: 0.55 });
+  ctx.plan.policy.caps.total.requests = 4;
+  const pause = new AbortController();
+  ctx.signal = pause.signal;
+  ctx.intercept = () => {
+    pause.abort();
+  };
+  expect(await run()).toBe('paused');
+  expect(calls.map((a) => a.role)).toEqual(['luna']);
+  ctx.intercept = null;
+  ctx.signal = null;
+  expect(await run()).toBe('budget');
+  expect(calls.map((a) => a.role)).toEqual(['luna', 'meta']);
+  expect(joined.size).toBe(1);
+});
+it('shows measured rates under lending once enough work is verified', async () => {
+  const { ctx, run } = await fixture();
+  ctx.plan.policy.allocation = { ...ALLOCATION_DEFAULTS, minCompletions: 2 };
+  let now = 0;
+  ctx.now = () => now;
+  ctx.intercept = () => {
+    now += 30000;
+  };
+  await run();
+  const schedule = ctx.j.get('schedule');
+  expect(schedule.etaSeconds).toBe(0);
+  expect(schedule.rates.meta).toBeCloseTo(4 / 240);
+  expect(schedule.rates.luna).toBeCloseTo(4 / 240);
+});
+it('reserves policy disk space and stops admissions on storage pressure', async () => {
+  const { ctx, run, calls } = await fixture();
+  delete ctx.hostPressure;
+  ctx.plan.policy.reserveBytes = Number.MAX_SAFE_INTEGER;
+  expect(await run()).toBe('storage');
+  expect(calls).toHaveLength(0);
+});
+it('repairs malformed JSON once under the original reservation and saves both attempts', async () => {
+  const { ctx, run, count } = await fixture();
+  ctx.intercept = (role, envelope) => {
+    if (role === 'meta' && count(role) === 1) envelope.choices[0].message.content = '{';
+  };
+  expect(await run()).toBeUndefined();
+  expect(count('meta')).toBe(5);
+  expect(count('luna')).toBe(4);
+  expect(ctx.j.get('1-0').meta.attempts.map((a) => a.event)).toEqual(['parse', 'retry_recovered']);
+});
+it('stops both readers on account failure and drains any open requests', async () => {
+  const { ctx, run, calls } = await fixture();
+  ctx.intercept = (r) => (r === 'luna' ? new Response('', { status: 401 }) : null);
+  expect(await run()).toBe('service');
+  expect(calls.length).toBeLessThanOrEqual(2);
+  expect(ctx.j.get('schedule').etaSeconds).toBeNull();
+});
+it.each(['insufficient_quota', undefined])(
+  'halts both readers on an unclassified or billing 429 %s',
+  async (code) => {
+    const { ctx, run, calls } = await fixture();
+    ctx.intercept = (r) => (r === 'luna' ? Response.json({ error: { code } }, { status: 429 }) : null);
+    expect(await run()).toBe('service');
+    expect(calls.length).toBeLessThanOrEqual(2);
+    expect(ctx.stop).toBe('service');
+  }
+);
+it('pauses both providers on repeated response IDs', async () => {
+  const { ctx, run, count } = await fixture({ sharedWorkers: 1 });
+  ctx.intercept = (role, envelope) => {
+    if (role === 'luna') envelope.id = 'resp_one';
+  };
+  expect(await run()).toBe('reconcile');
+  expect(count('luna')).toBe(2);
+  expect(count('meta')).toBe(1);
+  expect(ctx.j.get('1-1').luna.held).toBe('duplicate');
+});
+it('backs off under host pressure then lends idle slots under the same shared ceiling', async () => {
+  const { ctx, run, joined } = await fixture({ sharedWorkers: 4, per: 4 });
+  let peak = 0,
+    active = 0,
+    target = 2;
+  const waiting = [];
+  let now = 0;
+  ctx.now = () => now;
+  ctx.hostPressure = () => (now === 0 ? 'memory' : null);
+  ctx.intercept = async () => {
+    active++;
+    peak = Math.max(peak, active);
+    if (!now) expect(active).toBeLessThanOrEqual(2);
+    if (active < target) await new Promise((resolve) => waiting.push(resolve));
+    else {
+      target = target === 2 ? 3 : 1;
+      for (const resolve of waiting.splice(0)) resolve();
+    }
+    now += 1000;
+    active--;
+  };
+  expect(await run()).toBeUndefined();
+  expect(peak).toBeGreaterThan(2);
+  expect(peak).toBeLessThanOrEqual(4);
+  expect(joined.size).toBe(4);
+});

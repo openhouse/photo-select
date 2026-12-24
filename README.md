@@ -20,11 +20,13 @@ remote action.
 and the two held Mistral previews. Check which keys are present locally with
 `./photo-select-here.sh study credentials`. The study command remains isolated from production.
 
-[Pair Luna Max with Meta Xhigh](docs/specs/luna-meta.md) with an independent
-reading of the same groups. Run `./photo-select-here.sh pair audit --dir "$SOURCE"`
-for a local handoff check. A complete pair records two sets of minutes and one
-joint keep manifest. See the [operator guide](skills/verify-luna-meta/SKILL.md).
-The paired route is opt-in and has offline acceptance evidence only.
+[Pair Luna Max with Meta Xhigh](docs/specs/luna-meta-v2.md) on the same groups.
+Run `./photo-select-here.sh pair audit --dir "$SOURCE" --legacy` for a local
+observation. After a graceful handoff, use a private policy for v2. Each provider
+can finish first. Both votes must verify before the next level. Results stay in
+a separate workspace. [Existing v1 plans](docs/specs/luna-meta.md) keep their
+original behavior. See the [operator guide](skills/verify-luna-meta/SKILL.md)
+for independent pilot, billing and editorial checks before a full launch.
 
 A command‑line workflow that **selects up to 10 random images (four for DeepInfra), asks a vision model which to “keep” or “set aside,”
 moves the files accordingly, and then recurses until a directory is fully triaged.**

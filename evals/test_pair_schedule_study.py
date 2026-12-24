@@ -1,4 +1,5 @@
 """RFC 0024 v2. Offline specification examples only, never a production readiness signal."""
+import json
 from itertools import permutations
 from math import ceil
 from pathlib import Path
@@ -129,7 +130,7 @@ class PairScheduleStudy(unittest.TestCase):
             self.assertEqual((spent, calls), (14, 4))
 
     def test_only_fully_bound_evidence_can_offer_go(self):
-        # Decision table for the proposed local readiness check, no external authority.
+        # Decision table for the local readiness check, no external authority.
         def state(covered, owner, budget, pilot_allowed, live, blind, approved, same_plan):
             if not all((covered, owner, budget, same_plan)):
                 return "HOLD"
@@ -151,5 +152,22 @@ class PairScheduleStudy(unittest.TestCase):
             self.assertIn(f"{t//3600}h {t//60%60:02d}m {t%60:02d}s", wiki)
         for state in ("HOLD", "PILOT_ONLY", "READY"):
             self.assertIn(f"`{state}`", spec)
-        self.assertIn("Proposed", spec)
+        self.assertIn("Installed v2", spec)
         self.assertIn("test_pair_schedule_study.py", spec)
+
+    def test_launch_guide_uses_real_policy_and_links_runtime_evidence(self):
+        spec = (ROOT / "docs/specs/luna-meta-v2.md").read_text()
+        policy = json.loads(spec.split("```json\n", 1)[1].split("```", 1)[0])
+        self.assertEqual(policy["version"], 2)
+        self.assertGreaterEqual(policy["pilot"]["requestLimit"], policy["pilot"]["groups"] * 4)
+        skill = (ROOT / "skills/verify-luna-meta/SKILL.md").read_text()
+        cli = (ROOT / "src/pair/cli.js").read_text()
+        for command in ("takeover", "ready", "pilot", "approve", "settle", "release"):
+            for page in (spec, skill, cli):
+                self.assertIn(f"pair {command}", page)
+        graph = json.loads((ROOT / "wiki/graph.json").read_text())
+        coverage = {edge["href"].split("/feature/open-weights/")[-1] for edge in graph["edges"]
+                    if edge["from"] == "photo-select-pair-scheduling" and edge["layer"] == "evidence"}
+        for name in ("Launch", "Ownership", "Legacy", "Allocation", "Queues"):
+            self.assertIn(f"tests/pair{name}.test.js", coverage)
+        self.assertTrue(all((ROOT / item).is_file() for item in coverage))

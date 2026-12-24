@@ -10,6 +10,7 @@ import {sha256} from '../core/knowledgeLive.js';
 // Hold this OS lock through the last filing. A second writer must never
 // mistake another live worker's pending request for an interrupted one.
 export async function withFlexLock(level, run) {
+  const { checkOwner } = await import('../pair/ownership.js');
   const root = path.join(level,'.batch');
   await mkdir(root,{recursive:true});
   const handle = await open(path.join(root,'flex-writer.lock'),
@@ -17,6 +18,7 @@ export async function withFlexLock(level, run) {
   try {
     if (!await lock(handle,{wait:false}))
       throw Object.assign(Error('Photo Select is already working on this level.'),{code:'FLEX_BUSY'});
+    checkOwner(level);
     return await run();
   } finally { await handle.close(); }
 }

@@ -5,6 +5,17 @@ import { exclusive } from './journal.js';
 import { checkPlan, handoff, loadPlan, planPair, positive } from './plan.js';
 
 const usage = `photo-select pair audit --dir DIR [--level N] [--luna-proof FILE]
+photo-select pair audit --dir DIR --legacy
+photo-select pair plan --dir DIR --workspace NEW --basis fresh|catch-up --policy FILE [--schedule auto|lend|fixed]
+  [--context FILE] [--curators CSV] [--people-file FILE] [--people-policy FILE] [--seed TEXT]
+photo-select pair takeover --workspace DIR --approve PLAN_DIGEST [--accept-replacements]
+photo-select pair ready --workspace DIR
+photo-select pair pilot --workspace DIR --approve PILOT_DIGEST --accept-private-inputs
+  --accept-retention --allow-cold --allow-repair [--replace ATTEMPT]
+photo-select pair approve --workspace DIR --approve REVIEW_DIGEST --review FILE
+  --accept-private-inputs --accept-retention --allow-cold --allow-repair --confirm-editorial-review
+photo-select pair settle --workspace DIR --approve PLAN_DIGEST --settlement FILE
+photo-select pair release --workspace DIR --approve PLAN_DIGEST [--acknowledge-prior-spend] [--settlement FILE]
 photo-select pair plan --dir DIR --workspace NEW --basis fresh|adopt-luna
   [--level N] [--luna-proof FILE] [--context FILE] [--curators CSV]
   [--people-file FILE] [--people-policy FILE] [--no-people] [--seed TEXT]
@@ -18,7 +29,7 @@ photo-select pair run|resume --workspace DIR --approve DIGEST --accept-private-i
   [--replace ATTEMPT (resume only)]
 Audit, plan and status are local. Approval covers the plan's photos, context, tags and
 roster on OpenAI Flex and Meta direct, including cold pricing and a single parse repair.
-Use account labels, never credentials, on the command line. See docs/specs/luna-meta.md.`;
+Use account labels, never credentials, on the command line. See docs/specs/luna-meta-v2.md.`;
 const consent = [
   'accept-private-inputs',
   'accept-retention',
@@ -29,10 +40,18 @@ const consent = [
 function options(cmd, args) {
   const paths = ['dir', 'level', 'luna-proof'];
   const [strings, flags] = {
-    audit: [paths, []],
+    audit: [paths, ['legacy']],
+    takeover: [['workspace', 'approve'], ['accept-replacements']],
+    settle: [['workspace', 'approve', 'settlement'], []],
+    release: [['workspace', 'approve', 'settlement'], ['acknowledge-prior-spend']],
+    ready: [['workspace'], []],
+    pilot: [['workspace', 'approve', 'replace'], consent.slice(0, 4)],
+    approve: [['workspace', 'approve', 'review'], consent],
     plan: [
       [
         'workspace',
+        'policy',
+        'schedule',
         ...paths,
         'basis',
         'context',
@@ -54,7 +73,7 @@ function options(cmd, args) {
     run: [['workspace', 'approve'], consent],
     resume: [['workspace', 'approve', 'replace'], consent],
   }[cmd] ?? [[], []];
-  check(strings.length, 'Expected pair audit, plan, run, status or resume.');
+  check(strings.length, 'Unknown paired command. Use pair --help.');
   const kinds = Object.fromEntries([
     ...strings.map((k) => [k, { type: 'string' }]),
     ...flags.map((k) => [k, { type: 'boolean' }]),
@@ -70,6 +89,11 @@ function options(cmd, args) {
 
 export async function main([cmd, ...args], env = {}) {
   const o = options(cmd, args);
+  if (cmd === 'audit' && o.legacy) {
+    check(!o['luna-proof'] && (o.level ?? '1') === '1', 'Use --legacy only for Level 1.');
+    const { auditLegacy } = await import('./legacy.js');
+    return auditLegacy({ dir: o.dir, level: 1 });
+  }
   if (cmd === 'audit' || (cmd === 'plan' && o.basis === 'adopt-luna')) {
     check(o.dir, 'Specify --dir.');
     const audit = await auditLuna({
@@ -83,6 +107,11 @@ export async function main([cmd, ...args], env = {}) {
   const doc = loadPlan(o.workspace);
   const { status, execute } = await import('./runner.js');
   if (cmd === 'status') return status(doc);
+  if (doc.plan.version === 2) return (await import('./launch.js')).v2Command(doc, cmd, o, env);
+  check(
+    doc.plan.version === 1 && ['run', 'resume'].includes(cmd),
+    'Use a v2 policy and workspace for this command.'
+  );
   check(
     doc.digest === o.approve && consent.every((f) => o[f]),
     'Review the frozen plan, transfer terms and approvals.'
@@ -109,7 +138,22 @@ export async function cli(args) {
       progress: (data) => console.error(JSON.stringify(data)),
     });
     console.log(JSON.stringify(result, null, 2));
-    if (!['planned', 'complete', 'CANDIDATE'].includes(result.state) && args[0] !== 'status')
+    if (
+      ![
+        'planned',
+        'owned',
+        'READY',
+        'accepted',
+        'released',
+        'settled',
+        'PILOT_ONLY',
+        'pilot-complete',
+        'complete',
+        'CANDIDATE',
+        'OBSERVATION',
+      ].includes(result.state) &&
+      args[0] !== 'status'
+    )
       process.exitCode = 2;
   } catch (e) {
     console.error(

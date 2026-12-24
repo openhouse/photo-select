@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { check, digest } from '../core/anthropic.js';
+import { unresolvedAttempts } from './ownership.js';
+import { pilotCaps } from '../core/pairPolicy.js';
 import { makeGroups, joinVotes, nextLevel, roles } from '../core/pairedPlan.js';
 import { Journal, folder, put, readSafe } from './journal.js';
 import { checkInventory } from './inputs.js';
@@ -27,14 +29,28 @@ export async function status(doc, j) {
   const marker = j.get('status');
   if (!marker) return preview(plan, id);
   const { level, groups, photos } = marker;
+  const detail = plan.version === 2;
+  const records = detail ? readSafe(path.join(plan.root, levelName(level), 'order.json')).groups : null;
+  const extra = () => ({
+    verifiedPhotos: 0,
+    adoptedPhotos: 0,
+    active: 0,
+    activePhotos: 0,
+    held: 0,
+    heldPhotos: 0,
+  });
+  let filedPhotos = 0;
   let filedGroups = 0;
   const votes = bins(),
     holds = [],
     readers = { luna: stats(), meta: stats() };
+  if (detail) for (const r of roles) Object.assign(readers[r], extra());
   for (const [key, row] of j.rows) {
     if (!key.startsWith(level + '-')) continue;
+    const size = detail ? records[Number(key.split('-')[1])].ids.length : 0;
     if (row.joined) {
       filedGroups++;
+      filedPhotos += size;
       for (const b of Object.keys(votes)) votes[b] += row.joined.buckets[b].length;
     }
     for (const r of roles) {
@@ -42,6 +58,18 @@ export async function status(doc, j) {
       if (!s) continue;
       const a = s.attempts.at(-1),
         view = readers[r];
+      if (detail) {
+        if (s.receipt) {
+          view.verifiedPhotos += size;
+          if (s.adopted) view.adoptedPhotos += size;
+        } else if (s.held) {
+          view.held++;
+          view.heldPhotos += size;
+        } else if (a && !a.event) {
+          view.active++;
+          view.activePhotos += size;
+        }
+      }
       if (s.receipt) view.verified++;
       if (s.adopted) view.adopted++;
       else
@@ -63,7 +91,36 @@ export async function status(doc, j) {
         });
     }
   }
+  const reservations = {};
+  if (detail)
+    for (const r of roles) {
+      const v = readers[r];
+      v.queued = groups - v.verified - v.held - v.active;
+      v.queuedPhotos = photos - v.verifiedPhotos - v.heldPhotos - v.activePhotos;
+      let billed = 0;
+      for (const [k, row] of j.rows)
+        if (/^\d+-\d+$/.test(k) && row[r] && !row[r].adopted) {
+          for (const a of row[r].attempts) billed += a.micros ?? 0;
+        }
+      const ceiling = plan.policy.caps[r];
+      reservations[r] = {
+        billedMicros: billed,
+        pendingMicros: j.used[r].micros - billed,
+        remainingMicros: ceiling.micros - j.used[r].micros,
+        remainingRequests: ceiling.requests - j.used[r].requests,
+      };
+    }
   return {
+    ...(detail && {
+      filedPhotos,
+      unsettled: unresolvedAttempts(j),
+      backlogPhotos: photos - filedPhotos,
+      schedule: j.get('schedule') ?? null,
+      reservations,
+      phase: j.get('launch') ? 'full' : 'pilot',
+      trialGroups: plan.pilot.length,
+      uncertainty: 'Rates are measured estimates. Unacknowledged intents may still be billable.',
+    }),
     digest: id,
     ...marker,
     level,
@@ -133,7 +190,13 @@ function finish(ctx, groups, items, previous) {
       items.every((x) => all.has(x.id)),
     'Joint votes do not partition the level.'
   );
-  const luna = sealLuna({ level: ctx.level, peopleEdition: ctx.plan.inv.peopleEdition, items, groups: proofs });
+  const luna = sealLuna({
+    version: ctx.plan.version,
+    level: ctx.level,
+    peopleEdition: ctx.plan.inv.peopleEdition,
+    items,
+    groups: proofs,
+  });
   const seal = { plan: ctx.id, previous, level: ctx.level, keep, aside, votes, luna: luna.digest };
   const hash = digest(seal);
   put(path.join(ctx.dir, 'luna.json'), luna);
@@ -200,12 +263,14 @@ async function runGroups(ctx, groups) {
   if (filed !== groups.length) return cursor < pending.length ? 'budget' : 'held';
 }
 
-export async function execute(doc, cmd, o, env) {
+export async function execute(doc, cmd, o, env, journal) {
   const { plan, digest: id } = doc,
     { policy, root, inv } = plan;
-  const j = await Journal.open(root, id);
+  const j = journal ?? (await Journal.open(root, id));
+  const modern = plan.version === 2,
+    pilot = cmd === 'pilot';
   const prior = j.get('status');
-  if (prior && cmd === 'run') check(false, 'Use pair resume for an existing run.');
+  if (!modern && prior && cmd === 'run') check(false, 'Use pair resume for an existing run.');
   if (o.replace)
     check(
       (await status(doc, j)).holds.some((x) => x.attempt === o.replace),
@@ -228,7 +293,8 @@ export async function execute(doc, cmd, o, env) {
   if (!j.get('account')) j.set('account', { binding });
   const ctx = {
     ...env,
-    plan,
+    plan: pilot ? { ...plan, policy: { ...policy, caps: pilotCaps(policy) } } : plan,
+    allowed: pilot ? new Set(plan.pilot) : null,
     id,
     j,
     keys,
@@ -268,12 +334,27 @@ export async function execute(doc, cmd, o, env) {
       groups: groups.map((g) => ({ ids: g.ids, roster: g.roster })),
     });
     if (!prior || level >= prior.level) mark('started');
-    const pause = await runGroups(ctx, groups);
+    const pause = modern
+      ? await (await import('./queues.js')).runQueues(ctx, groups, { join, keyFor })
+      : await runGroups(ctx, groups);
     if (pause) {
       mark(pause);
       break;
     }
     await checkInventory(inv);
+    if (pilot) {
+      check(
+        plan.pilot.every((i) => j.get(keyFor(level, i))?.joined),
+        'Pilot has unverified groups.'
+      );
+      mark('pilot-complete');
+      break;
+    }
+    if (modern && unresolvedAttempts(j).length) {
+      mark('settlement-required');
+      break;
+    }
+    if (modern) await ctx.validateOwnership();
     const { hash, keep } = finish(ctx, groups, items, previous);
     const state = nextLevel(policy, round, items.length, keep.length);
     if (state !== 'next') {

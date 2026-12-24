@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { check, digest } from '../core/anthropic.js';
+import { isBillingLimitError } from '../core/providerErrors.js';
 import { CacheWindow, roles, reserve } from '../core/pairedPlan.js';
 import { checkDispatch } from '../core/pairWire.js';
 import { put, readSafe } from './journal.js';
@@ -12,25 +13,33 @@ const last = (s) => s.attempts.at(-1);
 const fileFor = (ctx, hash) => path.join(ctx.dir, 'replies', hash + '.json');
 const metadata = ({ request, ...wire }) => wire;
 
+// v1 pauses the whole group pipeline. v2 can drain a single provider
+// without idling the other one. Billing and integrity faults remain global.
+function pauseReader(ctx, role, cause) {
+  if (ctx.pauses) ctx.pauses[role] ??= cause;
+  else ctx.stop ??= cause;
+}
+
 // Jobs waiting for a reader permit have no dispatch intent. If the window
 // closes they are left reserved for the next explicit resume.
 export class Lane {
   waiting = [];
   failures = 0;
   constructor(role, limit) {
+    this.role = role;
     this.gate = new CacheWindow(role, true, limit);
   }
   async enter(wire, ctx) {
-    while (!ctx.stop && !ctx.signal?.aborted && !this.gate.closed) {
+    while (!ctx.stop && !ctx.signal?.aborted && !this.gate.closed && !ctx.pauses?.[this.role]) {
       const phase = this.gate.enter(wire, Date.now());
       if (phase) return phase;
       await new Promise((resolve) => this.waiting.push(resolve));
     }
   }
   finish(ctx, phase, result) {
-    if (!this.gate.leave(phase, result)) ctx.stop ??= 'cache';
+    if (!this.gate.leave(phase, result)) pauseReader(ctx, this.role, 'cache');
     if (result) this.failures = 0;
-    else if (++this.failures >= 3) ctx.stop = 'reader-errors';
+    else if (++this.failures >= 3) pauseReader(ctx, this.role, 'reader-errors');
     for (const wake of this.waiting.splice(0)) wake();
   }
 }
@@ -79,6 +88,7 @@ function record(ctx, key, r, raw) {
   const responseId = raw?.id ? digest([r, raw.id]) : null;
   const duplicate = responseId && ctx.responseIds.has(responseId);
   if (duplicate) {
+    if (ctx.pauses) ctx.stop = 'reconcile';
     problem = 'duplicate';
     answer = null;
   }
@@ -90,7 +100,7 @@ function record(ctx, key, r, raw) {
     attempt.phase === 'adopted' ||
     (attempt.phase === 'seed' ? meter?.seedRatio >= 0.95 : meter?.cacheRatio >= 0.95);
   if (!meter) ctx.stop = 'meter';
-  else if (!cacheOK) ctx.stop = 'cache';
+  else if (!cacheOK) pauseReader(ctx, r, 'cache');
   update(ctx, key, r, (x) => {
     const a = last(x);
     a.rawHash = digest(raw);
@@ -160,12 +170,46 @@ export function reconcile(ctx, key) {
             'Saved votes changed.'
           );
         }
+      } else if (ctx.pauses && a.event && fs.existsSync(file)) {
+        check(false, 'Late response for an earlier attempt. Reconcile before sending again.');
       } else if (!a.event) {
         if (fs.existsSync(file)) record(ctx, key, r, readSafe(file));
         else if (!s.adopted) fail(ctx, key, r, 'uncertain');
       }
     }
   }
+}
+
+// Intercept 429 before the transports discard the error body. Retain only
+// an allowlisted throttle bit. Unknown quota failures stop both readers.
+async function checkedFetch(fetcher, url, init) {
+  let response;
+  if (fetcher) response = await fetcher(url, init);
+  else {
+    const { getGlobalDispatcher } = await import('undici');
+    const timeout = 1800000;
+    const dispatcher = {
+      dispatch(opts, handler) {
+        return getGlobalDispatcher().dispatch(
+          { ...opts, headersTimeout: timeout, bodyTimeout: timeout },
+          handler
+        );
+      },
+    };
+    response = await fetch(url, { ...init, dispatcher, signal: AbortSignal.timeout(timeout) });
+  }
+  if (response.status === 429) {
+    let err;
+    try {
+      err = await response.json();
+    } catch {}
+    const throttle =
+      ['rate_limit_exceeded', 'rate_limit_error', 'rate_limited'].includes(
+        err?.error?.code ?? err?.error?.type
+      ) && !isBillingLimitError(err);
+    throw Object.assign(Error('Provider capacity or account hold.'), { status: 429, throttle });
+  }
+  return response;
 }
 
 export async function dispatch(ctx, key, r, wire) {
@@ -181,8 +225,9 @@ export async function dispatch(ctx, key, r, wire) {
         ctx.plan.inv,
         wire.filenameHashes.map((id) => ctx.map.get(id))
       );
+      await ctx.validateOwnership?.();
       verifyText(ctx.plan);
-      if (ctx.stop || ctx.signal?.aborted) return;
+      if (ctx.stop || ctx.signal?.aborted || ctx.pauses?.[r]) return;
       checkDispatch(wire, Date.now());
       const hash = digest([ctx.id, key, r, wire.requestHash, s.attempts.length]);
       const file = fileFor(ctx, hash);
@@ -198,9 +243,14 @@ export async function dispatch(ctx, key, r, wire) {
       });
       let raw;
       try {
-        raw = await sendWire(wire, { key: ctx.keys[r], fetcher: ctx.fetcher });
+        raw = await sendWire(wire, {
+          key: ctx.keys[r],
+          fetcher: ctx.pauses ? (url, init) => checkedFetch(ctx.fetcher, url, init) : ctx.fetcher,
+        });
       } catch (e) {
-        if ([400, 401, 402, 403, 404, 413, 429].includes(e.status)) ctx.stop = 'service';
+        if (ctx.pauses && (e.throttle || e.status === 408 || e.status >= 500 || !e.status))
+          pauseReader(ctx, r, 'service');
+        else if ([400, 401, 402, 403, 404, 413, 429].includes(e.status)) ctx.stop = 'service';
         fail(ctx, key, r, e.status ? 'HTTP_' + e.status : 'uncertain');
         return;
       }

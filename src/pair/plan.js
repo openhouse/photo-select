@@ -1,4 +1,7 @@
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { readTerms, partition, pilotSelection, fits, pilotBound } from '../core/pairPolicy.js';
+import { checkOwner } from './ownership.js';
 import path from 'node:path';
 import { check, digest } from '../core/anthropic.js';
 import { makeGroups, roles } from '../core/pairedPlan.js';
@@ -86,7 +89,7 @@ function terms(o) {
 
 // Serialize handoff with ordinary selection and each existing Flex writer.
 // All locks release with their file descriptors, including on process death.
-export async function handoff(options, run) {
+export async function handoff(options, run, doc = null, transition = false) {
   const source = fs.realpathSync(options.dir);
   const { dir } = await peoplePaths(source);
   const { priorArchiveDirs, archiveDir } = await resolveInput(options);
@@ -105,9 +108,13 @@ export async function handoff(options, run) {
     writer,
     ...[...priorArchiveDirs, archiveDir].map((d) => path.join(d, '.batch', 'flex-writer.lock')),
   ];
+  const guarded = () => {
+    if (!transition) checkOwner(source, doc);
+    return run();
+  };
   const acquire = (i) =>
     i === paths.length
-      ? run()
+      ? guarded()
       : fs.existsSync(paths[i])
         ? exclusive(paths[i], () => acquire(i + 1))
         : acquire(i + 1);
@@ -126,7 +133,47 @@ export function checkPlan(plan) {
     digest(plan.policy.profile) === digest(PAIR_PROFILE) && plan.policy.implementation === implementation(),
     'Provider or rendering implementation changed. Review the plan.'
   );
+  if (plan.version === 2) {
+    readSafe(plan.policyPath);
+    check(
+      fs.realpathSync(plan.policyPath) === plan.policyPath &&
+        fileHash(plan.policyPath) === plan.policyHash &&
+        plan.runtime === runtimeDigest(),
+      'Policy or paired implementation changed.'
+    );
+    partition(plan.inv, plan.groups);
+  }
   verifyText(plan);
+}
+
+function runtimeDigest() {
+  return digest(
+    [
+      './cli.js',
+      './dispatch.js',
+      './inputs.js',
+      './journal.js',
+      './runner.js',
+      './plan.js',
+      './legacy.js',
+      '../core/pairLegacy.js',
+      '../tokenEstimate.js',
+      '../chatClient.js',
+      '../providers/openai-batch.js',
+      '../providers/flexResume.js',
+      '../core/providerErrors.js',
+      './adopt.js',
+      './ownership.js',
+      './launch.js',
+      './queues.js',
+      '../core/pairPolicy.js',
+      '../core/pairAllocation.js',
+      '../core/pairAdopt.js',
+      '../imagePreprocessor.js',
+      '../selectionPeople.js',
+      '../../package-lock.json',
+    ].map((name) => fileHash(new URL(name, import.meta.url)))
+  );
 }
 
 export function verifyText(plan) {
@@ -145,6 +192,10 @@ export async function buildGroup(group, map, context) {
   const luna = await createWire({ ...args, role: 'luna' });
   const meta = await createWire({ ...args, role: 'meta' });
   check(luna.promptHash === meta.promptHash, 'Readers received different prompts.');
+  if (group.legacy === 'reuse') {
+    const { bindLegacy } = await import('./legacy.js');
+    return bindLegacy(group, { luna, meta }, items, context);
+  }
   return { luna, meta };
 }
 
@@ -158,13 +209,47 @@ export async function verifyLuna(group, wire) {
 }
 
 export async function planPair(o, env) {
-  check(['fresh', 'adopt-luna'].includes(o.basis) && o.dir, 'Choose --dir and --basis fresh or adopt-luna.');
+  const v2 = !!o.policy;
+  check(
+    (v2 ? ['fresh', 'catch-up'] : ['fresh', 'adopt-luna']).includes(o.basis) && o.dir,
+    'Choose an available basis. Catch-up requires --policy.'
+  );
+  check(!o.schedule || v2, 'A schedule requires a private v2 policy.');
   const policy = terms(o);
+  let policyPath, policyHash;
+  if (v2) {
+    check(
+      Object.keys(o).every((k) =>
+        [
+          'workspace',
+          'dir',
+          'policy',
+          'basis',
+          'level',
+          'context',
+          'curators',
+          'seed',
+          'people-file',
+          'people-policy',
+          'no-people',
+          'schedule',
+        ].includes(k)
+      ),
+      'Set all caps and stop conditions inside the v2 policy.'
+    );
+    policyPath = path.resolve(o.policy);
+    check(fs.realpathSync(policyPath) === policyPath, 'Use the original private policy file.');
+    policyHash = fileHash(policyPath);
+    Object.assign(policy, readTerms(readSafe(policyPath), o.schedule ?? 'auto'));
+    check(fileHash(policyPath) === policyHash, 'Policy changed while reading.');
+    check(Number(o.level ?? 1) === 1, 'Version 2 requires a full Level 1 inventory.');
+  }
   const context = o.context ? fs.realpathSync(o.context) : null;
   const proofFile = o['luna-proof'] ? path.resolve(o['luna-proof']) : null;
   check(!proofFile || fs.realpathSync(proofFile) === proofFile, 'Use the original proof file.');
   check(!proofFile || o.basis === 'adopt-luna', 'A Luna proof requires adoption.');
   const opts = {
+    ...(v2 && { version: 2 }),
     dir: path.resolve(o.dir),
     basis: proofFile ? 'fresh' : o.basis,
     level: positive(o.level ?? 1, 999),
@@ -172,28 +257,54 @@ export async function planPair(o, env) {
     policyPath: o['people-policy'],
     noPeople: !!o['no-people'],
   };
-  const sources = [opts.dir, context, proofFile, opts.peopleFile, opts.policyPath];
+  const sources = [opts.dir, context, proofFile, opts.peopleFile, opts.policyPath, policyPath];
   destinationCheck(o.workspace, sources);
   return handoff(opts, async () => {
     const text = context ? fs.readFileSync(context, 'utf8') : '';
     const inv = await inventory({ ...opts, onProgress: env.progress, signal: env.signal });
     const proofs = o.basis === 'adopt-luna' ? await adoptLuna({ ...inv, proofFile }) : null;
-    const groups = makeGroups(inv.items, policy, inv.level, proofs);
+    let groups, report;
+    if (o.basis === 'catch-up') {
+      const { classifyLegacy } = await import('./legacy.js');
+      ({ groups, report } = await classifyLegacy(inv, policy, text, {
+        priorAccount: policy.priorAccount,
+        signal: env.signal,
+        onProgress: env.progress,
+      }));
+      if (report.heldGroups || report.holds.length)
+        return {
+          state: 'HOLD',
+          report,
+          next: 'Reconcile the held groups before takeover. The source is unchanged.',
+        };
+    } else groups = makeGroups(inv.items, policy, inv.level, proofs);
+    if (v2) partition(inv, groups);
     const map = new Map(inv.items.map((x) => [x.id, x]));
-    let sunk = 0;
+    let sunk = 0,
+      cached = false;
     for (const [i, g] of groups.entries()) {
       env.signal?.throwIfAborted();
       if (proofs) g.proof = proofs[i];
       const wires = await buildGroup(g, map, text);
-      if (proofs) {
+      if (g.proof) {
         await verifyLuna(g, wires.luna);
         sunk += g.proof.spentMicros;
       }
+      if (v2 && !g.proof && wires.luna.cacheKey) cached = true;
       g.hashes = roles.map((r) => wires[r].requestHash);
       if ((i + 1) % 100 === 0) env.progress?.({ preparedGroups: i + 1, total: groups.length });
     }
     const plan = {
-      version: 1,
+      version: v2 ? 2 : 1,
+      ...(v2 && {
+        generation: randomUUID(),
+        runtime: runtimeDigest(),
+        policyPath,
+        policyHash,
+        report: report ?? null,
+        cached,
+        pilot: pilotSelection(groups, policy, cached),
+      }),
       root: path.join(
         fs.realpathSync(path.dirname(path.resolve(o.workspace))),
         path.basename(path.resolve(o.workspace))
@@ -204,8 +315,15 @@ export async function planPair(o, env) {
       contextHash: digest(text),
       inv,
       groups,
-      sunk,
+      sunk: report?.sunkMicros ?? sunk,
     };
+    if (v2) {
+      plan.pilotBound = pilotBound(groups, policy, plan.pilot);
+      check(
+        groups.every((g) => fits(g, policy, policy.caps)),
+        'Cannot reserve a whole group under these limits.'
+      );
+    }
     checkPlan(plan);
     await checkInventory(inv);
     const root = destination(o.workspace, sources, true);
@@ -237,14 +355,14 @@ export function preview(plan, id) {
   const { policy: p, groups, inv } = plan;
   const estimates = {};
   for (const r of roles) {
-    const adopted = r === 'luna' && plan.basis === 'adopt-luna';
-    const requests = adopted ? 0 : groups.length,
+    const needed = r === 'luna' ? groups.filter((g) => !g.proof) : groups;
+    const requests = needed.length,
       price = p.profile[r].reserveMicros;
     estimates[r] = {
       model: p.profile[r].model,
       effort: p.profile[r].effort,
       transport: p.profile[r].transport,
-      newPhotos: adopted ? 0 : inv.items.length,
+      newPhotos: needed.reduce((n, g) => n + g.ids.length, 0),
       requests,
       maxRequests: requests * 2,
       coldUsd: (requests * price) / 1e6,
@@ -253,6 +371,20 @@ export function preview(plan, id) {
   }
   return {
     state: 'planned',
+    ...(plan.version === 2 && {
+      version: 2,
+      report: plan.report,
+      policy: p.schedule,
+      accounts: p.accounts,
+      destinations: roles.map((r) => p.profile[r].endpoint),
+      pilotBound: plan.pilotBound,
+      pilotGroups: plan.pilot.length,
+      pilotCap: p.pilot.cap,
+      sharedWorkers: p.sharedWorkers,
+      workers: p.workers,
+      adaptiveApproved: p.adaptiveApproved,
+      next: 'Review the local plan and take exclusive ownership before pilot.',
+    }),
     digest: id,
     basis: plan.basis,
     level: inv.level,

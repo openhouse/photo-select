@@ -484,39 +484,45 @@ process.env.PHOTO_SELECT_USER_EFFORT = finalReasoningEffort;
       console.log(`${provider}: private audit saved in ${journal.root}`);
     }
     const driver = liveRun?.provider || await getProvider(provider, { journal, requestController, config });
-    if (budgetUSD!==undefined) {
-      driver.sharedPlan={dir:absDir,budgetUSD,workers};
-      const {openPlan}=await import('./providers/openaiPlan.js');
-      await openPlan(driver.sharedPlan,finalModel);
-    }
     if (batchContext !== undefined) driver.contextText = batchContext;
     if (solPairedProbe) driver.solPairedProbe = true;
     const {withSelectionPeople} = await import('./selectionPeople.js');
-    const select = () => triageDirectory({
-      dir: absDir,
-      promptPath,
-      provider: driver,
-      onFlexWindow: current => { activeFlex=current; },
-      model: finalModel,
-      recurse,
-      curators,
-      contextPath,
-      fieldNotes,
-      verbose,
-      saveIo,
-      update,
-      forceRebuild,
-      stageConcurrency,
-      workers,
-      batchSize,
-      verbosity,
-      reasoningEffort: finalReasoningEffort,
-      retryNeedsReview,
-      needsReviewRetries,
-      targetLevelSize,
-      refreshPeopleIndex,
-    });
-    if (driver.knowledge && !driver.supportsPeopleMetadata) await select();
+    const select = async () => {
+      // Shared budget journals may only be created inside the source fence.
+      if (budgetUSD !== undefined) {
+        driver.sharedPlan = { dir: absDir, budgetUSD, workers };
+        const { openPlan } = await import('./providers/openaiPlan.js');
+        await openPlan(driver.sharedPlan, finalModel);
+      }
+      return triageDirectory({
+        dir: absDir,
+        promptPath,
+        provider: driver,
+        onFlexWindow: current => { activeFlex=current; },
+        model: finalModel,
+        recurse,
+        curators,
+        contextPath,
+        fieldNotes,
+        verbose,
+        saveIo,
+        update,
+        forceRebuild,
+        stageConcurrency,
+        workers,
+        batchSize,
+        verbosity,
+        reasoningEffort: finalReasoningEffort,
+        retryNeedsReview,
+        needsReviewRetries,
+        targetLevelSize,
+        refreshPeopleIndex,
+      });
+    };
+    if (driver.knowledge && !driver.supportsPeopleMetadata) {
+      const { withSourceFence } = await import('./pair/ownership.js');
+      await withSourceFence(absDir, select);
+    }
     else await withSelectionPeople({root:absDir,policyPath:program.opts().peoplePolicy,disabled:disablePhotoFilter,force:refreshPeopleIndex,signal:liveAbort.signal},select);
     } finally { restoreOutput(); await liveRun?.stop?.(); }
     console.log(liveRun ? `knowledge: curation and field notes saved in ${liveRun.root}` : "🎉  Finished triaging.");

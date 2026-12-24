@@ -3,8 +3,8 @@ id: photo-select-rfc-0024
 title: Give each photograph a second reading
 kind: research-inquiry
 status: draft
-stage: proposed
-implementation: Version 1 is opt-in. Version 2 and full-run acceptance are pending.
+stage: implemented
+implementation: Opt-in v2 available. The live pilot and the photographer's approval are separate.
 rfc: "0024"
 visibility: public-safe
 sensitivity: low
@@ -17,13 +17,13 @@ relations: [{type: uses_method, target: photo-select-multiround, href: ../../wik
 
 # RFC 0024 · Give each photograph a second reading
 
-## Revision 2 · Proposed
+## Revision 2 · Implemented for offline verification
 
 Imagine Luna set aside a photograph on Monday. On Thursday Meta sees it with the same nine neighbors, without seeing Luna’s answer. Meta keeps it. The photograph advances once, and the editor can read both discussions.
 
 Give Luna Max and Meta Xhigh the same assignments. Let either finish first. **Advance every photograph that either keeps. Set one aside only when both agree.**
 
-[Version 1](https://github.com/openhouse/photo-select/blob/6fbf6e7070748f5fe4df7cbc14af08745a9ef121/docs/rfcs/0024-luna-meta.md) waits for both replies per worker and requires a complete closed level for reuse. This revision proposes independent queues, group-by-group reuse and a reviewed launch from Level 1.
+[Version 1](https://github.com/openhouse/photo-select/blob/6fbf6e7070748f5fe4df7cbc14af08745a9ef121/docs/rfcs/0024-luna-meta.md) waits for both replies per worker and requires a complete closed level for reuse. Use a private `--policy` to select v2 with independent queues, group-by-group reuse and a reviewed launch from Level 1. Existing plans keep their original contract.
 
 ## Why start at the first cut?
 
@@ -63,5 +63,11 @@ Start by lending idle capacity to the other reader. Compare adaptive allocation 
 One private plan must show coverage, exceptions, reuse, new requests, prior spend, exposure, limits and projected time. Prove restart safety, test both providers under a bounded approval and complete the [blind editorial check](0020-multiround-selection.md). Preserve qualifying pilot work.
 
 Only a matching, approved, ready plan may offer one full-run command. Otherwise show the blocking evidence and the next action. A design review grants no spending or transfer authority.
+
+## Takeover boundary
+
+Use `pair audit --legacy` to observe the current writer. Arrange a graceful handoff before Level 2. Retire old launchers. Planning requires an exclusive inventory. A saved result must match its original request and its peers. Unverified history and pre-existing deeper cuts hold the handoff. Do not delete ledger records to clear a hold.
+
+Use `pair takeover` to claim the reviewed plan, then `pair ready` to see the next decision. A bounded `pair pilot` tests the actual destinations under separate authority. Only after verified results, any necessary `pair settle` and a private blind review can `pair approve` unlock a single start. The operator may release a drained generation with billing evidence. The joint selection is a set of manifests in the private workspace. The source folders stay intact.
 
 [Launch requirements](../specs/luna-meta-v2.md) · [Scheduling examples](../../wiki/pair-scheduling.md) · [Operator guide](../../skills/verify-luna-meta/SKILL.md)

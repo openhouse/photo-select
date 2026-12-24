@@ -8,12 +8,12 @@ sensitivity: low
 last_reviewed: 2026-12-24
 canonical_path: wiki/pair-scheduling.md
 summary: Check an interrupted level, reuse verified groups and compare independent schedules.
-relations: [{type: related_to, target: photo-select-rfc-0024, href: ../docs/rfcs/0024-luna-meta.md, context: Review the proposed takeover.}, {type: uses_method, target: photo-select-multiround, href: multiround.md, context: Account for the first-cut asides.}, {type: related_to, target: photo-select-rfc-0021, href: ../docs/rfcs/0021-rolling-flex.md, context: Preserve Flex recovery and admission.}]
+relations: [{type: related_to, target: photo-select-rfc-0024, href: ../docs/rfcs/0024-luna-meta.md, context: Review the takeover.}, {type: uses_method, target: photo-select-multiround, href: multiround.md, context: Account for the first-cut asides.}, {type: related_to, target: photo-select-rfc-0021, href: ../docs/rfcs/0021-rolling-flex.md, context: Preserve Flex recovery and admission.}]
 ---
 
 # Can Meta catch up with Luna?
 
-[Revision 2](../docs/rfcs/0024-luna-meta.md) proposes this workflow. Today the [group worker](../src/pair/runner.js) waits for both answers. The [importer](../src/pair/adopt.js) expects a closed, compatible level. Keep the current process in charge until an authorized handoff is available.
+[Revision 2](../docs/rfcs/0024-luna-meta.md) lets each reader finish independently. A new private policy selects this route. The [v1 group worker](../src/pair/runner.js) and [closed-level importer](../src/pair/adopt.js) remain available. For a running single-model project, start with a local observation. Only the stopped, locked project can establish reusable work.
 
 ## One photographer, two queues
 
@@ -21,8 +21,13 @@ Suppose Luna has finished four groups. The first has exact evidence, the second 
 
 ```mermaid
 flowchart TD
-    A[Full archive and all prior orders] --> B[One verified handoff]
-    B --> C{Evidence for each assignment}
+    A[Full archive and all prior orders] --> P[Locked plan]
+    P --> B[Exclusive takeover]
+    B --> T[Bounded pilot]
+    T --> E{Review and approval}
+    E -->|Ready| Q[One launch]
+    E -->|Held| D[Reconcile or release]
+    Q --> C{Evidence for each assignment}
     C -->|Verified Luna| M[Meta queue]
     C -->|Proven unsent| L[Luna queue]
     C -->|Proven unsent| M
@@ -54,4 +59,16 @@ For the fixed rows, round each reader’s group count up to whole waves and take
 
 Run `python3 -B -m unittest discover -s evals -p 'test_pair_schedule_study.py' -v` for [reference examples](../evals/test_pair_schedule_study.py). These examples start after evidence classification. They do not verify providers, simulate a production archive or authorize a launch.
 
-[Read the proposed launch checks](../docs/specs/luna-meta-v2.md) · [Check the operator procedure](../skills/verify-luna-meta/SKILL.md) · [See what Meta added](multiround.md#can-meta-join-an-existing-luna-run)
+## Inspect a takeover
+
+A plan can be technically sound while the live writer still owns the directory. An observation cannot promise a safe takeover. Read the original metering evidence before funding a replacement. In the private workspace, use `pair status` to distinguish work waiting for a provider from an unresolved charge. A released generation cannot resume.
+
+| Question | Implementation | Offline check |
+| --- | --- | --- |
+| Which earlier groups match? | [Receipts](../src/pair/legacy.js) and [partition](../src/core/pairLegacy.js) | [Ordinary Flex import](../tests/pairLegacy.test.js) |
+| Who controls this level? | [Ownership and settlement](../src/pair/ownership.js) | [Crash and release](../tests/pairOwnership.test.js) |
+| Can one reader proceed? | [Queues](../src/pair/queues.js) | [Pauses and backpressure](../tests/pairQueues.test.js) |
+| Should capacity shift? | [Allocation](../src/core/pairAllocation.js) | [Measurements and fallback](../tests/pairAllocation.test.js) |
+| Can the photographer start? | [Terms](../src/core/pairPolicy.js) and [launch](../src/pair/launch.js) | [Command and review gates](../tests/pairLaunch.test.js) |
+
+[Read the launch checks](../docs/specs/luna-meta-v2.md) · [Check the operator procedure](../skills/verify-luna-meta/SKILL.md) · [See what Meta added](multiround.md#can-meta-join-an-existing-luna-run)

@@ -28,7 +28,8 @@ async function requireDirectory(dir) {
 
 // The caller holds the workspace, selection and ordinary level locks through use.
 export async function resolveInput({ dir, level = 1, basis = 'fresh' }) {
-  requireInput(Number.isSafeInteger(level) && level > 0 && ['fresh', 'adopt-luna'].includes(basis));
+  requireInput(Number.isSafeInteger(level) && level > 0 && ['fresh', 'adopt-luna', 'catch-up'].includes(basis));
+  requireInput(basis !== 'catch-up' || level === 1, 'Catch-up requires the full first level.');
   requireInput((await lstat(path.resolve(dir))).isDirectory(), 'Source must be a directory.');
   let sourceDir = await realpath(dir);
   requireInput(
@@ -141,6 +142,74 @@ async function verifyPartition(dir, previous, map, keeps, keepMap) {
   return aside.length;
 }
 
+const materialized = (dir, location, name) =>
+  path.join(dir, location === 'source' ? '' : '_' + location, name);
+
+// Bind both the immutable archive and the ordinary writer's last filing.
+// A partial level may contain original photographs in all three buckets.
+async function predecessor({ sourceDir, archiveDir }) {
+  const batch = path.join(archiveDir, '.batch');
+  const dirs = [sourceDir, path.join(sourceDir, '_keep'), path.join(sourceDir, '_aside'), batch];
+  const stamps = [];
+  for (const dir of dirs) {
+    if (await optional(dir)) {
+      await requireDirectory(dir);
+      stamps.push(await directoryGeneration(dir));
+    } else stamps.push(null);
+  }
+  for (const leaf of ['jobs.ndjson', 'queued-order-v1.json']) {
+    const file = path.join(batch, leaf);
+    stamps.push((await optional(file)) ? await generation(file) : null);
+  }
+  requireInput(
+    !(await optional(path.join(batch, 'billing-pause.json'))),
+    'A billing hold remains in the original level.'
+  );
+  const review = await optional(path.join(sourceDir, 'NEEDS_REVIEW'));
+  requireInput(!review || (review.isFile() && !review.size), 'Reconcile the original review queue first.');
+  return stamps;
+}
+
+async function inspectPartial(paths) {
+  const { sourceDir, archiveDir } = paths;
+  requireInput(sourceDir !== archiveDir && !paths.priorArchiveDirs.length);
+  const before = await predecessor(paths);
+  const keeps = path.join(sourceDir, '_keep');
+  requireInput(!(await optional(archivePath(keeps, 2))) &&
+    !(await optional(path.join(keeps, '_keep'))) && !(await optional(path.join(keeps, '_aside'))),
+    'Catch-up requires a first level without an existing second cut.');
+  const names = await imageNames(archiveDir);
+  const current = await archiveIndex(archiveDir, names);
+  const locations = new Map();
+  const remaining = new Set(names);
+  for (const location of ['source', 'keep', 'aside']) {
+    const dir = materialized(sourceDir, location, '');
+    if (!(await optional(dir))) continue;
+    for (const n of await imageNames(dir)) {
+      requireInput(remaining.delete(n), 'Unknown or multiply filed photograph.');
+      locations.set(n, location);
+    }
+  }
+  requireInput(!remaining.size, 'Incomplete first-level membership.');
+  requireInput(isDeepStrictEqual(before, await predecessor(paths)));
+  return {
+    names,
+    expected: current.map,
+    editions: [{ dir: archiveDir, ...current.edition }],
+    excludedAsides: 0,
+    locations,
+    history: before,
+  };
+}
+
+async function checkLocation(inv, item) {
+  requireInput(item.stamp === await generation(item.path));
+  if (inv.basis === 'catch-up') {
+    requireInput(['source', 'keep', 'aside'].includes(item.location) &&
+      item.filingStamp === await generation(materialized(inv.sourceDir, item.location, item.filename)));
+  }
+}
+
 // Every prior input must appear in exactly one of the asides and the subsequent
 // level. Keepers can have moved deeper, so read the next archive when present.
 async function inspectLevel({ sourceDir, archiveDir, priorArchiveDirs }) {
@@ -235,8 +304,20 @@ async function bounded(rows, workers, signal, onProgress, task) {
   if (failed) throw failed;
 }
 
+// A v2 fresh run may never disguise a predecessor as an unattempted selection.
+// A single directory scan here is sufficient. verifyEdition binds membership
+// throughout the run, so the other reader never pays for an extra full scan.
+async function requireUnstarted({ sourceDir, archiveDir, priorArchiveDirs }) {
+  const prior = /^(?:_level-\d+|_keep|_aside|NEEDS_REVIEW|\.batch|\.photo-select-people-v1|\.photo-materialization|minutes-.*\.json)$/i;
+  requireInput(
+    sourceDir === archiveDir && !priorArchiveDirs.length && !(await readdir(sourceDir)).some(n => prior.test(n)),
+    'Prior selection detected. Reconcile the original level and use catch-up.'
+  );
+}
+
 export async function inventory({
   dir,
+  version,
   level = 1,
   basis = 'fresh',
   peopleFile,
@@ -248,9 +329,12 @@ export async function inventory({
 }) {
   const paths = await resolveInput({ dir, level, basis });
   const membership = await directoryGeneration(paths.archiveDir);
-  const { names, expected, editions, excludedAsides } = await inspectLevel(paths);
+  if (version === 2 && basis === 'fresh') await requireUnstarted(paths);
+  const { names, expected, editions, excludedAsides, locations, history } =
+    basis === 'catch-up' ? await inspectPartial(paths) : await inspectLevel(paths);
   const options = {
     dir: await realpath(dir),
+    ...(version === 2 && { version }),
     level,
     basis,
     noPeople,
@@ -277,11 +361,19 @@ export async function inventory({
       (!expected || expected[filename].sha256 === digest) && (!row || identity === digest),
       'Source image differs from the archive or pinned people identity.'
     );
+    let filing;
+    if (locations) {
+      const location = locations.get(filename);
+      const physical = await readOnce(materialized(paths.sourceDir, location, filename));
+      requireInput(hash(physical.bytes) === digest, 'Filed image differs from the first-level archive.');
+      filing = { location, filingStamp: physical.stamp };
+    }
     const prepared = await renderSurrogate(bytes, settings);
     items[index] = {
       id: hash(filename),
       filename,
       path: file,
+      ...filing,
       hash: digest,
       stamp,
       preparedHash: hash(prepared),
@@ -289,7 +381,7 @@ export async function inventory({
       people: row ? labels.apply(row.people) : [],
     };
   });
-  const inv = { ...options, ...paths, ...binding, editions, excludedAsides, membership, settings, items };
+  const inv = { ...options, ...paths, ...binding, editions, excludedAsides, membership, ...(history && { history }), settings, items };
   await verifyEdition(inv);
   return inv;
 }
@@ -306,7 +398,9 @@ export async function prepareItem(item) {
 // A cheap edition check per dispatch. The group's image bytes get a full
 // read in prepareItem, including a check of the actual resulting JPEG.
 export async function verifyEdition(inv, items = []) {
-  for (const item of items) requireInput(item.stamp === (await generation(item.path)));
+  if (inv.basis === 'catch-up')
+    requireInput(isDeepStrictEqual(inv.history, await predecessor(inv)), 'Predecessor changed after handoff.');
+  for (const item of items) await checkLocation(inv, item);
   const paths = await resolveInput(inv);
   requireInput(
     isDeepStrictEqual(paths, {
@@ -331,7 +425,8 @@ export async function verifyEdition(inv, items = []) {
 // of each file without rendering the whole selection a second time.
 export async function checkInventory(inv) {
   await verifyEdition(inv);
-  const { names, editions, excludedAsides } = await inspectLevel(inv);
+  const { names, editions, excludedAsides, locations } =
+    inv.basis === 'catch-up' ? await inspectPartial(inv) : await inspectLevel(inv);
   requireInput(
     inv.items.length === names.length &&
       inv.excludedAsides === excludedAsides &&
@@ -341,7 +436,8 @@ export async function checkInventory(inv) {
     requireInput(
       item.filename === names[i] &&
         item.path === path.join(inv.archiveDir, names[i]) &&
-        item.stamp === (await generation(item.path))
+        (!locations || locations.get(item.filename) === item.location)
     );
+    await checkLocation(inv, item);
   });
 }

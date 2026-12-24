@@ -81,7 +81,12 @@ export async function readGroup(file) {
   } finally {await h.close();}
 }
 
-export async function withSelectionPeople({root,store,disabled,force,signal,policyPath}, action) {
+export async function withSelectionPeople(options, action) {
+  const { withSourceFence } = await import('./pair/ownership.js');
+  return withSourceFence(options.root, () => selectWithPeople(options, action));
+}
+
+async function selectWithPeople({root,store,disabled,force,signal,policyPath}, action) {
   const {project,dir,pin}=await peoplePaths(root,store);
   const prior=await readPin(pin);
   const labels=await labelPolicy(policyPath);

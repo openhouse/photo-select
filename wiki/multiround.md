@@ -8,7 +8,7 @@ sensitivity: low
 last_reviewed: 2026-12-24
 canonical_path: wiki/multiround.md
 summary: Trace one disagreement through matched votes, a verified level handoff and a fresh paired review.
-relations: [{type: uses_method, target: photo-select-pair-scheduling, href: pair-scheduling.md, context: Follow the proposed handoff.}, {type: uses_method, target: photo-select-people-snapshot, href: people-snapshot.md, context: Freeze one edition for both readers.}, {type: related_to, target: photo-select-rfc-0024, href: ../docs/rfcs/0024-luna-meta.md, context: Plan an independent second reading.}, {type: related_to, target: photo-select-rfc-0020, href: ../docs/rfcs/0020-multiround-selection.md, context: Read the proposed pilot.}, {type: uses_method, target: photo-select-model-comparison, href: model-comparison.md, context: Start with the shared 500 photographs.}]
+relations: [{type: uses_method, target: photo-select-pair-scheduling, href: pair-scheduling.md, context: Follow the verified handoff.}, {type: uses_method, target: photo-select-people-snapshot, href: people-snapshot.md, context: Freeze one edition for both readers.}, {type: related_to, target: photo-select-rfc-0024, href: ../docs/rfcs/0024-luna-meta.md, context: Plan an independent second reading.}, {type: related_to, target: photo-select-rfc-0020, href: ../docs/rfcs/0020-multiround-selection.md, context: Read the proposed pilot.}, {type: uses_method, target: photo-select-model-comparison, href: model-comparison.md, context: Start with the shared 500 photographs.}]
 ---
 
 # What survives the next cut?
@@ -27,7 +27,7 @@ Imagine a photograph that Luna set aside. Meta kept it. Does the editor see it a
 
 ## Can Meta join an existing Luna run?
 
-[The existing workflow](../docs/specs/luna-meta.md) requires an exclusive, closed handoff. [RFC 0024 revision 2](../docs/rfcs/0024-luna-meta.md) proposes [independent queues and partial reuse](pair-scheduling.md). Imagine two photographs from the same ten. Luna kept the first and set the second aside. To give the second a fair hearing, show Meta both photographs and their eight neighbors. A closed level with verified Luna Max receipts can supply that group. A folder of keeps cannot.
+[The v1 workflow](../docs/specs/luna-meta.md) requires an exclusive, closed handoff. [RFC 0024 revision 2](../docs/rfcs/0024-luna-meta.md) adds [independent queues and partial reuse](pair-scheduling.md). Use `--policy` on a new plan after the prior writer drains. Imagine two photographs from the same ten. Luna kept the first and set the second aside. To give the second a fair hearing, show Meta both photographs and their eight neighbors. An independently verified Luna Max receipt and its original assignment can supply that group even when other groups remain unfinished. A folder of keeps cannot.
 
 | Saved votes | Photographs | Also picked by Astra | Next cut |
 | --- | ---: | ---: | --- |
