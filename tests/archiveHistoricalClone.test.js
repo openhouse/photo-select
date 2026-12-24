@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,46 @@ async function identity(file) {
   const st = await fs.lstat(file, {bigint:true});
   return {dev:String(st.dev), ino:String(st.ino)};
 }
+
+it.skipIf(process.platform !== 'darwin').each([926,944])('registers and reopens a deep archive with a %i-byte directory', async (length) => {
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'deep-receipt-')));
+  let working = temp;
+  const workingLength = length - '/_level-146'.length;
+  while (Buffer.byteLength(working) + 12 < workingLength) working = path.join(working, '_keep');
+  working = path.join(working, 'x'.repeat(workingLength - Buffer.byteLength(working) - 1));
+  const dir = path.join(working, '_level-146');
+  const input = path.join(working,'photo.jpg'), archive = path.join(dir,'photo.jpg');
+  const keeper = path.join(temp,'keeper.jpg'), parked = path.join(temp,'old.jpg');
+  const bytes = Buffer.alloc(128 * 1024, 17);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  vi.stubEnv('PHOTO_SELECT_HISTORICAL_HASH_SCRATCH',temp);
+  vi.stubEnv('PHOTO_COPY_POLICY','require-clone');
+  try {
+    await fs.mkdir(dir,{recursive:true});
+    for (const file of [keeper,input,parked]) await fs.writeFile(file,bytes);
+    await strictClone(keeper,archive);
+    const proof = {assetId:'deep',resource:'keeper.jpg',sha256,keeperPath:keeper,
+      inputId:await identity(input),keeperId:await identity(keeper),destinationId:await identity(archive),
+      displaced:{path:parked,id:await identity(parked)}};
+    const lookup = async () => ({assetId:'deep',resource:'keeper.jpg',path:keeper});
+    const first = await adoptHistoricalArchive(input,archive,proof,lookup);
+    expect(await ensureClone(input,archive)).toBe('skipped');
+    expect((await adoptHistoricalArchive(input,archive,proof,lookup)).operationId).toBe(first.operationId);
+    const key = createHash('sha256').update('photo.jpg').digest('hex');
+    const tail = path.join('.photo-materialization',key.slice(0,2),key+'.json');
+    expect(Buffer.byteLength(path.join(dir,tail))+4).toBeGreaterThanOrEqual(1024);
+    const shard = path.dirname(path.join(dir,tail));
+    const record = JSON.parse(execFileSync('/bin/cat',[key+'.json'],{cwd:shard,encoding:'utf8'}));
+    expect(record.current).toMatchObject({operationId:first.operationId,sourcePath:input,destination:proof.destinationId});
+    expect(record.lastAttempt).toMatchObject({outcome:'reused',operationId:first.operationId});
+  } finally {
+    vi.unstubAllEnvs();
+    // Clean up from the shard's short parent even on Darwin versions where
+    // recursive removal constructs a full path to every receipt.
+    if (await fs.stat(dir).catch(()=>null)) execFileSync('/bin/rm',['-rf','.photo-materialization'],{cwd:dir});
+    await fs.rm(temp,{recursive:true,force:true});
+  }
+});
 
 it.skipIf(process.platform !== 'darwin')('binds an untagged legacy archive to its actual input and indexed keeper', async () => {
   const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'level-storage-')));

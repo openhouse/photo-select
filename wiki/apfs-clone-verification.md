@@ -5,7 +5,7 @@ kind: method
 status: maintained
 visibility: public-safe
 sensitivity: low
-last_reviewed: 2026-12-01
+last_reviewed: 2026-12-23
 canonical_path: wiki/apfs-clone-verification.md
 summary: Measure APFS sharing and independent edits across exports, selection rounds and historical archive repairs.
 relations: [{type: related_to, target: photo-select-rfc-0015, href: ../docs/rfcs/0015-apfs-clone-materialization.md, context: Implemented cross-project copy contract.}]
@@ -86,3 +86,11 @@ A Photo Filter score folder records a selection for an album, person filter and 
 A closing survey checks what arrived or changed while the repairs ran. The private result pairs a dated volume cutoff with the outcome of each current file version. Gaps and unresolved matches remain visible when the worker queues empty. [Closing survey method](../docs/specs/apfs-clone-materialization.md#closing-the-volume-survey) · [Regression cases](../evals/test_apfs_closing_survey.py)
 
 An integration source mirror connects three records. Its level list identifies the original photos, its manifest names the copied files and original file IDs, and its consuming round identifies the bytes it reads. Those links let the survey repair a verified mirror while preserving the original identity cited by the project. [Source mirror acceptance criteria](../docs/specs/apfs-clone-materialization.md#filtered-integration-source-mirrors) · [Roster and identity tests](../evals/test_apfs_integration_mirrors.py)
+
+## When can a selection resume?
+
+A [prepared archive](../docs/specs/apfs-clone-materialization.md#restarting-a-selection)
+can establish continuity of the same APFS objects. The [Flex queue](openai-batch.md)
+separately decides whether the outstanding requests are safe to resume.
+Neither record can authorize the other. The [restart tests](../tests/archive/fastResume.test.js)
+check both boundaries.

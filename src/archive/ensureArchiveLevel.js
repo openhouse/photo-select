@@ -3,7 +3,8 @@ import path from "node:path";
 import { ensureClone } from "./ensureClone.js";
 import { Manifest } from "./manifest.js";
 import { StageTracker } from "./stageTracker.js";
-import { SimpleSemaphore } from "../lib/semaphore.js";
+import { openProofs } from "../storage/archiveProof.js";
+import { verifyArchiveBytes } from "../storage/materialize.js";
 
 const DEFAULT_PROGRESS_INTERVAL = 1000;
 let didLogStrategy = false;
@@ -54,7 +55,9 @@ export async function ensureArchiveLevel({
 
   const counters = { created: 0, refreshed: 0, skipped: 0, errors: 0 };
   const failedFiles = [];
-  const queue = new SimpleSemaphore(concurrency);
+  const proofs = update && !forceRebuild ? await openProofs(levelDir) : undefined;
+  const deferred = new Map();
+  let generationHits = 0;
   const start = Date.now();
   let processed = 0;
   let flushed = 0;
@@ -67,14 +70,19 @@ export async function ensureArchiveLevel({
     );
   }
 
-  const tasks = files.map(async (src) => {
-    const dest = path.join(levelDir, path.basename(src));
-    tracker.incrementQueued();
-
-    await queue.run(async () => {
+  let cursor = 0;
+  async function worker() {
+    while (cursor < files.length) {
+      const src = files[cursor++];
+      const dest = path.join(levelDir, path.basename(src));
+      tracker.incrementQueued();
       try {
         await ensureClone(src, dest, {
-          manifest,
+          manifest, proofs,
+          onVerified: pair => {
+            deferred.set(src,pair);
+            if (pair.both) generationHits++;
+          },
           root: levelDir,
           update,
           force: forceRebuild || !update,
@@ -124,28 +132,40 @@ export async function ensureArchiveLevel({
           await tracker.updateRunFile();
         }
       }
-    });
-  });
+    }
+  }
 
-  await Promise.all(tasks);
+  const width = Math.min(files.length, Math.ceil(concurrency));
+  await Promise.all(Array.from({length:width}, worker));
   await tracker.flush();
   await manifest.flush();
   await tracker.updateRunFile();
 
   if (counters.errors === 0) {
     await tracker.markComplete();
+    if (proofs) await proofs.save().catch(() => console.warn("Archive proof cache unavailable. Future runs may need full reads."));
   }
 
   const elapsed = Date.now() - start;
   console.log(
-    `archive: created=${counters.created} refreshed=${counters.refreshed} skipped=${counters.skipped} errors=${counters.errors} elapsed=${Math.round(
+    `archive: created=${counters.created} refreshed=${counters.refreshed} skipped=${counters.skipped} errors=${counters.errors} generation_pairs=${generationHits} elapsed=${Math.round(
       elapsed / 1000
     )}s`
   );
 
   await manifest.writeSnapshot().catch(() => {});
 
-  return { ...counters, failed: failedFiles.map((f) => f.src) };
+  async function verifyGroup(batch) {
+    try {
+      for (const src of batch) {
+        if (deferred.has(src)) await verifyArchiveBytes(src,path.join(levelDir,path.basename(src)),deferred.get(src));
+      }
+    } catch (cause) {
+      await rm(tracker.okFile,{force:true}).catch(()=>{});
+      throw Object.assign(new Error("Archive changed before submission. Stop and check the group.",{cause}),{code:"ARCHIVE_HELD"});
+    }
+  }
+  return { ...counters, generationHits, verifyGroup, failed: failedFiles.map((f) => f.src) };
 }
 
 export default ensureArchiveLevel;

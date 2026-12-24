@@ -319,8 +319,8 @@ through to the script unchanged.
 | `--field-notes` | `false` | Enable notebook updates via field-notes workflow |
 | `--verbose` | `false` | Print extra logs |
 | `--save-io` | `false` | Save prompts and responses for debugging |
-| `--update [bool]` | `true` | Reuse archived files when unchanged; `false` forces re-clone |
-| `--force-rebuild` | `false` | Ignore the archive manifest and rebuild every file |
+| `--update [bool]` | `true` | Verify the archive and reuse unchanged files. `false` requests a refresh |
+| `--force-rebuild` | `false` | Request an explicit refresh while preserving displaced versions and checking receipts |
 | `--stage-concurrency` | *(unset)* | Override filesystem staging concurrency (`PHOTO_SELECT_STAGE_CONCURRENCY` / `PHOTO_SELECT_FS_CONCURRENCY`) |
 | `--workers` | *(unset)* | Max number of concurrent sessions. For batch, this caps in-flight jobs per level |
 | `--batch-check-interval` | `60s` | Poll cadence for `photo-select batch watch` |
@@ -351,15 +351,31 @@ available RAM.
 
 #### Resume semantics
 
-Interrupted runs resume quickly. Each `_level-*` archive keeps an append-only manifest
-(`.ps-manifest.jsonl` plus a snapshot `.manifest.json`), a staging log (`.staged.jsonl`),
-and a heartbeat file (`.run.json`). After all files finish cloning, a `.ok` sentinel is
-written. On restart, `photo-select` skips any level that already has `.ok`, and for
-other levels it skips individual files whose size/mtime match the manifest. Use
-`--update false` to disable this cache (re-cloning every file) or `--force-rebuild`
-to ignore existing manifests. Filesystem concurrency defaults to 12 (from
-`PHOTO_SELECT_FS_CONCURRENCY`); override it with `PHOTO_SELECT_STAGE_CONCURRENCY`
-or the `--stage-concurrency` flag when staging needs to be throttled.
+On restart Photo Select checks every eligible working file against its level
+archive before curation. A previous `.ok`, matching filenames or matching dates
+alone cannot authorize reuse. For local Flex selections, an unresolved earlier
+request can stop the run **before** archive staging. Reconcile tickets before
+switching versions. Keep one selection process in charge of moving files.
+
+On macOS, eligible APFS pairs can reuse verified hashes while the file identities
+and write generations still match. Each affected group gets fresh SHA-256 reads
+of both copies before processing. Set `PHOTO_SELECT_FULL_VERIFY=1` to read all
+bytes at startup, including when you suspect disk trouble. See the
+[verification contract](docs/specs/apfs-clone-materialization.md#restarting-a-selection).
+
+Older levels lack generation evidence. To prepare it ahead of a planned restart,
+run this optional command from the checkout. Supply the archive directory.
+It reads the remaining pairs and writes only private cache keys outside the
+selection. It can cause substantial disk traffic. It never contacts a provider,
+moves files, clears requests or launches the selection.
+
+```sh
+node scripts/prepare-archive-resume.mjs "/path/to/project/_level-001"
+```
+
+Use the same absolute paths at restart. Archive concurrency defaults to 12.
+Override it with `--stage-concurrency`, `PHOTO_SELECT_STAGE_CONCURRENCY` or
+`PHOTO_SELECT_FS_CONCURRENCY`.
 
 Recursive runs settle every photo in the current level before deciding what happens
 next. If the completed level is unanimous—every photo is in `_keep`, or every photo
@@ -676,7 +692,7 @@ through that API, so no extra flags are needed.
    By default, if every photo at a level is kept or every photo is set aside, recursion
    stops early. With `--target-level-size N`, unanimous keep above `N` continues until
    a completed level contains at most `N` source photos; unanimous aside still stops.
-7. On the first pass of each level a `_level-XXX` folder is created next to `_keep` and `_aside` containing a snapshot of the images originally present. If any files fail to copy after three retries (common on network drives), their paths are recorded in `failed-archives.txt` inside that folder.
+7. On the first pass of each level a `_level-XXX` folder is created next to `_keep` and `_aside` containing a snapshot of the images originally present. If staging fails, Photo Select records the affected paths in `failed-archives.txt` inside that folder and holds the level before curation.
 8. Stop when a directory has zero unclassified images.
 
 ### Billing interruptions

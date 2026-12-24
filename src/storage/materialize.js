@@ -1,11 +1,12 @@
 // RFC 0015. Both independently installed apps ship this storage protocol.
+import { archiveVersion, proofKey } from './archiveProof.js';
 import { constants as F, createReadStream, createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import * as fs from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { strictClone, unsupported, lock, exchange, publishNew, renameExclusive,
-  readAssetTag, writeAssetTag, cloneForHistoricalRead, cloneAllocation } from './native.js';
+  readAssetTag, writeAssetTag, cloneForHistoricalRead, cloneAllocation, deepReceipt } from './native.js';
 
 export function copyPolicy(value = process.env.PHOTO_COPY_POLICY ||
     (process.platform === 'darwin' ? 'require-clone' : 'allow-copy')) {
@@ -62,21 +63,32 @@ async function historicalHash(source, sourceStat, scratch) {
 }
 
 const hashes = new Map();
-async function inspect(file, withAllocation = false) {
+async function inspect(file, withAllocation = false, {proofs,expected,publishedStage,fresh=false}={}) {
   const h = await fs.open(file, F.O_RDONLY | (F.O_NOFOLLOW || 0));
   try {
     const st = await h.stat({bigint: true});
     if (!st.isFile()) throw held('Expected a regular file: ' + file);
     const key = stamp(st);
-    let sha256 = hashes.get(key);
+    const version = proofs && archiveVersion(h.fd, st);
+    const hit = Boolean(version && expected && proofs.has(proofKey(version,st.ctimeNs,expected)));
+    // An exclusive publication can change ctime. Only transfer the hash
+    // from the just-read stage if the same object and generation survived.
+    const published = version && version === publishedStage?.version;
+    let sha256;
+    if (hit) sha256 = expected;
+    else if (published) sha256 = publishedStage.sha256;
+    else if (!proofs && !fresh) sha256 = hashes.get(key);
     if (!sha256) {
       const scratch = process.env.PHOTO_SELECT_HISTORICAL_HASH_SCRATCH;
       sha256 = scratch ? await historicalHash(h, st, scratch) : await hashHandle(h);
     }
+    if (version && version !== archiveVersion(h.fd,await h.stat({bigint:true})))
+      throw held('Archive generation changed during verification');
     if (key !== stamp(await statFile(file))) throw held('File changed during verification: ' + file);
     if (hashes.size >= 1024) hashes.delete(hashes.keys().next().value);
-    hashes.set(key, sha256);
-    return {id: objectId(st), stamp: key, sha256, allocation: withAllocation ? cloneAllocation(h.fd) : null, logicalBytes: Number(st.size), links: Number(st.nlink),
+    if (version) proofs.remember(proofKey(version,st.ctimeNs,sha256));
+    if (!hit && !published) hashes.set(key, sha256);
+    return {hit, version, id: objectId(st), stamp: key, sha256, allocation: withAllocation ? cloneAllocation(h.fd) : null, logicalBytes: Number(st.size), links: Number(st.nlink),
       mode: Number(st.mode & 0o777n), mtimeNs: st.mtimeNs, atimeNs: st.atimeNs};
   } finally { await h.close(); }
 }
@@ -95,6 +107,9 @@ export async function photoFileSha256(file) {
 async function writeState(file, state) {
   // One writer holds the shard lock. An interrupted temp is safe to overwrite.
   const temp = file + '.tmp';
+  if (process.platform === 'darwin' && Buffer.byteLength(temp) >= 1024) {
+    return deepReceipt(file, JSON.stringify(state) + '\n');
+  }
   const h = await fs.open(temp, 'w', 0o600);
   try { await h.writeFile(JSON.stringify(state) + '\n'); await h.sync(); }
   finally { await h.close(); }
@@ -112,7 +127,9 @@ async function withRecord(dest, request, fn) {
   try {
     await lock(h);
     const file = path.join(store, key + '.json');
-    const state = await optional(async () => JSON.parse(await fs.readFile(file, 'utf8'))) ||
+    const readRecord = () => process.platform === 'darwin' && Buffer.byteLength(file) >= 1024
+      ? deepReceipt(file) : fs.readFile(file, 'utf8');
+    const state = await optional(async () => JSON.parse(await readRecord())) ||
       {schema: 1, name, current: null};
     if (state.schema !== 1 || state.name !== name) throw held('Unrecognized receipt: ' + dest);
     const record = {file, state, stage: path.join(store, key + '.stage'), dest};
@@ -207,10 +224,15 @@ export async function materialize(srcPath, destPath, options = {}) {
   const role = options.role || 'editable-copy', policy = copyPolicy(options.policy);
   return withRecord(dest, {requested:policy, sourcePath:src, role}, async record => {
     const {file, state, stage} = record;
-    const source = await inspect(src);
-    const rendition = renditionOf(src, source, options);
-    const existing = await optional(() => inspect(dest));
     const prior = state.current;
+    const proofs = role==='level-archive' && !options.refresh && !options.clone &&
+      (!prior || (prior.primitive==='clonefile' && prior.sourcePath===src &&
+      prior.outcome==='cloned' && prior.role===role)) ? options.proofs : undefined;
+    const evidence = {proofs,expected:prior?.sha256,fresh:role==='level-archive' && process.env.PHOTO_SELECT_FULL_VERIFY==='1'};
+    const source = await inspect(src,false,evidence);
+    if (role==='level-archive' && source.links!==1) throw held('Aliased working file: '+src);
+    const rendition = renditionOf(src, source, options);
+    const existing = await optional(() => inspect(dest,false,evidence));
     if (existing) {
       if (prior?.primitive === 'verified-frozen-library-clone') {
         const tag = readAssetTag(src);
@@ -238,6 +260,9 @@ export async function materialize(srcPath, destPath, options = {}) {
         if (registeredArchive && (source.stamp !== stamp(await statFile(src)) || existing.stamp !== stamp(await statFile(dest)))) {
           throw held('Historical archive or its working input changed during reuse: ' + dest);
         }
+        if (source.hit || existing.hit) options.onVerified?.({
+          sha256:prior.sha256, source:source.stamp, archive:existing.stamp, both:source.hit && existing.hit,
+        });
         return {...prior, creationOutcome: prior.outcome, outcome: 'reused', requested: policy,
           reusedAt: new Date().toISOString(), ...(registeredArchive ? {verifiedInput:source.id} : {})};
       }
@@ -247,7 +272,7 @@ export async function materialize(srcPath, destPath, options = {}) {
     try {
       const transfer = await makeStage(src, stage, source, policy, options.clone || strictClone);
       if (rendition.assetId) writeAssetTag(stage, rendition);
-      const staged = await inspect(stage);
+      const staged = await inspect(stage,false,{proofs});
       if (sameId(source.id, staged.id) || staged.links !== 1 || staged.sha256 !== source.sha256 ||
           stamp(await statFile(src)) !== source.stamp) throw held('Source or staged version changed: ' + src);
       const completed = {schema: 1, operationId: randomUUID(), recordedAt: new Date().toISOString(), role,
@@ -265,6 +290,11 @@ export async function materialize(srcPath, destPath, options = {}) {
       }
       await reconcile(record);
       if (state.current?.operationId !== completed.operationId) throw held('Published destination was replaced before commit: ' + dest);
+      if (staged.version && transfer.primitive==='clonefile') {
+        const published = await inspect(dest,false,{proofs,publishedStage:staged});
+        if (published.sha256!==staged.sha256 || !sameId(published.id,staged.id) || published.links!==1)
+          throw held('Published archive changed during verification');
+      }
       return {...completed, refreshed: Boolean(existing)};
     } finally {
       // An intent may have committed its file before a subsequent error. Replay
@@ -418,4 +448,18 @@ export async function moveWorkingFile(srcPath, destPath, role) {
     if (state.current?.operationId !== next.operationId) throw held('Decision path was replaced before commit: ' + dest);
     return next;
   });
+}
+
+
+// No writes to the selection. With no cache, force two fresh byte reads.
+export async function verifyArchiveBytes(src,dest,{sha256,source,archive},proofs) {
+  if (!/^[0-9a-f]{64}$/.test(sha256)) throw held('Missing archive digest');
+  const evidence={proofs,expected:sha256,fresh:true};
+  const a=await inspect(src,false,evidence);
+  const b=await inspect(dest,false,evidence);
+  if (a.links!==1 || b.links!==1 || sameId(a.id,b.id) ||
+      a.sha256!==sha256 || b.sha256!==sha256 || (source && a.stamp!==source) ||
+      (archive && b.stamp!==archive) || a.stamp!==stamp(await statFile(src)))
+    throw held('Archive pair no longer matches');
+  return a.hit && b.hit;
 }

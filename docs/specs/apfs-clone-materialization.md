@@ -151,3 +151,35 @@ Some integration games copy a filtered selection of an original level into `_sou
 The manifest records the original file ID and modification time. Preserve that original identity on the authenticated volume across every repair workflow. Reopen both files, hash the original and the mirror using disposable read clones, and compare the recorded time at the producer’s precision. The current mount’s device number can change after a remount. Check the current volume identity and the original file ID independently. The historical time tolerance applies to interpreting the producer’s records. The replacement still preserves the full destination timestamps measured during the transaction.
 
 Require one verified library edition for each replacement. Reopen every consuming integration round and dependent midpoint before exchange and after replacement. Independently recheck the ordinary readback, separate recovery image and native sharing before crediting the released allocation. Keep ambiguous renditions, changed rounds and missing evidence in the per-path record. [Source inventory checks](../../evals/apfs_integration_mirrors.py) · [Regression cases](../../evals/test_apfs_integration_mirrors.py)
+
+## Restarting a selection
+
+The entire eligible level must pass before processing. Inside the existing
+receipt lock, reconcile pending operations, check the rendition and destination
+identity, reject aliases and respect the copy policy. Keep historical and
+refresh paths on the original checks. A staging failure holds the whole level.
+
+For ordinary APFS clones, compare each file against a previous stable SHA-256
+read of that exact object. The key binds the digest to the volume UUID, device,
+inode, birth time, size, nanosecond modification and change times and a nonzero
+Darwin write generation (`getattrlist(2)`, `ATTR_CMN_GEN_COUNT`). Compare the
+generation on the open handle before and after inspection. A rename of a
+just-hashed exclusive stage may advance its change time. Reopen the published
+object and bind the new change time only after confirming the same generation
+and identity. Missing or invalid evidence requires a byte read. A change during
+verification holds the file.
+
+Before an affected group starts, reread both files in full and check their
+startup identities again. A mismatch stops the queue. A generation compares
+filesystem writes and cannot detect silent media damage. Such damage could be
+discovered later than under a full startup scan. Use `PHOTO_SELECT_FULL_VERIFY=1`
+for an upfront media check. No mode establishes an independent backup.
+
+The optional preparation script reads the active siblings of a named archive,
+leaves its journals untouched and checkpoints every 5,000 observations.
+`verified` includes `reused` pairs. `absent` means a working path disappeared.
+Inspect failures separately. A checkpoint can speed the next launch but never
+clears it. The default private cache lives under
+`~/Library/Caches/photo-select/archive-v1`. An override via
+`PHOTO_SELECT_RESUME_DIR` must be private and outside the selection.
+[Regression cases](../../tests/archive/fastResume.test.js)

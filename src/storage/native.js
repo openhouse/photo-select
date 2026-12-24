@@ -1,9 +1,10 @@
 // The OS operations in this module must either perform the requested operation
 // or return its real error. In particular, a best-effort copy cannot earn a clone receipt.
 import koffi from 'koffi';
-import { constants } from 'node:fs';
-import { copyFile, link, unlink } from 'node:fs/promises';
-import { getSystemErrorName } from 'node:util';
+import { constants, fsync, readFile, writeFile } from 'node:fs';
+import { copyFile, link, open, unlink } from 'node:fs/promises';
+import path from 'node:path';
+import { getSystemErrorName, promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const darwin = process.platform === 'darwin';
@@ -12,6 +13,9 @@ const libc = windows ? null : koffi.load(null);
 const clonefile = darwin && libc.func('int clonefile(const char *, const char *, unsigned int)');
 const cloneHandleAt = darwin && libc.func('int fclonefileat(int, int, const char *, unsigned int)');
 const renamex = darwin && libc.func('int renamex_np(const char *, const char *, unsigned int)');
+const openAt = darwin && libc.func('int openat(int, const char *, int, ...)');
+const renameAt = darwin && libc.func('int renameat(int, const char *, int, const char *)');
+const closeFd = darwin && libc.func('int close(int)');
 const flock = !windows && libc.func('int flock(int, int)');
 let renameat2;
 if (process.platform === 'linux') {
@@ -31,6 +35,28 @@ export const unsupported = new Set(['EXDEV', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 
 export function cloneForHistoricalRead(sourceFd, directoryFd, name) {
   if (!darwin) throw Object.assign(new Error('Historical reads require native APFS clones'), {code:'ENOTSUP'});
   check(cloneHandleAt(sourceFd, directoryFd, name, 0), 'fclonefileat');
+}
+
+// The image path can fit Darwin's PATH_MAX while its longer receipt path cannot.
+// Open by the leaf name under the same locked shard and preserve atomic publication.
+export async function deepReceipt(file, contents) {
+  const dir = await open(path.dirname(file), constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    const name = path.basename(file);
+    const writing = contents !== undefined;
+    const leaf = writing ? name + '.tmp' : name;
+    const flags = writing ? constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC : constants.O_RDONLY;
+    const darwinCloseOnExec = 0x01000000;
+    const fd = openAt(dir.fd,leaf,flags | constants.O_NOFOLLOW | darwinCloseOnExec,'int',0o600);
+    if (fd < 0) check(fd,'openat receipt');
+    try {
+      if (!writing) return await promisify(readFile)(fd,'utf8');
+      await promisify(writeFile)(fd,contents);
+      await promisify(fsync)(fd);
+    } finally { check(closeFd(fd),'close receipt'); }
+    check(renameAt(dir.fd,leaf,dir.fd,name),'renameat receipt');
+    await dir.sync();
+  } finally { await dir.close(); }
 }
 
 export async function strictClone(src, dest) {
@@ -59,21 +85,22 @@ function windowsCalls() {
   return win;
 }
 
-export async function lock(handle) {
+export async function lock(handle, {wait=true}={}) {
   for (;;) {
     if (windows) {
       const api = windowsCalls();
-      if (api.lock(api.handle(handle.fd), 0, 0, 1, 0)) return;
+      if (api.lock(api.handle(handle.fd), 0, 0, 1, 0)) return true;
       const error = api.lastError();
       if (error !== 33) throw new Error('LockFile failed: ' + error);
     } else {
       const result = flock(handle.fd, 2 | 4); // LOCK_EX | LOCK_NB
-      if (result === 0) return;
+      if (result === 0) return true;
       const code = getSystemErrorName(-koffi.errno());
       if (!['EAGAIN', 'EWOULDBLOCK', 'EINTR'].includes(code)) {
         throw Object.assign(new Error('flock failed: ' + code), {code});
       }
     }
+    if (!wait) return false;
     await delay(15);
   }
 }

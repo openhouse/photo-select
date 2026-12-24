@@ -123,3 +123,12 @@ Before giving a workflow an extra turn, check how quickly recent batches complet
 At the end of a repair, compare the fresh event-covered census with the repair records by path and file version. Send new eligible versions through the ordinary workflow, then repeat the check. Reopen both sides to confirm shared storage. Retain an itemized private exception list and the event cutoff with each result. Run `python3 -B evals/apfs_closing_survey.py report.json` to check the recorded conclusion. [Closing the volume survey](../../docs/specs/apfs-clone-materialization.md#closing-the-volume-survey)
 
 For an integration source mirror, follow its producer manifest to the original level and its consumer receipt to the round that reads it. Check the full filtered roster. Reserve the original file IDs named in that manifest before selecting a repair anywhere on the volume. Recover a mirror only after its exact library edition, original photo and consuming rounds all verify. [Filtered source mirror acceptance criteria](../../docs/specs/apfs-clone-materialization.md#filtered-integration-source-mirrors)
+
+## Restart rehearsal
+
+Run `npm run evals:archive-resume` on macOS. Compare fresh processes using
+the same synthetic level with and without `PHOTO_SELECT_FULL_VERIFY=1`.
+Report time through the first verified group separately from all reads.
+Check restored timestamps, a replaced archive, new links, late arrivals,
+an unavailable cache and a previous request. Never delete old tickets to
+prepare a restart. [Contract](../../docs/specs/apfs-clone-materialization.md#restarting-a-selection)
