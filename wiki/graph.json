@@ -3,6 +3,8 @@
   "rootId": "photo-select-wiki",
   "registry": "authored-local-adaptation",
   "nodes": [
+    {"id":"source.people-flex-intervals","kind":"source","status":"maintained","url":"https://github.com/openhouse/photo-select/blob/feature/open-weights/tests/flexOverlap.test.js","visibility":"public-safe","sensitivity":"low","title":"Measure concurrency from completed ticket intervals."},
+    {"id":"source.people-cross-http","kind":"source","status":"maintained","url":"https://github.com/openhouse/photo-select/blob/feature/open-weights/evals/people-http.mjs","visibility":"public-safe","sensitivity":"low","title":"Follow a reviewed withdrawal through two HTTP pages and an offline restart."},
     {"id":"photo-select-rfc-0021","kind":"research-inquiry","status":"draft","path":"docs/rfcs/0021-rolling-flex.md","visibility":"public-safe","sensitivity":"low"},
     {"id":"source.people-snapshot-interop","kind":"source","status":"maintained","url":"https://github.com/openhouse/photo-select/blob/feature/open-weights/evals/check-people-interoperability.mjs","visibility":"public-safe","sensitivity":"low","title":"Exercise both checkouts on the same synthetic records."},
     {"id":"photo-select-rfc-0023","kind":"research-inquiry","status":"draft","path":"docs/rfcs/0023-people-review.md","visibility":"public-safe","sensitivity":"low"},
@@ -90,6 +92,8 @@
     {"id":"source.apfs-integration-inventory","kind":"source","status":"maintained","url":"https://github.com/openhouse/photo-select/blob/feature/open-weights/tests/integratedSelection.test.js","title":"Integration inventories and preservation of historical access dates","visibility":"public-safe","sensitivity":"low"}
   ],
   "edges": [
+    {"from":"photo-select-people-snapshot","type":"uses_source","to":"source.people-flex-intervals","layer":"evidence","href":"https://github.com/openhouse/photo-select/blob/feature/open-weights/tests/flexOverlap.test.js","context":"Measure concurrency from completed ticket intervals."},
+    {"from":"photo-select-people-snapshot","type":"uses_source","to":"source.people-cross-http","layer":"evidence","href":"https://github.com/openhouse/photo-select/blob/feature/open-weights/evals/people-http.mjs","context":"Follow a reviewed withdrawal through two HTTP pages and an offline restart."},
     {"from":"photo-select-rfc-0021","type":"uses_method","to":"photo-select-openai-batch","layer":"semantic","href":"../../wiki/openai-batch.md","context":"Check cache and recovery evidence."},
     {"from":"photo-select-openai-batch","type":"related_to","to":"photo-select-rfc-0021","layer":"semantic","href":"../docs/rfcs/0021-rolling-flex.md","context":"Inspect rolling Flex admission and recovery."},
     {"from":"photo-select-people-snapshot","type":"uses_source","to":"source.people-snapshot-interop","layer":"evidence","href":"https://github.com/openhouse/photo-select/blob/feature/open-weights/evals/check-people-interoperability.mjs","context":"Exercise both checkouts on the same synthetic records."},

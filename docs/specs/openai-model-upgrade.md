@@ -127,3 +127,11 @@ Preserve the original requests, claims, hold and queue binding. Only the
 exact settled claims can be excluded from later checks. A new interruption
 remains a separate hold. Before descending, verify the record and its move
 receipts even if the next level has already moved the keepers.
+
+### Rolling Flex performance evidence
+
+Consume the immutable provider order with a cursor. Verify the final short group and preserve any retry tail. Each claimed group must be disjoint until an explicit retry. Avoid moving all remaining entries on every dequeue.
+
+For correctly matched completion tickets, intersect half-open submission intervals with the selected window. Report peak overlap, covered seconds, total clipped request time divided by window length, and gaps between covered spans. No observed intervals yields null. Pending calls may span apparent gaps. Keep completion samples separate from this measure.
+
+Persist the required cache threshold on rolling tickets. Apply the provider verification rule to reader usage and report missing thresholds as unknown. Report current direct placement in keep and aside as a proxy. Duplicates, unpriced calls, missing placements and insufficient cache evidence preclude a recommendation to raise concurrency.

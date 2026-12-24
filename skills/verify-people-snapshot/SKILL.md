@@ -30,3 +30,7 @@ npm run performance:flex -- "/path/to/selection/_level-001" --minutes 60
 For a policy comparison append the original policy path and then the proposed path to the first command. Use `-` for an absent original. Keep policy files owner-only and the same identity normalization setting as the original. Inspect the report privately. Separate evidence-only changes, changed labels, changed rosters, downstream groups and unobserved photographs. Do not publish filenames, labels or report locations.
 
 Check the Flex diagnostic for counting gaps, suspected duplicates, filing conflicts, token reuse and pricing coverage. A sample of occupancy taken at completions can miss peaks. Respect the existing worker limit until repeated measurements establish which stage is waiting. No diagnostic authorizes resubmission.
+
+## Test the actual handoff
+
+Run `npm run evals:people-http -- /path/to/photo-filter` with trusted checkouts and dependencies. The test starts a temporary server on loopback and supplies a synthetic Photos reader. Expect 501 assets, two albums, one withdrawal, four pages across both editions and zero lookups on restart. Use `npm run evals:people-runtime` to rehearse marker loss. When the private edition is missing, preserve the remaining receipts and recover the original backup.

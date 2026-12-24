@@ -40,3 +40,7 @@ Suppose Robin’s second tag is withdrawn. The proposed roster loses a voice. Ev
 ## Where time goes
 
 Use the [offline pipeline](../evals/people-pipeline.mjs) to test lookup volume and restarts. Use [Flex observations](../scripts/flex-performance.mjs) and [filing checks](../tests/flexPerformance.test.js) for real completion rates. Metadata verification, cached prompt tokens and decisions on disk measure different work.
+
+The [two-album HTTP test](../evals/people-http.mjs) carries a withdrawal into a fresh edition, then stops the server and reopens the older edition. A missing marker never grants permission to replace the original data.
+
+The [interval checks](../tests/flexOverlap.test.js) explain why the worker setting alone cannot establish throughput. A request that starts and finishes inside another request contributes to overlap. A call still awaiting a response is absent from this calculation. Folder membership is a placement estimate that can change in later rounds.

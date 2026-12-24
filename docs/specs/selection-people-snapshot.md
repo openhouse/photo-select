@@ -38,3 +38,9 @@ Run the [operator checks](../../skills/verify-people-snapshot/SKILL.md). Before 
 - Preserve each original tag. Allow reviewed, exact string exclusions and one-step aliases in an owner-only JSON file. Reject aliases that chain, conflict with exclusions or target a placeholder. Count one person at most once per photograph under either identity policy.
 - Compare evidence and effective labels separately. Reconstruct the original roster before trusting a proposed change. Record directly affected groups and possible effects in later levels, even where a roster stays unchanged. Count photographs lacking preparation evidence separately. Leave the original pin and all dispositions unchanged. Review cannot send model requests.
 - Offline proof uses [CLI fixtures](../../tests/selectionCli.test.js), [policy cases](../../tests/peoplePolicy.test.js), [snapshot checks](../../tests/peopleSnapshot.test.js) and the [pipeline rehearsal](../../evals/people-pipeline.mjs). Synthetic filing checks establish orchestration behavior. Real source parity, filesystem performance and provider latency require separate acceptance.
+
+## PS5 · Recovery and cross-repository acceptance
+
+Record a disabled selection privately and in the project. Losing a project marker cannot change its lookup mode. Recover an enabled marker only from matching evidence on an ordinary restart. Reject force when an existing or pending edition survives. If only group receipts remain, hold for recovery before fetching names.
+
+The [HTTP test](../../evals/people-http.mjs) must cover 501 distinct photos, two album copies of the last asset, NFC transport, an empty list, a reviewed withdrawal and an offline restart. Both editions use pages of 500 and one. The new edition sees the withdrawal. The old edition stays verifiable after stopping the server. The album exports stay byte-identical.

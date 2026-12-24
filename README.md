@@ -542,7 +542,7 @@ The first pass reads up to 500 names at a time. Later levels and restarts reuse 
 
 Use `--refresh-people-index` only when creating a selection. An index rebuild verifies the exported metadata and any reviewed corrections. Later Apple Photos edits require an upstream refresh. Decide on `--disable-photo-filter` before starting. That choice also stays fixed. By default descriptive tags can enter a prompt. For a new selection, an optional private `--people-policy` file can contain `{"exclude":["Tentative label"],"aliases":{"Earlier spelling":"Reviewed spelling"}}`.
 
-Run `npm run people:review -- "/path/to/selection"` to assess the effects of later name changes without changing decisions or calling a model. Run `npm run performance:flex -- "/path/to/selection/_level-001" --minutes 60` to distinguish completed requests from filed photos. See [operator checks](skills/verify-people-snapshot/SKILL.md) and the [selection and review design](wiki/people-snapshot.md).
+Run `npm run people:review -- "/path/to/selection"` to assess the effects of later name changes without changing decisions or calling a model. Run `npm run performance:flex -- "/path/to/selection/_level-001" --minutes 60` to measure overlap among completed tickets and check their current placement. Older tickets can lack cache proof. Run the [operator checks](skills/verify-people-snapshot/SKILL.md) before changing concurrency. See the [selection and review design](wiki/people-snapshot.md).
 
 Example:
 

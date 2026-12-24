@@ -87,3 +87,9 @@ with the held set before repeating with `--apply`. This command makes no API
 calls. Keep the same packet for an interruption during filing. Verify the
 completion record, then resume with the same launch command. Stop on drift,
 an incomplete review or a new hold. Never edit the prior hold to bypass it.
+
+### Diagnose throughput before changing workers
+
+Run `npm run performance:flex -- "/path/to/selection/_level-001" --minutes 60`. Compare the same settings over a longer window. Read `completedIntervals.peakOverlap` and `medianGapSeconds` alongside the completion samples. The diagnostic sees only completed tickets. An apparent gap may include outstanding work. Use the live queue and metadata stage to distinguish preparation from provider pacing.
+
+Compare `placementProxy` against filing evidence before later moves. Compare verified, unknown and failed reader counts separately. Old tickets can show a positive cached token count without enough evidence to verify prefix reuse. Resolve gaps before tuning. Leave the active job in control.
