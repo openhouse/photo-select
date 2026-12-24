@@ -1,14 +1,14 @@
 ---
 id: photo-select-openai-batch
-title: How to check a large local OpenAI Batch run
+title: How to check a local OpenAI Batch or rolling Flex run
 kind: method
 status: maintained
 visibility: public-safe
 sensitivity: low
-last_reviewed: 2026-12-21
+last_reviewed: 2026-12-24
 canonical_path: wiki/openai-batch.md
-summary: Separate preflight estimates, live reuse evidence and the photographic decision.
-relations: [{type: related_to, target: photo-select-rfc-0016, href: ../docs/rfcs/0016-openai-model-upgrade.md, context: Review model and transport choices.}]
+summary: Check cache reuse, identify held groups and verify a reviewed Flex settlement.
+relations: [{type: related_to, target: photo-select-rfc-0016, href: ../docs/rfcs/0016-openai-model-upgrade.md, context: Review model and transport choices.}, {type: related_to, target: photo-select-rfc-0021, href: ../docs/rfcs/0021-rolling-flex.md, context: Inspect rolling Flex admission and recovery.}]
 ---
 
 # What changes when the model changes?
@@ -73,3 +73,36 @@ An editor still needs to judge what the model noticed in the photographs.
 individual slots. Compare delivered decisions per hour with provider completion
 times. A cache hit alone cannot establish throughput. Check the
 [recovery rules](../docs/specs/openai-model-upgrade.md#rolling-flex) before resuming.
+
+### Which groups can continue?
+
+After the seed and probe succeed, the [Flex dispatcher](../src/providers/flexWindow.js)
+can hold a whole group and continue with independent groups. This applies to
+a primary reader that receives a plain HTTP 520 or returns a verified response
+with invalid file decisions. A 520 leaves delivery and billing uncertain.
+The affected photos stay in place. Three consecutive reader holds stop new
+requests. Seed, probe, billing and cache verification failures stop them immediately.
+
+Keep the private `.batch` records with the level. On restart, the
+[recovery checks](../src/providers/flexResume.js) match the original request,
+ordered filenames and recorded outcome to the pending claim. A verified hold
+keeps the group out of the queue and blocks the next round.
+
+### How does a held group get filed?
+
+The [offline settlement](../src/providers/settleFlex.js) checks a separately
+reviewed version 2 packet against its expected digest and the frozen queue.
+Use the saved response for a completed reader. A 520 requires separate
+replacement evidence. Settlement makes no model requests. Each later packet
+gets its own journal and seal, preserving the original version 1 records.
+
+Only a separately reviewed saved reply can use the
+[camera time correction](../src/core/reconcileDecisionFilenames.js).
+Nine of ten filenames must match in request order. The tenth may differ
+only in hours, minutes or seconds. Its date, fractional seconds and unique
+case-sensitive camera suffix must match. Record both names. Preserve the
+raw reply, minutes, vote and reason. Leave ambiguous matches on hold.
+
+Run `npm run evals:flex-recovery` offline to check [reader holds](../tests/flexReaderHolds.test.js),
+[filename corrections](../tests/reconcileDecisionTimestamps.test.js) and
+[restart and settlement](../tests/rollingFlex.test.js) with synthetic groups.

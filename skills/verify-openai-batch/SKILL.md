@@ -1,6 +1,6 @@
 ---
 name: verify-openai-batch
-description: Check a local Photo Select openai-batch model upgrade, estimate shared-context cost, and reconcile an interrupted queued Responses job.
+description: Check a local Photo Select openai-batch model upgrade, estimate shared-context cost, and reconcile interrupted rolling Flex or queued Responses jobs.
 ---
 
 # Verify a local OpenAI Batch run
@@ -72,8 +72,7 @@ Resize the terminal during a mock run. Check that the bars collapse to one
 line, expand when there is room, and stop drawing on idle or redirected output.
 During rolling Flex use Ctrl+C once, then wait for the prompt. A second Ctrl+C
 forces exit and may leave uncertain work. In an offline rehearsal, interrupt a
-seed, a probe and a reader separately. Only isolate an intact group whose exact
-request is saved without a recorded outcome. Check fresh cache verification
+seed, a probe and a reader separately. For interruptions with no recorded outcome, require an intact group and its exact request. Check fresh cache verification
 and zero resubmissions of held photos after each restart.
 
 For a reviewed Flex recovery, join actual request IDs, ticketed responses,
@@ -93,3 +92,31 @@ an incomplete review or a new hold. Never edit the prior hold to bypass it.
 Run `npm run performance:flex -- "/path/to/selection/_level-001" --minutes 60`. Compare the same settings over a longer window. Read `completedIntervals.peakOverlap` and `medianGapSeconds` alongside the completion samples. The diagnostic sees only completed tickets. An apparent gap may include outstanding work. Use the live queue and metadata stage to distinguish preparation from provider pacing.
 
 Compare `placementProxy` against filing evidence before later moves. Compare verified, unknown and failed reader counts separately. Old tickets can show a positive cached token count without enough evidence to verify prefix reuse. Resolve gaps before tuning. Leave the active job in control.
+
+
+### A later Flex reader fails
+
+1. Confirm the original Terminal tab, running process, writer lock, frozen
+   queue and people snapshot. Distinguish the last filed batch from concurrent
+   failures by joining claim digest, request and ledger. Use
+   `npm run evals:flex-recovery` for an offline rehearsal.
+2. Count sealed claims separately. For a pending primary reader, match one plain
+   520 without a ticket or a complete, cache-verified saved response. A 520
+   leaves billing unknown. Look for a saved result before considering a paid
+   replacement. Obtain specific authority and preserve its spending limit,
+   original input digest, exclusive attempt, receipt and raw response.
+3. Compare every reviewed vote with the response and the exact ordered group.
+   For a [single time correction](../../docs/specs/openai-model-upgrade.md#reader-isolation-and-later-settlements),
+   record both spellings and inspect the unique camera suffix. Retain the
+   raw dialogue. Leave any uncertain mapping unresolved.
+4. Build the version 2 packet locally using the synthetic fixture in
+   [the settlement tests](../../tests/rollingFlex.test.js). Bind the level,
+   order digest, prior digest or null and each complete group. Keep the
+   request digest, raw evidence and any correction or replacement receipt
+   private. Check the independently pinned digest with the dry run above.
+   Apply once under the lock. For an interrupted review use the same digest.
+5. Verify each move and original archive hash. Confirm outstanding holds,
+   preserved prior seals and absence of another writer. Resume the original
+   command in its tab. Verify the first fresh saved decisions, moves,
+   people edition and cache proof. Report any unresolved groups before
+   descent. Three consecutive held readers stop admission.

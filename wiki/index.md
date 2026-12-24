@@ -23,6 +23,8 @@ For the proposed model change workflow, see [RFC 0017](../docs/rfcs/0017-openai-
 
 For GPT-6.3 Astra, read the [local Batch checks](openai-batch.md) and [RFC 0016](../docs/rfcs/0016-openai-model-upgrade.md).
 
+For a held group, follow [rolling Flex recovery](openai-batch.md#rolling-flex) from the original request through review and filing.
+
 Start with [hosted open weights](hosted-open-weights.md) and
 [RFC 0013](../docs/rfcs/0013-hosted-open-weights.md). Existing related work includes
 [private context](../docs/rfcs/0011-private-knowledge-context.md),

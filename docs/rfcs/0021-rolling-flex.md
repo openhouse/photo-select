@@ -35,8 +35,11 @@ Use an in-memory count for interim ETAs and a disk scan at level completion.
 
 Each new request has an exclusive local claim. Replay a matching result
 without sending or counting it twice. Only fresh service evidence can open
-the window. Uncertain delivery stops the current window. On a subsequent
-launch, isolate only complete interrupted seed, probe or reader groups with
+the window. A primary reader with an isolated plain HTTP 520 or verified but invalid
+decisions leaves its entire group on hold. Stop admission on three
+consecutive reader holds or immediately for other uncertain deliveries.
+Follow the [reader isolation and later settlement rules](../specs/openai-model-upgrade.md#reader-isolation-and-later-settlements).
+On a subsequent launch, isolate only complete interrupted seed, probe or reader groups with
 verified request records. Keep every claim and start fresh cache checks for new work. A later failure
 does not undo independently accepted decisions. Rollback requires draining
 active calls and checking outstanding claims before changing versions.

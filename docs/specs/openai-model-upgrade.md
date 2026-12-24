@@ -90,7 +90,7 @@ bounds requests in flight and provides no absolute spending guarantee.
 [RFC 0021](../rfcs/0021-rolling-flex.md) applies to ordinary local runs with a reviewed Flex model, cacheable context, at least three workers and at least three initial groups. Within that level even single replacements stay on Flex. Notebook runs, explicit review retries, capped planning, study and queued providers retain their separate routes.
 
 - Serialize a seed and probe. Scope reuse to level, model, prefix key, schema, verbosity, effort and cache options. Recheck after 30 minutes without fresh evidence. Verify the same 95% minimum on every read.
-- Grow within the worker ceiling. Respect reported token and request headroom. On failed proof or transport failure, hold new work and preserve independently verified siblings. Disable SDK retries. Give malformed JSON one separately claimed repair.
+- Grow within the worker ceiling. Respect reported token and request headroom. On failed proof or a transport failure outside the reader exceptions below, hold new work and preserve independently verified siblings. Disable SDK retries. Give malformed JSON one separately claimed repair.
 - Freeze the randomized order. Require exact request and result digests for replay. Hold split groups, changed inputs, unresolved older tickets, uncertain submissions and duplicate result IDs. A recovered receipt cannot warm the queue.
 - Run `npm run evals:openai-upgrade` offline. Block one reader and require both file movement and new admissions before releasing it.
 - On restart acquire the level writer lock. Read the saved order and any exact
@@ -127,6 +127,43 @@ Preserve the original requests, claims, hold and queue binding. Only the
 exact settled claims can be excluded from later checks. A new interruption
 remains a separate hold. Before descending, verify the record and its move
 receipts even if the next level has already moved the keepers.
+
+### Reader isolation and later settlements
+
+For ordinary rolling Flex runs, hold an entire primary reader group in place
+after a plain HTTP 520 or a saved, verified response with invalid filename
+coverage. Preserve the exclusive claim. Never issue a paid retry for either
+case. Let independent groups finish. Three consecutive reader holds stop
+admission. An accepted reader resets that count. Stop immediately on failed
+seed or probe, billing, cache, storage or identity checks. A JSON parse
+failure retains its separate, single repair rule.
+
+On restart, require an intact ordered group, its claim and exact wire digest.
+Match exactly one Flex reader ledger event. A plain 520 needs no ticket or
+status, no response ID and no billing signal. A completed response needs
+matching ticket, status, response ID, model, group, tier, usage and prefix
+read proof. Conflicts block submission. Exclude verified holds until resolved
+and block descent while any remain. Preserve the no-outcome rule above.
+
+After any initial migration closes, allow independently reviewed version 2
+packets for whole recorded groups. A level without a migration uses a null
+prior digest. Each group binds the wire digest and ordered names. Check the
+saved provider body or an explicitly authorized 520 replacement with its
+original claim binding, attempt receipt and raw response. Compare minutes,
+votes and reasons with the raw evidence. The offline tool cannot buy a reply.
+
+A reviewer may correct one time-of-day transcription only in a recovered
+ten-photo reply. Require nine exact names in request order, a valid shared
+date, identical fractional seconds and one unique, case-sensitive camera
+suffix. Record both names. Never infer an identity across groups or change
+the raw reply. An unresolved collision remains held.
+
+Write a private digest-named review before filing and a matching seal after
+all moves. Resume an unfinished review only with that exact packet. Recheck
+the seal, frozen order, claim digests and move receipts before allowing new
+submissions or descent. Retain every earlier settlement. Run
+`npm run evals:flex-recovery` offline with synthetic groups, including a
+partial move, a second settlement and a changed receipt.
 
 ### Rolling Flex performance evidence
 
