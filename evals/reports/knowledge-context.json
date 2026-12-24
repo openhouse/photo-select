@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "scope": "offline-contract-and-implementation",
   "candidate": {
-    "sha256": "9761e7bfde13dfb0d0a70e150321c835338a50cc25e30783b92af85c519fd3ec",
-    "files": 387
+    "sha256": "1b2641dc5c44f047e04c213cea77f99457b333a1936e7910192ff9d3b73ce4e0",
+    "files": 391
   },
   "behaviorPreservation": {
     "status": "passed",
