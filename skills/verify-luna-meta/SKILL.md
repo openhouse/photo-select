@@ -5,6 +5,8 @@ description: Verify Luna Max and Meta Xhigh selection, distinguish v1 from v2 ta
 
 # Review a second reading
 
+For a [paired working directory](../verify-paired-finder/SKILL.md), check the physical files, late additions and release receipt before resuming. The full archive precedes filing. A complete mixed cut continues inside `_keep`, even below the ordinary target size. Existing financial limits and holds remain binding.
+
 Read [RFC 0024](../../docs/rfcs/0024-luna-meta.md) and its [acceptance contract](../../docs/specs/luna-meta.md). Work offline from the repository root.
 
 1. Run `npm run evals:pair`. For the saved vote cases alone run `python3 -B -m unittest discover -s evals -p 'test_luna_meta_study.py' -v`. Investigate changed evidence digests before drawing conclusions.

@@ -48,6 +48,7 @@ const same = (file, owner) => digest(readSafe(file)) === digest(owner);
 // Called with the source lock held before planning, running or resuming.
 export function checkOwner(dir, doc = null) {
   const source = sourceRoot(dir);
+  check(!exists(path.join(source, '.pair-working')), 'Use the paired owner to resume this working folder.');
   const file = marker(source);
   if (!doc || doc.plan.version === 1) {
     check(

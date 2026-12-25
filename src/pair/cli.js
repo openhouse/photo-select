@@ -25,10 +25,11 @@ photo-select pair plan --dir DIR --workspace NEW --basis fresh|adopt-luna
   [--luna-workers N] [--meta-workers N] [--luna-budget-usd USD] [--meta-budget-usd USD]
   [--luna-request-limit N] [--meta-request-limit N]
 photo-select pair status --workspace DIR
-photo-select pair upgrade --workspace DIR --approve PLAN_DIGEST --release RELEASE_DIGEST --workers N [--service-recovery | --transport-recovery --stopped-tip HASH] [--dry-run]
+photo-select pair upgrade --workspace DIR --approve PLAN_DIGEST --release RELEASE_DIGEST --workers N [--service-recovery | --transport-recovery --stopped-tip HASH | --working-root DIR --stopped-tip HASH] [--dry-run]
 photo-select pair run|resume --workspace DIR --approve DIGEST --accept-private-inputs
   --accept-retention --allow-cold --allow-repair --confirm-editorial-review
-  [--replace ATTEMPT (resume only)]
+  [--working-root ABSOLUTE_SIBLING] [--replace ATTEMPT (resume only)]
+  [--intake-people-file FILE] [--approve-intake DIGEST] (resume only)
 For a per-group v2 plan only, explicit owner authorization can replace --review FILE and
 --confirm-editorial-review with --skip-editorial-review PLAN_DIGEST on approve, run and resume.
 All other approvals and checks still apply. Audit, plan and status are local. Approval covers the plan's photos, context, tags and
@@ -74,10 +75,10 @@ function options(cmd, args) {
       ],
       ['no-people', 'no-recurse'],
     ],
-    upgrade: [['workspace','approve','workers','release','stopped-tip'],['service-recovery','transport-recovery','dry-run']],
+    upgrade: [['workspace','approve','workers','release','stopped-tip','working-root'],['service-recovery','transport-recovery','dry-run']],
     status: [['workspace'], []],
-    run: [['workspace', 'approve', 'skip-editorial-review'], consent],
-    resume: [['workspace', 'approve', 'replace', 'skip-editorial-review'], consent],
+    run: [['workspace', 'approve', 'skip-editorial-review', 'working-root'], consent],
+    resume: [['workspace', 'approve', 'replace', 'skip-editorial-review', 'working-root', 'approve-intake', 'intake-people-file'], consent],
   }[cmd] ?? [[], []];
   check(strings.length, 'Unknown paired command. Use pair --help.');
   const kinds = Object.fromEntries([
@@ -92,8 +93,12 @@ function options(cmd, args) {
   check(cmd === 'audit' ? values.dir : values.workspace, 'Specify the directory or workspace.');
   if (cmd === 'upgrade') check(values.approve && values.release && values.workers,
     'Specify the original plan, reviewed release and worker count.');
-  if (cmd === 'upgrade') check(!!values['transport-recovery'] === !!values['stopped-tip'] &&
-    !(values['transport-recovery'] && values['service-recovery']), 'Specify exactly one recovery and its stopped tip.');
+  if (cmd === 'upgrade') check(
+    !!(values['transport-recovery'] || values['working-root']) === !!values['stopped-tip'] &&
+    [values['service-recovery'], values['transport-recovery'], values['working-root']].filter(Boolean).length <= 1,
+    'Specify exactly one recovery and its stopped tip.');
+  if (values['approve-intake']) check(!values.replace && /^[a-f0-9]{64}$/.test(values['approve-intake']),
+    'Use the exact intake digest separately from any replacement.');
   return values;
 }
 
@@ -118,6 +123,7 @@ export async function main([cmd, ...args], env = {}) {
   const { status, execute } = await import('./runner.js');
   if (cmd === 'status') return status(doc);
   if (doc.plan.version === 2) return (await import('./launch.js')).v2Command(doc, cmd, o, env);
+  check(!o['working-root'] && !o['approve-intake'] && !o['intake-people-file'], 'Physical selection requires v2.');
   check(!o['skip-editorial-review'], 'Direct owner authorization requires v2 per-group verification.');
   check(
     doc.plan.version === 1 && ['run', 'resume'].includes(cmd),

@@ -12,7 +12,10 @@ import { checkPlan, handoff, loadPlan, preview, buildGroup, verifyLuna, runtimeD
 import { execute } from './runner.js';
 import { restoreChecks } from './groupCheck.js';
 import { scanBinding, scanGroups, scanSummary } from './decodeScan.js';
-import { checkUpgrade, previousRuntime, speakerRepairs, serviceUpgrade, installServiceUpgrade } from './speakerUpgrade.js';
+import {
+  checkUpgrade, previousRuntime, speakerRepairs, serviceUpgrade, installServiceUpgrade,
+  workingBinding, workingUpgrade, installWorkingUpgrade,
+} from './speakerUpgrade.js';
 import { readWire } from './wire.js';
 
 const terms = ['accept-private-inputs', 'accept-retention', 'allow-cold', 'allow-repair'];
@@ -315,12 +318,14 @@ async function operate(doc, j, cmd, o, env) {
   const proposed = cmd === 'upgrade' && { plan:o.approve, launch:j.get('launch')?.digest,
     workers:positive(o.workers, MAX_PAIR_WORKERS), release:o.release };
   const recovery = o['service-recovery'] || o['transport-recovery'];
-  const service = serviceUpgrade(p.root, j, recovery && proposed, o['stopped-tip']);
+  const physical = workingUpgrade(doc, j, o['working-root'] && proposed, o['stopped-tip'], o['working-root']);
+  const service = !physical && serviceUpgrade(p.root, j, recovery && proposed, o['stopped-tip']);
   if (service && proposed) check(recovery, 'Recovery already installed.');
-  const revision = service || proposed || prior;
+  if (physical && proposed) check(o['working-root'], 'Physical handoff already installed.');
+  const revision = physical || service || proposed || prior;
   const receiptFile = path.join(p.root,'speaker-upgrade.json');
   if (revision) {
-    if (!service) {
+    if (!physical && !service) {
       if (prior && proposed) check(digest(prior)===digest(proposed),'Different upgrade already installed.');
       if (fs.existsSync(receiptFile)) check(digest(readSafe(receiptFile))===digest(revision),'Upgrade receipt changed.');
       else check(cmd === 'upgrade','Missing upgrade receipt.');
@@ -342,8 +347,15 @@ async function operate(doc, j, cmd, o, env) {
       j.set('owner', { id, generation: p.generation, replacements: p.report?.replacementGroups ?? 0 });
     return result;
   }
+  let working = physical?.working ?? j.get('launch')?.working;
+  if (cmd === 'resume') {
+    check(!o['working-root'] || working?.path === o['working-root'], 'Resume the same working directory.');
+    check(working || !(o['approve-intake'] || o['intake-people-file']), 'Intake requires a physical launch.');
+  }
   const validateOwnership = () => {
     checkOwner(p.inv.dir, doc);
+    if (working) check(digest(workingBinding(doc, working.path)) === digest(working),
+      'The paired working directory changed.');
     freeSpace(p);
     validRates(p);
   };
@@ -360,10 +372,11 @@ async function operate(doc, j, cmd, o, env) {
       accepted.acceptedPerGroup===j.get('verification').hash &&
       accepted.launchDigest===ownerDigest(doc,j,digest([j.get('account').binding,'live']),
         accepted.owner,accepted.owner.reviewDigest,revision), 'Pause the approved live owner run first.');
-    if (service) {
+    if (physical || service) {
       if (!o['dry-run']) {
         validateOwnership();
-        installServiceUpgrade(p.root, j, revision);
+        if (physical) installWorkingUpgrade(p.root, j, revision);
+        else installServiceUpgrade(p.root, j, revision);
       }
       return { state: o['dry-run'] ? 'upgrade-preview' : 'upgraded', ...revision };
     }
@@ -378,7 +391,7 @@ async function operate(doc, j, cmd, o, env) {
     }
     return {state:o['dry-run']?'upgrade-preview':'upgraded',workers:revision.workers,restored:totals};
   }
-  const locked = { ...env, validateOwnership };
+  const locked = { ...env, validateOwnership, workingRoot: working?.path };
   // Verification is offline. Recheck the stored account and transport binding against
   // the pilot digest here. Paid commands still require both matching credentials.
   const account = cmd === 'verify' ? j.get('account')?.binding : credentials(doc, env);
@@ -506,7 +519,12 @@ async function operate(doc, j, cmd, o, env) {
     'Full run requires a current approved launch digest.'
   );
   boundApproval(o, cmd);
-  j.set('launch', { digest: launchDigest, ...(locked.verification && { verification:locked.verification }) });
+  if (o['working-root']) {
+    working = workingBinding(doc, o['working-root'], true);
+    locked.workingRoot = working.path;
+  }
+  j.set('launch', { digest: launchDigest, ...(locked.verification && { verification:locked.verification }),
+    ...(working && { working }) });
   return execute(doc, cmd, o, locked, j);
 }
 

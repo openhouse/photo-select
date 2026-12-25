@@ -43,6 +43,7 @@ export function restoreChecks(p, j) {
 }
 
 export async function checkGroup(ctx, g, index) {
+  if(g.late) return buildGroup(g,ctx.map,ctx.text);
   const errors = [];
   const isolate = g.pending && !g.proof && g.legacy === 'fresh';
   const wires = await buildGroup(g, ctx.map, ctx.text, ctx.plan.inv, isolate ? errors : undefined);

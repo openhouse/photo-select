@@ -1,11 +1,23 @@
 ---
 name: verify-paired-finder
-description: Display and verify completed paired Photo Select decisions in native Finder folders without interrupting either paid reader.
+description: Verify a physical Luna and Meta selection in Finder, including late photographs and safe resume, or inspect an older local viewer.
 ---
 
 # Verify a paired Finder selection
 
 Read [the specification](../../docs/specs/paired-finder.md). Use the actual checkout, verified paired workspace and original project's parent directory. Keep private paths, photographs, filenames, people and model receipts local.
+
+## Working directory
+
+1. Match the approved plan, workspace, original source, active level and absolute private working root. Check disk capacity, the previous writer’s identity and the current terminal tab. Keep the predecessor, its receipt history and any older viewer separate.
+2. Use [local staging](../../docs/specs/paired-finder.md#prepare-a-large-collection-locally) only before activation. Check the entire incoming count against the numbered archive and direct copies, including holds. Verify independent file identities and inspect sample hashes. Preserve conflicts for review.
+3. For a new recursive v2 full launch, add `--working-root "$WORKING"` to the authorized `pair run`. For an eligible live predecessor follow [the stopped-journal upgrade](../../docs/specs/paired-finder.md#upgrade-a-running-level-1-plan). Obtain a graceful pause, check zero active sends, preview and verify the exact stopped tip, release, launch and path. Never type into a busy terminal. Resume once on the same account, limits and consent terms.
+4. Verify one writer and new activity. Confirm the runner files prior votes locally without new requests. Inspect independent Luna and Meta returns, the group roster, both sets of minutes and the decisions. A single keep advances once. Two asides set the photo aside. Pending and held groups stay in the active directory.
+5. If a photograph arrives, verify its local archive, exact people coverage and the private intake digest. Accept only the [authorized additions](../../docs/specs/paired-finder.md#late-photographs). Check that older groups and charges remain unchanged.
+6. Between moves, compare unique direct photographs plus both destinations with the archive. At closure verify zero direct photographs, both receipts for every group, no pending additions or unresolved holds, a complete partition and a saved seal. For mixed results, check the child's initial archive against its parent's keeps, then track additions separately. A small mixed set still descends. Confirm an all-keep or all-aside cut completes without a child.
+7. Run `npm run evals:paired-folders`. Report synthetic checks, deployed release, observed progress, holds and final completion separately. A live count alone cannot establish that later cuts have completed.
+
+## Earlier viewer
 
 1. Confirm the paired selector and read its saved checkpoint independently. Never type into a busy terminal or start another paid writer. The existing ordinary keep folders can be pinned to the predecessor.
 2. Confirm an unused private sibling on the same volume or the existing view's matching plan and mode. Check the disk reserve. Choose ordinary copies only with an explicit storage decision.

@@ -28,10 +28,17 @@ Existing single-model invocations keep their original behavior.
 [Pair Luna Max with Meta Xhigh](docs/specs/luna-meta-v2.md) on the same groups.
 Run `./photo-select-here.sh pair audit --dir "$SOURCE" --legacy` for a local
 observation. After a graceful handoff, use a private policy for v2. Each provider
-can finish first. Both votes must verify before the next level. Results stay in
+can finish first. Both votes must verify before the next level. Receipts stay in
 a separate workspace. [Existing v1 plans](docs/specs/luna-meta.md) keep their
 original behavior. See the [operator guide](skills/verify-luna-meta/SKILL.md)
 for independent pilot, billing and editorial checks before a full launch.
+
+[Use the paired working folder](docs/specs/paired-finder.md) to watch the cut in Finder.
+Photographs awaiting decisions sit directly in the active folder.
+`_level-001` preserves every incoming photograph. As each group finishes,
+one keep vote moves a photograph to `_keep` and two aside votes move it
+to `_aside`. After a complete mixed cut, `_keep` itself becomes the next
+working folder. [Follow one photograph through two levels](wiki/pair-finder.md).
 
 A command‑line workflow that **selects up to 10 random images (four for DeepInfra), asks a vision model which to “keep” or “set aside,”
 moves the files accordingly, and then recurses until a directory is fully triaged.**

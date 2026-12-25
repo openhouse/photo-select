@@ -1,6 +1,6 @@
 ---
 id: photo-select-rfc-0026
-title: Browse every paired cut in Finder
+title: Run each paired cut from its own Finder folder
 kind: research-inquiry
 status: draft
 stage: implemented
@@ -12,45 +12,62 @@ canonical_path: docs/rfcs/0026-paired-finder.md
 relations: [{type: uses_method, target: photo-select-paired-finder, href: ../specs/paired-finder.md, context: Verify the Finder handoff.}]
 ---
 
-# RFC 0026 · Browse every paired cut in Finder
+# RFC 0026 · Run each paired cut from its own Finder folder
 
-25 December 2026 · Photo Select · Implemented in the local [paired Finder command](../specs/paired-finder.md)
+25 December 2026 · Photo Select · Revision 2 · [Operating specification](../specs/paired-finder.md)
 
-## Why this belongs in the workflow
+## What the photographer needs to see
 
-A photographer can open a keep folder between readings, compare frames in Quick Look and carry the collection to another editor. The next reading should contain exactly those photographs. A webpage is useful for comparing votes but it cannot serve as an ordinary directory of photographs.
+Open a project halfway through its first cut. Which photographs still need a decision? Which ones did the readers set aside? Can I recover the whole first cut after the second one has begun?
+
+Revision 1 added a local viewer that copies completed pairs. That answers only the middle question during a run. Give the paired selector a physical working directory and let its contents change as the readers work. Preserve the viewer as a separate tool for earlier plans.
 
 ## Decision
 
-Add a local `pair finder` command. It can catch up from saved decisions and follow a live selection. The paired runner stays the sole owner of model work, original inventory, group order, billing and final level membership. The Finder command writes only to its own private sibling tree on the same disk. Existing single-reader folders and paid workspaces remain intact. Stop or restart the file command independently, with no credentials, requests, prompt changes or replay.
+Use one private working root beside the original project. Preserve the pinned source, earlier single-reader folders and the private workspace. A new root allows an existing project to enter this workflow without disturbing an older selection. Reconstruct completed work from verified paired decisions. Charge nothing for staging, moving or catching up on those decisions.
 
-For a project named Show, choose an unused sibling such as Show — Luna + Meta. Give every level ordinary image files under its incoming directory.
+Each active directory holds four things.
+
+| Location | Meaning |
+| --- | --- |
+| Photographs directly in this directory | Still waiting, in flight, held or awaiting filing |
+| `_level-NNN/` | An independent archive of every photograph admitted to this level, including later arrivals |
+| `_keep/` | Each photograph kept by one or both readers, once |
+| `_aside/` | Each photograph set aside by both readers, once |
+
+Archive the incoming photographs before reviewing them. Use independent file identities so that moving or editing one copy cannot change the archive. Preserve the disk reserve. Refuse linked files, unsafe directories, changed bytes and conflicting destinations. Never overwrite someone’s edit.
+
+Keep groups of ten with a smaller last group when necessary. Preserve shared group order, settings, evidence, curators, people-tag rules and budgets across readers. A faster reader may lead. Until both verified decisions cover the same group, leave its photographs in place. Record the joint decision before moving each working file. If the process stops mid-move, reconcile the durable votes and physical locations on restart without a paid retry. One writer owns the moves.
+
+## Late photographs
+
+During a level, add photographs directly to its active directory. Discover new files again before closing the level. Preserve each addition in the same numbered archive. Keep the original requests and group membership intact. Append distinct groups for new photographs. A filename collision or an edit of an earlier photograph requires inspection. When a project has fixed transfer authority, keep additions local pending approval for those exact inputs. Neither adding a photograph nor restarting resets a budget or releases a hold.
+
+## Descend or finish
+
+Before descent, reconcile the archive, the verified votes, the actual files and the remaining direct photographs. A hold, missing vote, unexpected move, unresolved charge or incomplete archive prevents a successful close. An empty queue alone cannot close a level.
+
+- If **every** photograph went to `_keep`, finish with that folder intact.
+- If **every** photograph went to `_aside`, finish with an empty keep selection.
+- Otherwise, descend into the actual `_keep` folder, preserve its incoming photographs in the next numbered archive and regroup under the same settings. A mixed cut continues regardless of the number of remaining photographs or prior levels. Service and spending limits can still pause the job.
+
+For example, if seven of ten photographs advance and three go aside, all ten remain in `_level-001`. Start the second cut on the seven in `_keep` even though they fit in one group. Once that cut finishes, its seven photographs can always be found together in `_keep/_level-002`.
 
 ```text
-Show — Luna + Meta/
-  _level-001/
-  _aside/
-  _keep/
-    _level-002/
+Show — paired/
+  _level-001/       all ten
+  _aside/           three
+  _keep/            active second cut, only undecided files directly here
+    _level-002/     all seven
     _aside/
     _keep/
 ```
 
-The first archive grows with completed pairs. Within each round, preserve the incoming photograph and put one independent copy in the appropriate bucket. Either keep vote advances the photograph once. Two aside votes set it aside. A missing result, disputed group or image hold supplies no vote. Keep the parent selection intact when creating descendants. Store operational receipts outside the image buckets.
+## Rollout and checks
 
-## One handoff
+1. Exercise interrupted staging, disagreement, late additions, partial moves, altered files, small mixed cuts and both terminal outcomes on synthetic files. Check that archived copies have distinct identities. Verify restart with the original accounting and no duplicate request.
+2. For an existing selection, check the owner, workspace, release, stopped journal and financial limits. Drain the old writer gracefully before switching releases. Bind the new path to that project. Retain prior receipts and all outstanding liabilities.
+3. In the same terminal tab verify the resumed writer, its settings, progress and holds. Compare the physical locations to verified decisions. During recovery, leave conflicts in place and stop new dispatch until their integrity can be checked.
+4. Retain the old viewer output separately for inspection. The viewer can be stopped independently. Once the working directory is active, pausing or upgrading the job must preserve that directory and its binding.
 
-Read a verified, committed journal prefix, compare each joint receipt with its vote file and recompute membership from both sets of decisions. Reject duplicate identities, foreign files, invalid roots, altered content or broken parentage. The paired runner already shuffles the preceding sealed keep IDs into new groups with the same settings and each group's own eligible additional curators. Retain this rule. For every descendant require exact equality of the parent keep IDs and child input IDs. Use the parent's verified Finder keeps for the next Finder archive. An edit in Finder cannot silently change the paid selection.
-
-Keep the live tree visibly provisional until a complete level seal and physical membership agree. A local interruption can leave a partial tree. Catch up from committed receipts, reuse verified files and restore missing copies without replacing an existing photograph. Block conflicting or ambiguous files for inspection. Support demand-driven refresh and continuous follow. Closing Finder has no effect on the job.
-
-## Custody and cost
-
-Use native copy-on-write clones on APFS with a distinct inode. Reject links, aliasing, changed source generations, a second writer or a destination inside an input. Respect the storage reserve. Fail closed if cloning is unsupported unless an operator explicitly requests ordinary copies. Keep metadata private and report aggregate progress. No export to Git, remote service or Photos library. A Finder failure must never stop a paid reader or release a hold.
-
-## Evidence for rollout
-
-1. Fail tests for disagreement, pending work, interrupted publication, tampering, restart and a second cut before implementing.
-2. Exercise synthetic fixtures, the repository suite and knowledge checks. Verify both file independence and exact membership against saved votes.
-3. On an active project attach the local reader to the existing workspace. Confirm the original writer and tab, a growing Finder selection, and a reconciled checkpoint. Distinguish a caught-up snapshot from a final cut.
-4. Roll back by stopping only the Finder command. Retain its private tree for inspection. No deletion, source changes or paid restart is required.
+See [the two-round example](../../wiki/pair-finder.md) and [operator checks](../../skills/verify-paired-finder/SKILL.md).

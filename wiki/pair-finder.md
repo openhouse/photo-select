@@ -7,53 +7,53 @@ visibility: public-safe
 sensitivity: low
 last_reviewed: 2026-12-25
 canonical_path: wiki/pair-finder.md
-summary: Follow a frame from two decisions into a Finder folder and the next round.
-relations: [{type: related_to, target: photo-select-rfc-0026, href: ../docs/rfcs/0026-paired-finder.md, context: Read the design decision.}, {type: uses_method, target: photo-select-paired-finder, href: ../docs/specs/paired-finder.md, context: Check the folder rules.}, {type: uses_method, target: photo-select-pair-scheduling, href: pair-scheduling.md, context: Follow both readers.}, {type: uses_method, target: photo-select-apfs-clone-verification, href: apfs-clone-verification.md, context: Check file independence and storage sharing.}]
+summary: Find the pending photographs, the complete first cut and the photographs still advancing.
+relations: [{type: uses_method, target: photo-select-people-snapshot, href: people-snapshot.md, context: Verify the roster for new photographs.}, {type: related_to, target: photo-select-rfc-0026, href: ../docs/rfcs/0026-paired-finder.md, context: Read the design decision.}, {type: uses_method, target: photo-select-paired-finder, href: ../docs/specs/paired-finder.md, context: Check the folder rules.}, {type: uses_method, target: photo-select-pair-scheduling, href: pair-scheduling.md, context: Follow both readers.}, {type: uses_method, target: photo-select-apfs-clone-verification, href: apfs-clone-verification.md, context: Check file independence and storage sharing.}]
 ---
 
 # Which photographs will the next round see?
 
-Imagine a frame that Luna sets aside and Meta keeps. Once [both readers](pair-scheduling.md) finish the group and their saved decisions agree with the vote record, the photograph appears once in `_keep`. If both readers set it aside next time, you can still find it in the first cut.
+Imagine that Luna sets a photograph aside and Meta keeps it. When both decisions have been verified, you see the photograph in `_keep`. The next morning you look again and it is gone. Where should you look?
 
-## Browse while the readers work
+## Follow one frame
 
-In a separate shell in the Photo Select checkout, set `PAIR` to the existing paired workspace and `SIBLING` to a new private folder beside the source on the same volume. Keep the old single-model folders intact.
+At the start of a level, Photo Select backs up **every incoming photograph**. You can see each one in the numbered archive while the [two readers](pair-scheduling.md) are still deliberating. The file directly in the active folder is the working copy. Use Space in Finder to inspect it. Make any edits elsewhere.
 
-```sh
-./photo-select-here.sh pair finder --workspace "$PAIR" --output "$SIBLING" --follow
-```
+| Place under the working root | What happened to this photograph |
+| --- | --- |
+| `_level-001/` | It entered the first cut. Its [independent copy](apfs-clone-verification.md) stays here. |
+| `_keep/` | The first joint decision advanced it once. |
+| `_keep/_level-002/` | The next cut began here. The archive preserves every first-round keep even as files move again. |
+| `_keep/_aside/` | Both readers set this photograph aside in the second cut. |
 
-Open `$SIBLING/_keep` in Finder and press Space on a photograph for Quick Look. Omit `--follow` for a snapshot. The [Finder command](../scripts/pair-finder.mjs) works from local records. You can stop it independently and use the same paths to catch up without another model request.
+If you want to find **all the first-round keeps**, open `_keep` at the end of the first cut. After the second archive is ready, open `_keep/_level-002`. That archive will also include any additions made directly to the second cut. The sealed list of first-round keep IDs in the private workspace distinguishes the two.
 
 ```mermaid
 flowchart TD
-    A[Group in the journal] --> B{Both votes verified?}
-    B -->|Pending or held| C[Leave the group out]
-    B -->|Yes| D[Preserve the incoming frames]
-    D --> E{Did either reader keep this frame?}
-    E -->|Yes| F[_keep]
-    E -->|No| G[_aside]
-    F --> H[Check membership against the completed level]
+    A[Active folder] --> B[Archive every input for this level]
+    B --> C{Both votes verified?}
+    C -->|Pending or held| D[Leave the file in place]
+    C -->|Yes| E{Either reader kept it?}
+    E -->|Yes| F[Move to _keep]
+    E -->|No| G[Move to _aside]
+    F --> H{All files and receipts accounted for?}
     G --> H
-    H -->|Another round begins| I[Match parent keeps to child inputs]
-    I --> J[_keep/_level-002]
+    H -->|Waiting| D
+    H -->|New arrival| B
+    H -->|Yes| I{Both destinations used?}
+    I -->|Yes| J[Descend into _keep]
+    J --> A
+    I -->|No| K[Finish]
 ```
 
-## Trace one frame across the first two rounds
+## What if another photograph arrives?
 
-| Where to look under the sibling folder | What the frame tells you |
-| --- | --- |
-| `_level-001/` | Its group has paired results. This archive grows as groups finish. |
-| `_keep/` | One or both readers selected it in round one. |
-| `_keep/_level-002/` | It entered the next collection. |
-| `_keep/_aside/` | Both readers set it aside in round two. |
+Add a new file directly to the active folder while the level is open. Use a new filename. Existing groups keep their order. The [intake procedure](../docs/specs/paired-finder.md#late-photographs) preserves the new file locally, checks the [people information](people-snapshot.md) and requires approval before sending it to either reader. Earlier decisions stay intact.
 
-Count only the photographs directly inside each folder. A recursive count includes the same selection at several stages. On a complete level, the two buckets cover the incoming set exactly once. A caught-up view can still have pending or held groups.
+## Check the count
 
-The [runner](../src/pair/runner.js) records the final membership in `seal.json`. If selection continues, the [grouping rules](../src/core/pairedPlan.js) shuffle those keep IDs. The Finder command checks that the next round contains exactly that set. Moving a file in Finder cannot change a paid decision.
+Count photographs **directly** in the active folder and its two destinations. While a level is open, after archiving and between moves, their sum should equal the numbered archive count. For example, 20 archived, 6 kept and 4 aside leaves 10 photographs waiting. Never add the archive count to the working total. Once descent begins, the child folder's counts take over.
 
-## If a photograph appears to be missing
+A [paired working folder](../src/finder/working.js) moves real files. The [runner](../src/pair/runner.js) checks the paired votes and closes the level before the [grouping rules](../src/core/pairedPlan.js) shuffle its keeps. The older [Finder viewer](../scripts/pair-finder.mjs) only displays filed decisions and leaves its parent selections in place. Keep its directory separate.
 
-Check the group for a pending reader or hold, then check how far the Finder command has progressed. A missing copy can be recreated from verified evidence. Preserve conflicting files for inspection. Make edits in a separate working folder. The default requires [independent clones](apfs-clone-verification.md). Choose `--copy` only when prepared to allocate space for ordinary copies.
-
-[Design decision](../docs/rfcs/0026-paired-finder.md) · [Folder rules](../docs/specs/paired-finder.md) · [Operator checks](../skills/verify-paired-finder/SKILL.md) · [Synthetic tests](../tests/pairFinder.test.js)
+[Design decision](../docs/rfcs/0026-paired-finder.md) · [Folder rules](../docs/specs/paired-finder.md) · [Operator checks](../skills/verify-paired-finder/SKILL.md) · [Working files](../tests/pairWorking.test.js) · [Additions](../tests/pairIntake.test.js) · [Earlier viewer](../tests/pairFinder.test.js)

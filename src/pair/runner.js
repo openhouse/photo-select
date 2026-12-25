@@ -34,6 +34,7 @@ export async function status(doc, j) {
   const scan = level === 1 && j.get('decode-scan') && scanSummary(j, photos);
   const eligible = photos - (scan?.heldPhotos ?? 0);
   const records = detail ? readSafe(path.join(plan.root, levelName(level), 'order.json')).groups : null;
+  const sizes = records?.map(g => g.ids.length).concat(marker.intake?.sizes ?? []);
   const extra = () => ({
     verifiedPhotos: 0,
     adoptedPhotos: 0,
@@ -50,7 +51,7 @@ export async function status(doc, j) {
   if (detail) for (const r of roles) Object.assign(readers[r], extra());
   for (const [key, row] of j.rows) {
     if (!key.startsWith(level + '-')) continue;
-    const size = detail ? records[Number(key.split('-')[1])].ids.length : 0;
+    const size = detail ? sizes[Number(key.split('-')[1])] : 0;
     if (row.joined) {
       filedGroups++;
       filedPhotos += size;
@@ -334,6 +335,11 @@ export async function execute(doc, cmd, o, env, journal) {
       }
     }
   for (const r of roles) ctx.lanes[r] = new Lane(r, policy.workers[r]);
+  if (env.workingRoot) {
+    check(modern && !pilot && policy.recurse,'Physical levels require a recursive paired launch.');
+    const {withWorkingRoot} = await import('../finder/working.js');
+    return withWorkingRoot(ctx,()=>physicalRounds(ctx,doc,o,perGroup));
+  }
   let items = inv.items,
     previous = null;
   for (let round = 1; ; round++) {
@@ -388,6 +394,118 @@ export async function execute(doc, cmd, o, env, journal) {
     }
     previous = hash;
     items = keep.map((k) => ctx.map.get(k));
+  }
+  return status(doc, j);
+}
+
+// Keep the v1/v2 logical-only path intact. A physical launch has one actual
+// directory per round and reuses indexed votes without replaying either lane.
+async function physicalRounds(ctx, doc, o, perGroup) {
+  const { workingLevel } = await import('../finder/working.js');
+  const { scanIntake } = await import('../finder/intake.js');
+  const { runQueues } = await import('./queues.js');
+  const { plan, j, id } = ctx,
+    { inv, root, policy } = plan;
+  let source = ctx.workingRoot,
+    base = inv.items,
+    previous = null,
+    previousKeeps;
+  ctx.originals = ctx.map;
+  for (let level = inv.level; ; level++) {
+    ctx.level = level;
+    ctx.dir = folder(root, levelName(level));
+    folder(ctx.dir, 'replies');
+    folder(ctx.dir, 'votes');
+    const first = level === inv.level;
+    ctx.perGroup = perGroup && first;
+    const original = first ? plan.groups : makeGroups(base, policy, level);
+    put(path.join(ctx.dir, 'order.json'), {
+      id,
+      level,
+      previous,
+      groups: original.map(({ ids, roster }) => ({ ids, roster })),
+    });
+    const closed = fs.existsSync(path.join(ctx.dir, 'seal.json'));
+    const scan = (opts) => scanIntake({ ctx: { ...ctx, map: ctx.originals }, source, items: base, ...opts });
+    // The next directory's whole input is secured before its first request.
+    const known = await scan({ discover: false });
+    ctx.physical = await workingLevel(ctx, source, base, known, previousKeeps, closed);
+    let extra = known;
+    if (!closed) {
+      ctx.physical.guard();
+      extra = await scan({ approve: o['approve-intake'], peopleFile: o['intake-people-file'] });
+      for (const x of extra.items) if (!ctx.physical.map.has(x.id)) ctx.physical.map.set(x.id, x);
+    }
+    for (const x of extra.items) ctx.originals.set(x.id, x);
+    ctx.map = ctx.physical.map;
+    const groups = original.concat(extra.groups),
+      items = base.concat(extra.items).map((x) => ctx.map.get(x.id));
+    ctx.allowed = new Set([...groups.keys()].filter((i) => !groups[i].imageHold));
+    const sizes = extra.groups.map((g) => g.ids.length);
+    const mark = (state) =>
+      j.set('status', {
+        level,
+        state,
+        photos: items.length,
+        groups: groups.length,
+        intake: {
+          sizes,
+          pending: extra.pending.length,
+          hold: extra.hold,
+          missingPeople: extra.missingPeople,
+          damaged: extra.damaged,
+          copying: extra.copying,
+        },
+      });
+    if (closed) {
+      for (const [i, g] of groups.entries()) {
+        reconcile(ctx, keyFor(level, i));
+        const row = j.get(keyFor(level, i));
+        check(row?.joined && join(ctx, keyFor(level, i), g, i), 'Changed sealed decision.');
+        await ctx.physical.fileGroup(i, row.joined);
+      }
+    } else {
+      mark('started');
+      let nextScan = Date.now() + 60000;
+      ctx.inspectIntake = async (force = false) => {
+        if (!force && (Date.now() < nextScan || ctx.stop || ctx.signal?.aborted)) return;
+        ctx.physical.guard();
+        const before = extra.pending.length;
+        extra = await scan({});
+        nextScan = Date.now() + 60000;
+        if (extra.pending.length !== before) mark('started');
+      };
+      const pause = await runQueues(ctx, groups, { join, keyFor });
+      await ctx.inspectIntake(true);
+      if (pause) {
+        mark(pause);
+        break;
+      }
+      if (extra.pending.length) {
+        mark('intake-review-required');
+        break;
+      }
+      if (unresolvedAttempts(j).length) {
+        mark('settlement-required');
+        break;
+      }
+      if (groups.some((g) => g.imageHold)) {
+        mark('image-review-required');
+        break;
+      }
+      await checkInventory(inv);
+      await ctx.validateOwnership();
+    }
+    previousKeeps = ctx.physical.finish(extra.pending);
+    const { hash, keep } = finish(ctx, groups, items, previous);
+    check(keep.length === previousKeeps.size, 'Incomplete physical keep set.');
+    if (!keep.length || keep.length === items.length) {
+      mark('complete');
+      break;
+    }
+    previous = hash;
+    base = keep.map((k) => ctx.map.get(k));
+    source = ctx.physical.keep;
   }
   return status(doc, j);
 }

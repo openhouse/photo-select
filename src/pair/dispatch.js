@@ -253,9 +253,10 @@ export async function dispatch(ctx, key, r, wire) {
     try {
       await verifyEdition(
         ctx.plan.inv,
-        wire.filenameHashes.map((id) => ctx.map.get(id))
+        wire.filenameHashes.map((id) => (ctx.originals ?? ctx.map).get(id)).filter(x=>!x.late)
       );
       await ctx.validateOwnership?.();
+      ctx.physical?.verify(wire.filenameHashes);
       verifyText(ctx.plan);
       if (ctx.stop || ctx.signal?.aborted || ctx.pauses?.[r]) return;
       checkDispatch(wire, Date.now());

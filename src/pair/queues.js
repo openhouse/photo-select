@@ -57,8 +57,12 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       recovery[r]?.phase === 'cooldown' && ctx.pauses[r] === 'service' && !active[r] && backlog[r]
         ? recovery[r].until : Infinity));
   }
-  function file(i) {
-    if (!joined.has(i) && join(ctx, key(i), groups[i], i)) joined.add(i);
+  async function file(i) {
+    if (!joined.has(i) && join(ctx, key(i), groups[i], i)) {
+      // Claim synchronously: both readers can acknowledge in one turn.
+      joined.add(i);
+      if (ctx.physical) await ctx.physical.fileGroup(i, j.get(key(i)).joined);
+    }
   }
   // A pilot always keeps the original level indices. Never charge or reconcile
   // an out-of-scope record as a side effect of a subset run.
@@ -66,7 +70,7 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     if (ctx.allowed && !ctx.allowed.has(i)) continue;
     eligible++;
     reconcile(ctx, key(i));
-    file(i);
+    await file(i);
     if (joined.has(i)) continue;
     const row = j.get(key(i));
     if (!row) {
@@ -200,7 +204,7 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       check(ctx.pauses[r] && s.left > 0 && s.attempts.every(a => a.event), 'Lost queue ownership.');
       funded[r].push(i);
     }
-    file(i);
+    await file(i);
     ctx.progress?.({
       level,
       role: r,
@@ -344,6 +348,7 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
   // on one slow request as thousands of faster requests settle.
   for (;;) {
     try {
+      if (ctx.inspectIntake) await ctx.inspectIntake();
       fill();
       publish();
     } catch (error) {

@@ -7,7 +7,7 @@ visibility: public-safe
 sensitivity: low
 last_reviewed: 2026-12-25
 canonical_path: docs/specs/paired-command.md
-relations: [{type: related_to, target: photo-select-rfc-0025, href: ../rfcs/0025-one-command-selection.md, context: Check the CLI contract.}, {type: uses_method, target: photo-select-pair-scheduling, href: ../../wiki/pair-scheduling.md, context: Follow the two queues.}]
+relations: [{type: uses_method, target: photo-select-paired-finder, href: paired-finder.md, context: Check the two physical stopping conditions.}, {type: related_to, target: photo-select-rfc-0025, href: ../rfcs/0025-one-command-selection.md, context: Check the CLI contract.}, {type: uses_method, target: photo-select-pair-scheduling, href: ../../wiki/pair-scheduling.md, context: Follow the two queues.}]
 ---
 
 # Start or resume two readers
@@ -83,6 +83,11 @@ A metered response that failed validation stays on hold. On a graceful
 pause the other reader and unrelated groups can continue after restart.
 Those holds prevent level completion. An uncertain charge or a stopped
 level requires reconciliation before the shortcut will resume it.
+
+For [physical cuts in Finder](paired-finder.md), use the working directory
+procedure. Its end condition is a complete level with all keeps or all
+asides, even when the previous mixed cut contained ten or fewer images.
+Continue using the same workspace when you resume.
 
 ## Read while it runs
 
