@@ -14,7 +14,10 @@ relations: [{type: related_to, target: photo-select-rfc-0025, href: ../rfcs/0025
 
 From the Photo Select checkout, run `nvm use`. Set `PHOTOS` to the original
 directory, `CONTEXT` to a local file and `CURATORS` to the names in order,
-separated by commas. Choose a total base USD ceiling for this project.
+separated by commas. Omit the entire `--curators` option to use Ingeborg
+Gerdes, Alexandra Munroe, Deborah Treisman and Warren Sack. An existing
+custom roster still needs to match exactly. Choose a total base USD ceiling
+for this project.
 
 ```sh
 PHOTO_SELECT_MAX_OLD_SPACE_MB=32768 caffeinate -i ./photo-select-here.sh \

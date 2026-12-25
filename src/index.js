@@ -208,7 +208,7 @@ Paired selection · same command to start or resume
   --dir DIR --model gpt-6-luna --reasoning-effort max
   --second-model muse-ember-1.1 --second-reasoning-effort xhigh
   --selection union --workers N --schedule auto --budget-usd USD
-  --curators CSV --context FILE [--verbose] [--preflight]
+  [--curators CSV] --context FILE [--verbose] [--preflight]
   [--people-file FILE | --no-people] [--workspace EXISTING] [--review FILE]
   See docs/specs/paired-command.md. Preflight does not start a job.`)
   .parse(process.argv);

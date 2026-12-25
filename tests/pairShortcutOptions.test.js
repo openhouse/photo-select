@@ -82,7 +82,10 @@ it('recognizes the RFC command, including the previous provider spelling', () =>
 });
 
 it('rejects omissions, incompatible flags and stray arguments before touching a project', () => {
-  for (const name of Object.keys(required))
+  expect(parseShortcut(argv({ curators: undefined })).curators).toBe(
+    'Ingeborg Gerdes, Alexandra Munroe, Deborah Treisman, Warren Sack'
+  );
+  for (const name of Object.keys(required).filter((key) => key !== 'curators'))
     expect(() => parseShortcut(argv({ [name]: undefined }))).toThrow('--' + name);
   for (const tail of [
     ['--no-people', '--people-file', '/people'],

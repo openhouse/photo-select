@@ -1,6 +1,7 @@
 // RFC 0025. Parsing and comparison have no side effects or implicit environmental defaults.
 import { parseArgs } from 'node:util';
 import { check, digest } from './anthropic.js';
+import { CURATORS } from './knowledgeLive.js';
 import { PAIR_PROFILE } from './pairWire.js';
 
 const required = [
@@ -12,11 +13,10 @@ const required = [
   'selection',
   'workers',
   'budget-usd',
-  'curators',
   'context',
 ];
 const options = Object.fromEntries([
-  ...[...required, 'provider', 'schedule', 'workspace', 'people-file', 'review'].map((name) => [
+  ...[...required, 'curators', 'provider', 'schedule', 'workspace', 'people-file', 'review'].map((name) => [
     name,
     { type: 'string' },
   ]),
@@ -93,7 +93,7 @@ export function parseShortcut(argv) {
     schedule,
     budgetUsd: v['budget-usd'],
     verbose: !!v.verbose,
-    curators: roster(v.curators).join(', '),
+    curators: (v.curators === undefined ? CURATORS : roster(v.curators)).join(', '),
     context: v.context,
     workspace: v.workspace,
     peopleFile: v['people-file'],
