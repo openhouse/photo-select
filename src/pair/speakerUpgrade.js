@@ -401,27 +401,52 @@ const filenameFile = root => path.join(root, 'filename-upgrade.json');
 // A runtime migration preserves the original grants and makes no new request.
 // The paid command binds any additional retry authority separately.
 const filenameRelease = '3afe0bf212e9171365f4560be4af47dfbb01be7f27da37bbff411d923d595130';
-const routineFile = root => path.join(root, 'routine-upgrade.json');
+const routineRelease = '5638511570a0d047a1617b2249d57900ce2b262d7f50de7ce35b32e59ce74676';
 
-export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filenameAttempt, routine) {
-  const file = routineFile(doc.plan.root);
-  const exists = fs.lstatSync(file, { throwIfNoEntry: false });
+export function recoveryKey(revision) {
+  if (revision.throughputRecovery) return 'throughput-upgrade';
+  if (revision.routineRecovery) return 'routine-upgrade';
+  return Object.hasOwn(revision, 'filenameAttempt') ? 'filename-upgrade' : 'recovery-upgrade';
+}
+
+export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filenameAttempt, routine, throughput) {
+  const latest = !!(throughput || j.get('throughput-upgrade'));
+  if (!latest) check(!fs.lstatSync(path.join(doc.plan.root, 'throughput-upgrade.json'),
+    { throwIfNoEntry: false }), 'Missing throughput upgrade record.');
   const installed = j.get('routine-upgrade');
-  if (!installed && !routine) {
-    check(!exists, 'Missing routine upgrade record.');
+  if (latest) {
+    check(installed && !!proposal === !!throughput && !routine &&
+      reviewCopy === undefined && filenameAttempt === undefined, 'Expected the reviewed routine upgrade.');
+  } else if (!installed && !routine) {
+    check(!fs.lstatSync(path.join(doc.plan.root, 'routine-upgrade.json'),
+      { throwIfNoEntry: false }), 'Missing routine upgrade record.');
     return filenameChain(doc, j, release(), proposal, stoppedTip, reviewCopy, filenameAttempt);
+  } else {
+    check(!!proposal === !!routine && reviewCopy === undefined && filenameAttempt === undefined,
+      'Use only the reviewed routine upgrade.');
   }
-  check(!exists || installed, 'Orphaned routine receipt.');
-  check(!!proposal === !!routine && reviewCopy === undefined && filenameAttempt === undefined &&
-    j.get('filename-upgrade'), 'Expected only the reviewed filename upgrade before routine recovery.');
+  check(j.get('filename-upgrade'), 'Expected the reviewed filename upgrade before routine recovery.');
   const prior = filenameChain(doc, j, filenameRelease);
-  const revision = { ...prior, release: release(), predecessor: digest(prior),
-    stoppedTip: proposal ? stoppedTip : installed.stoppedTip, routineRecovery: true };
+  if (!latest) return linkedUpgrade(doc, j, 'routine', prior, release(), proposal, stoppedTip);
+  const predecessor = linkedUpgrade(doc, j, 'routine', prior, routineRelease);
+  return linkedUpgrade(doc, j, 'throughput', predecessor, release(), proposal, stoppedTip);
+}
+
+// Historical links must be complete. Only the explicitly requested final link
+// can finish a sidecar write interrupted after the journal append.
+function linkedUpgrade(doc, j, name, prior, version, proposal, stoppedTip) {
+  const key = name + '-upgrade';
+  const file = path.join(doc.plan.root, key + '.json');
+  const exists = fs.lstatSync(file, { throwIfNoEntry: false });
+  const installed = j.get(key);
+  check(!exists || installed, 'Orphaned ' + name + ' receipt.');
+  const revision = { ...prior, release: version, predecessor: digest(prior),
+    stoppedTip: proposal ? stoppedTip : installed.stoppedTip, [name + 'Recovery']: true };
   check(typeof revision.stoppedTip === 'string' && /^[a-f0-9]{64}$/.test(revision.stoppedTip) &&
-    (!installed || digest(installed) === digest(revision)), 'Changed routine upgrade.');
-  if (exists) check(digest(readSafe(file)) === digest(revision), 'Changed routine receipt.');
-  else check(proposal, 'Missing routine receipt.');
-  if (proposal) checkDrained(doc, j, proposal, revision, 'routine-upgrade', installed);
+    (!installed || digest(installed) === digest(revision)), 'Changed ' + name + ' upgrade.');
+  if (exists) check(digest(readSafe(file)) === digest(revision), 'Changed ' + name + ' receipt.');
+  else check(proposal, 'Missing ' + name + ' receipt.');
+  if (proposal) checkDrained(doc, j, proposal, revision, key, installed);
   return revision;
 }
 
@@ -429,7 +454,7 @@ function checkDrained(doc, j, proposal, revision, key, installed) {
   const { plan, launch, workers, release, stoppedTip, working } = revision;
   const status = j.get('status'), schedule = j.get('schedule');
   const stops = ['paused', 'service', 'held'];
-  if (key === 'routine-upgrade') stops.push('reconcile', 'settlement-required');
+  if (key === 'routine-upgrade' || key === 'throughput-upgrade') stops.push('reconcile', 'settlement-required');
   checkDestination(doc, working);
   check(digest(proposal) === digest({ plan, launch, workers, release }) &&
     j.hash === (installed ? digest([stoppedTip, key, revision]) : stoppedTip) &&
@@ -508,8 +533,7 @@ function recoveryChain(doc, j, version, proposal, stoppedTip, reviewCopy) {
 }
 
 export function installRecoveryUpgrade(root, j, revision) {
-  const key = revision.routineRecovery ? 'routine-upgrade' :
-    Object.hasOwn(revision, 'filenameAttempt') ? 'filename-upgrade' : 'recovery-upgrade';
+  const key = recoveryKey(revision);
   const installed = j.get(key);
   check(j.hash === (installed ? digest([revision.stoppedTip, key, revision]) : revision.stoppedTip) &&
     (!installed || digest(installed) === digest(revision)), 'Stale upgrade receipt.');

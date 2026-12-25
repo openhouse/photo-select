@@ -7,6 +7,7 @@ import { digest } from '../src/core/anthropic.js';
 import { readWire } from '../src/core/pairWire.js';
 import { DEFAULT_PROMPT_PATH } from '../src/templates.js';
 import { main } from '../src/pair/cli.js';
+import { retryStatus } from '../src/pair/routine.js';
 import { restoreFilename } from '../src/pair/filename.js';
 import { Journal, put, readSafe } from '../src/pair/journal.js';
 import { claimOwner, unresolvedAttempts } from '../src/pair/ownership.js';
@@ -22,7 +23,7 @@ afterEach(() => {
   temp = undefined;
 });
 
-it('requires a separate routine upgrade at a stopped tip', async () => {
+it.each(['--routine-recovery','--throughput-recovery'])('requires %s separately at a stopped tip', async (flag) => {
   const up = [
     'upgrade',
     '--workspace',
@@ -33,10 +34,11 @@ it('requires a separate routine upgrade at a stopped tip', async () => {
     'p',
     '--workers',
     '256',
-    '--routine-recovery',
+    flag,
   ];
   await expect(main(up)).rejects.toThrow(/stopped tip/);
   for (const flags of [
+    [flag === '--throughput-recovery' ? '--routine-recovery' : '--throughput-recovery'],
     ['--recover-held'],
     ['--recover-filename', digest('attempt')],
     ['--service-recovery'],
@@ -227,7 +229,7 @@ async function stopped() {
   restoreFilename(doc, j, prior, true);
   j.set('schedule', { level: 1, active: { luna: 0, meta: 0 } });
   j.set('status', { level: 1, state: 'settlement-required' });
-  const propose = (tip = j.hash, dry = true, workers = '256', version = release()) =>
+  const propose = (tip = j.hash, dry = true, workers = '256', version = release(), mode = '--routine-recovery') =>
     main([
       'upgrade',
       '--workspace',
@@ -238,7 +240,7 @@ async function stopped() {
       workers,
       '--release',
       version,
-      '--routine-recovery',
+      mode,
       '--stopped-tip',
       tip,
       ...(dry ? ['--dry-run'] : []),
@@ -329,4 +331,62 @@ it('installs directly only at the exact paused tip and never converts preview in
   expect(recoveryUpgrade(doc, opened)).toEqual(revision);
   expect(opened.used).toEqual(j.used);
   await expect(propose(opened.hash, false)).rejects.toThrow();
+}, 15000);
+
+it('binds throughput to the exact drained routine release and preserves spent retries through an interrupted install', async () => {
+  const { j, root, doc, prior, propose } = await stopped();
+  const preview = (tip = j.hash, dry = true, workers = '256') =>
+    propose(tip, dry, workers, release(), '--throughput-recovery');
+  await expect(preview()).rejects.toThrow(/routine/);
+  const routine = {
+    ...prior,
+    release: '5638511570a0d047a1617b2249d57900ce2b262d7f50de7ce35b32e59ce74676',
+    predecessor: digest(prior),
+    stoppedTip: j.hash,
+    routineRecovery: true,
+  };
+  const receipt = path.join(root, 'throughput-upgrade.json');
+  j.set('routine-upgrade', routine);
+  await expect(preview()).rejects.toThrow(/routine receipt/);
+  put(path.join(root, 'routine-upgrade.json'), routine);
+  const policy = { limit: 12, launch: prior.launch, plan: doc.digest };
+  j.set('retry-policy', policy);
+  const inv = doc.plan.inv;
+  const { luna, meta } = await buildGroup(doc.plan.groups[2], new Map(inv.items.map(x => [x.id,x])), '', inv);
+  const hash = digest([doc.digest, '1-2', 'meta', meta.requestHash, 0]);
+  j.set('1-2', {
+    luna: { reserve: luna.reserveMicros, left: 1, attempts: [] },
+    meta: { reserve: meta.reserveMicros, wire: meta, left: 1, routineFor: hash, replacementFor: hash,
+      attempts: [{ hash, event: 'HTTP_504' }] },
+  });
+  j.set('schedule', { level: 1, active: { luna: 1, meta: 0 } });
+  await expect(preview()).rejects.toThrow(/Pause and drain/);
+  j.set('schedule', { level: 1, active: { luna: 0, meta: 0 } });
+  j.set('status', { level: 1, state: 'paused' });
+  const tip = j.hash;
+  await expect(preview(digest('stale'))).rejects.toThrow(/Pause and drain/);
+  await expect(preview(tip, true, '200')).rejects.toThrow(/Pause and drain/);
+  const { state, ...rev } = await preview();
+  expect(state).toBe('upgrade-preview');
+  expect(rev).toEqual({ ...routine, release: release(), predecessor: digest(routine),
+    stoppedTip: tip, throughputRecovery: true });
+  expect(fs.existsSync(receipt)).toBe(false);
+  expect((await Journal.open(root, doc.digest)).hash).toBe(tip);
+  j.set('throughput-upgrade', rev);
+  expect(() => recoveryUpgrade(doc, j)).toThrow(/receipt/);
+  for (let i = 0; i < 2; i++) expect((await preview(tip, false)).state).toBe('upgraded');
+  const opened = await Journal.open(root, doc.digest);
+  expect(opened.hash).toBe(digest([tip, 'throughput-upgrade', rev]));
+  expect(opened.used).toEqual(j.used);
+  expect(opened.get('retry-policy')).toEqual(policy);
+  expect(retryStatus(opened)).toEqual({ limit: 12, used: 1 });
+  expect(opened.get('acceptance')).toEqual(j.get('acceptance'));
+  expect(opened.get('routine-upgrade')).toEqual(routine);
+  expect(readSafe(receipt)).toEqual(rev);
+  opened.set('status', { level: 1, state: 'started' });
+  expect(recoveryUpgrade(doc, opened)).toEqual(rev);
+  await expect(preview(tip, false)).rejects.toThrow();
+  await expect(propose(tip, false)).rejects.toThrow();
+  fs.writeFileSync(receipt, JSON.stringify({ ...rev, predecessor: digest('wrong') }));
+  expect(() => recoveryUpgrade(doc, opened)).toThrow(/receipt/);
 }, 15000);

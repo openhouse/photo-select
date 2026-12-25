@@ -5,7 +5,7 @@ import os from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
 import path from 'node:path';
 import { check, digest } from '../core/anthropic.js';
-import { release, workerPolicy, serviceUpgrade, workingUpgrade, recoveryUpgrade } from './speakerUpgrade.js';
+import { release, workerPolicy, serviceUpgrade, workingUpgrade, recoveryUpgrade, recoveryKey } from './speakerUpgrade.js';
 import { compareShortcut } from '../core/pairShortcut.js';
 import { exclusive, Journal, put, readSafe } from './journal.js';
 import { loadPlan, verifyText } from './plan.js';
@@ -83,8 +83,9 @@ async function inspect(doc, requested, recheck = true) {
       const service = !physical && serviceUpgrade(root, j);
       const upgrade = physical || service || j.get('speaker-upgrade');
       if (upgrade) {
-        const name = pass?.routineRecovery ? 'routine' : pass?.filenameAttempt ? 'filename' : pass ? 'recovery' : physical ? 'working' : service?.stoppedTip ? 'transport' : service ? 'service' : 'speaker';
-        check(digest(upgrade) === digest(readSafe(path.join(root, name + '-upgrade.json'))) &&
+        const name = pass ? recoveryKey(pass) : physical ? 'working-upgrade' :
+          service?.stoppedTip ? 'transport-upgrade' : service ? 'service-upgrade' : 'speaker-upgrade';
+        check(digest(upgrade) === digest(readSafe(path.join(root, name + '.json'))) &&
           upgrade.workers===doc.plan.policy.sharedWorkers, 'Changed upgrade receipt.');
       }
       check(!requested || requested <= doc.plan.policy.caps.total.requests, 'Retry limit exceeds request ceiling.');
@@ -142,7 +143,7 @@ async function inspect(doc, requested, recheck = true) {
           !(launch && state === 'held' && available) &&
           !(launch && state === 'service' && transient) &&
           !(launch && state === 'settlement-required' && !pending.length) &&
-          !(pass && j.hash === digest([pass.stoppedTip, pass.routineRecovery ? 'routine-upgrade' : pass.filenameAttempt ? 'filename-upgrade' : 'recovery-upgrade', pass])))
+          !(pass && j.hash === digest([pass.stoppedTip, recoveryKey(pass), pass])))
         return { state: 'HOLD', next: 'Inspect pair status before continuing.', reason: state };
       if (!launch) return { state: accepted ? 'approved' : state === 'pilot-complete' ? 'review' : 'pilot' };
       check(
@@ -194,7 +195,8 @@ export async function resolveProject(o, prepare, base) {
     const recovery = path.join(root, 'recovery-upgrade.json');
     const filename = path.join(root, 'filename-upgrade.json');
     const routine = path.join(root, 'routine-upgrade.json');
-    const revision = exists(routine) ? routine : exists(filename) ? filename : exists(recovery) ? recovery : exists(working) ? working : exists(transport) ? transport :
+    const throughput = path.join(root, 'throughput-upgrade.json');
+    const revision = exists(throughput) ? throughput : exists(routine) ? routine : exists(filename) ? filename : exists(recovery) ? recovery : exists(working) ? working : exists(transport) ? transport :
       exists(service) ? service : path.join(root, 'speaker-upgrade.json');
     if (exists(revision)) doc.plan.policy = workerPolicy(doc.plan.policy, readSafe(revision), doc.digest, release());
     compareShortcut(o, doc);
