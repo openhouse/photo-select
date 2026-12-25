@@ -76,6 +76,11 @@ let the active readers finish saving before restarting.
   more than both controls with at most $5 extra cost. See the
   [review contract](luna-meta-v2.md). The shortcut cannot issue a waiver.
 
+A metered response that failed validation stays on hold. On a graceful
+pause the other reader and unrelated groups can continue after restart.
+Those holds prevent level completion. An uncertain charge or a stopped
+level requires reconciliation before the shortcut will resume it.
+
 ## Read while it runs
 
 With `--verbose` a private Terminal shows new verified turns and decisions,

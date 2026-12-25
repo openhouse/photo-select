@@ -91,10 +91,12 @@ async function inspect(doc) {
         owner.id === doc.digest && owner.generation === generation,
         'Different generation owns this folder.'
       );
-      if (
-        unresolvedAttempts(j).length ||
-        Array.from(j.rows.values()).some((row) => row.luna?.held || row.meta?.held)
-      )
+      // A metered validation hold belongs to one reader. The existing queue
+      // leaves that lane alone and can finish the rest of the level. Uncertain
+      // charges, incomplete pilots and level-wide stops need reconciliation.
+      let heldGroups = 0;
+      for (const row of j.rows.values()) if (row.luna?.held || row.meta?.held) heldGroups++;
+      if (unresolvedAttempts(j).length || (!launch && heldGroups))
         return {
           state: 'HOLD',
           next: 'Inspect pair status and reconcile outstanding requests before resuming.',
@@ -107,7 +109,7 @@ async function inspect(doc) {
         launch.digest && launch.digest === accepted?.launchDigest && !!accepted.review !== !!accepted.owner,
         'Check the launch approval.'
       );
-      return { state: 'resume', launch: launch.digest, owner: !!accepted.owner };
+      return { state: 'resume', heldGroups, launch: launch.digest, owner: !!accepted.owner };
     });
   } catch (e) {
     if (!e.safe || !e.message.startsWith('Active writer.')) throw e;

@@ -96,6 +96,7 @@ export async function shortcut(args, env = {}) {
       schedule: o.schedule,
       budgetUsd: o.budgetUsd,
       requestLimit: policy?.caps.total.requests ?? 140000,
+      heldGroups: project.heldGroups,
       next: project.next,
       reason: project.reason,
     };

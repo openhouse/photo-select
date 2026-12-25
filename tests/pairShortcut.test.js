@@ -111,7 +111,7 @@ it('remembers a plan, detects busy writers, and holds changes and missing plans 
   expect(sent).toEqual([]);
 });
 
-it('gates each stage, resumes a paused launch with private readback, and never repays for a group', async () => {
+it.each([true, false])('resumes between readers without repeating a request (valid first reply = %s)', async (valid) => {
   // With a single slot we can stop exactly between the two provider replies.
   args[args.indexOf('4')] = '1';
   const actions = [];
@@ -141,6 +141,15 @@ it('gates each stage, resumes a paused launch with private readback, and never r
     }),
     { mode: 0o600 }
   );
+  if (!valid) {
+    const send = env.fetcher;
+    env.fetcher = async (...args) => {
+      const response = await send(...args);
+      if (sent.length !== 7) return response;
+      const {luna,files} = sent.at(-1);
+      return reply(luna, files.slice(1));
+    };
+  }
   const controller = new AbortController();
   env.signal = controller.signal;
   env.progress = () => controller.abort();
@@ -151,7 +160,15 @@ it('gates each stage, resumes a paused launch with private readback, and never r
   delete env.signal;
   delete env.progress;
   delete env.ask;
-  expect((await run('--preflight')).state).toBe('resume');
+  expect(await run('--preflight')).toMatchObject({state:'resume',heldGroups:valid ? 0 : 1});
+  if (!valid) {
+    expect((await run()).state).toBe('held');
+    expect(sent).toHaveLength(8);
+    expect(sent[6].luna).not.toBe(sent[7].luna);
+    expect((await run()).state).toBe('HOLD');
+    expect(sent).toHaveLength(8);
+    return;
+  }
   out.length = 0;
   expect((await run()).state).toBe('complete');
   expect(out.join('')).toMatch(/Who appears next/);
