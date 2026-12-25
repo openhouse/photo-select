@@ -5,7 +5,13 @@ import { check, digest } from '../core/anthropic.js';
 import { finalizeCurators } from '../core/finalizeCurators.js';
 import { PAIR_PROFILE, readWire, packet } from '../core/pairWire.js';
 import { chargeUnits, unitsPerUSD, verifiedRead, queuedCachePolicy } from '../core/openaiProfiles.js';
-import { holdReport, partitionLegacy, nativeAdapter, ordinaryWire } from '../core/pairLegacy.js';
+import {
+  holdReport,
+  rebuildSettledPeers,
+  partitionLegacy,
+  nativeAdapter,
+  ordinaryWire,
+} from '../core/pairLegacy.js';
 import { countGithubTextTokens } from '../core/githubBrief.js';
 import { computeOutputBudget } from '../tokenEstimate.js';
 import { buildPrompt, DEFAULT_PROMPT_PATH } from '../templates.js';
@@ -14,6 +20,7 @@ import { safeId, extractStructured } from '../providers/openai-batch.js';
 import { additionalSettlements, readPriorHold } from '../providers/flexWindow.js';
 import { reviewedGroups } from '../providers/settleFlex.js';
 import { reconcileDecisionFilenames } from '../core/reconcileDecisionFilenames.js';
+import { recoveryReceipts, verifyRecovery, verifySettledFlex } from './legacyReceipts.js';
 import { auditLuna } from './adopt.js';
 
 export async function auditLegacy({ dir, level = 1 }) {
@@ -128,9 +135,13 @@ async function snapshot(inv) {
     sourceDigest: digest([base, names.filter((n) => n !== 'flex-writer.lock'), stamps]),
   };
 }
-export async function verifyLegacy(inv, report) {
+export async function verifyLegacy(inv, report, supplement) {
   if (inv.basis && inv.basis !== 'catch-up') return;
   try {
+    if (report?.supplementDigest) {
+      requireProof(supplement && digest(supplement) === report.supplementDigest);
+      await verifyRecovery(supplement.directory, supplement.manifest);
+    }
     requireProof(report?.sourceDigest && (await snapshot(inv)).sourceDigest === report.sourceDigest);
   } catch {
     throw Error('Original Luna evidence changed. Reconcile before continuing.');
@@ -235,6 +246,7 @@ export async function bindLegacy(group, wires, items, context) {
       request,
       promptHash,
       requestHash: proof.requestHash,
+      ...(proof.nativeReceipt && { nativeReceipt: proof.nativeReceipt }),
       cacheKey: request.prompt_cache_key,
     },
     meta: { ...wires.meta, request: meta, promptHash, requestHash: digest(meta) },
@@ -272,7 +284,7 @@ function checkLabels(body, names) {
   return pictures;
 }
 
-async function readAnswer(ctx, ticket, record, rawPath, line, claim) {
+async function readAnswer(ctx, ticket, record, rawPath, line, claim, settledV1 = false) {
   const { inv, policy, context, priorAccount, byName, base, ledger } = ctx;
   const names = ticket.used_images;
   const id = ticket.custom_id,
@@ -321,36 +333,66 @@ async function readAnswer(ctx, ticket, record, rawPath, line, claim) {
       (raw.model === model || /^gpt-6-luna-\d{4}-\d{2}-\d{2}$/.test(raw.model)) &&
       (!raw.reasoning?.effort || raw.reasoning.effort === budget.effort)
   );
+  const required = Math.ceil(ctx.prefixTokens * queuedCachePolicy.minimumReadFraction);
+  if (settledV1) {
+    checkLabels(record.body, names);
+    ctx.charge(raw, id);
+    return;
+  }
+  const oldWindow =
+    ctx.supplement && claim && event.window !== undefined && !Object.hasOwn(ticket, 'required_cached_tokens');
+  const minimum = oldWindow ? required : ticket.required_cached_tokens;
+  const incomplete =
+    ctx.supplement &&
+    claim &&
+    Object.keys(claim).sort().join(',') === 'digest,role' &&
+    ctx.current.has(digest(names)) &&
+    names.every((n) => byName.get(n).location === 'source');
   if (claim || ticket.required_cached_tokens !== undefined || event.window !== undefined) {
     requireProof(
-      claim?.id === ticket.batch_id &&
+      (incomplete || (claim?.id === ticket.batch_id && claim.result === digest(line))) &&
         claim.role === role &&
         claim.digest === digest([id, record.body]) &&
-        claim.result === digest(line) &&
-        Number.isSafeInteger(ticket.required_cached_tokens) &&
-        ticket.required_cached_tokens > 0 &&
-        verifiedRead(event.usage, ticket.required_cached_tokens, role === 'seed')
+        Number.isSafeInteger(minimum) &&
+        minimum > 0 &&
+        verifiedRead(event.usage, minimum, role === 'seed')
     );
   }
   const spentMicros = ctx.charge(raw, id);
   const pictures = checkLabels(record.body, names);
-  const answer = JSON.parse(extractStructured(raw).text);
-  const votes = new Map(answer.decisions.map((d) => [d.filename, d.decision]));
-  requireProof(votes.size === names.length && answer.decisions.length === names.length);
+  const original = extractStructured(raw).text;
+  const fixed = ctx.supplement
+    ? reconcileDecisionFilenames(original, names, { repairCameraTime: true })
+    : null;
+  const answer = JSON.parse(fixed?.reply ?? original);
   const items = names.map((n) => byName.get(n));
-  await Promise.all(items.map((i) => moved(inv, i, votes.get(i.filename))));
+  if (incomplete) {
+    const votes = answer.decisions.map((d) => d.filename);
+    requireProof(votes.length !== names.length || !names.every((n) => votes.includes(n)));
+    return { names, legacy: 'replace', reason: 'INVALID_METERED_REPLY' };
+  }
+  const covered = await checkFiling(ctx, names, answer.decisions);
+  if (!covered) for (const n of names) ctx.verifiedOrdinary.add(n);
   requireProof(priorAccount && priorAccount === policy.accounts.luna);
   requireProof(!inv.peopleEdition || inv.peopleEdition === 'disabled' || inv.peopleEdition === inv.peoplePin);
   const replace = (reason) => ({ names, legacy: 'replace', reason });
+  if (covered) return replace('COVERED_ORIGINAL');
+  if (fixed?.repairs.length) return replace('CORRECTED_FILENAME');
   if (budget.effort !== 'max') return replace('OTHER_EFFORT');
   const { finalCurators: roster } = finalizeCurators(policy.curators, items);
   const prepared = items.map((i, n) => ({ ...i, dataUrl: pictures[n].image_url }));
-  for (const item of prepared) {
+  for (const [idx, item] of prepared.entries()) {
     const bytes = Buffer.from(item.dataUrl.split(',')[1], 'base64');
+    const historical = { hash: digest(bytes), bytes: bytes.length };
+    // This receipt may be a candidate. Only a new render of the pinned original can verify it.
+    if (inv.pilotFirst) {
+      const prior = items[idx].priorPreparation;
+      requireProof(!prior || digest(prior) === digest(historical));
+      items[idx].priorPreparation = historical;
+    }
     if (
       item.dataUrl !== 'data:image/jpeg;base64,' + bytes.toString('base64') ||
-      digest(bytes) !== item.preparedHash ||
-      bytes.length !== item.preparedBytes
+      (!inv.pilotFirst && (historical.hash !== item.preparedHash || bytes.length !== item.preparedBytes))
     )
       return hold(names, 'DIFFERENT_PREPARATION');
   }
@@ -361,8 +403,7 @@ async function readAnswer(ctx, ticket, record, rawPath, line, claim) {
     max: record.body.max_output_tokens,
     prefixTokens: ctx.prefixTokens,
   };
-  const required = Math.ceil(ctx.prefixTokens * queuedCachePolicy.minimumReadFraction);
-  if (!required || (claim && required !== ticket.required_cached_tokens)) return replace('DIFFERENT_CONTEXT');
+  if (!required || (claim && required !== minimum)) return replace('DIFFERENT_CONTEXT');
   requireProof(verifiedRead(event.usage, required, role === 'seed'));
   let rendered;
   try {
@@ -373,10 +414,14 @@ async function readAnswer(ctx, ticket, record, rawPath, line, claim) {
   const requestHash = digest(record.body);
   if (digest(rendered.request) !== requestHash) return replace('DIFFERENT_WIRE');
   requireProof(originalRequestId(inv.archiveDir, { roster }, items, rendered, limits) === id);
+  const nativeReceipt = ctx.supplement ? { adapter: nativeAdapter, rawHash: digest(raw), requestHash } : null;
+  let dialogueReview = false;
   try {
-    readWire(
+    const vote = readWire(
       {
         role: 'luna',
+        requestHash,
+        nativeReceipt,
         files: names,
         roster,
         prefixTokens: ctx.prefixTokens,
@@ -384,13 +429,23 @@ async function readAnswer(ctx, ticket, record, rawPath, line, claim) {
       },
       raw
     );
+    dialogueReview = !!vote.dialogueReview;
   } catch {
     return replace('DIFFERENT_OUTPUT_CONTRACT');
   }
   return {
     names,
     legacy: 'reuse',
-    proof: { native: true, requestHash, rawHash: digest(raw), rawPath, repair: false, spentMicros, limits },
+    proof: {
+      native: true,
+      requestHash,
+      rawHash: digest(raw),
+      rawPath,
+      repair: false,
+      spentMicros,
+      limits,
+      ...(nativeReceipt && { nativeReceipt, dialogueReview }),
+    },
   };
 }
 
@@ -402,7 +457,23 @@ const usableNames = (ctx, names) =>
   new Set(names).size === names.length &&
   names.every((n) => typeof n === 'string' && ctx.byName.has(n));
 
-function settleGroups(ctx, packet, closed) {
+// The signed successor owns the filing where it superseded an earlier
+// request. Keep the old meter and inspect every unaffected filing as usual.
+async function checkFiling(ctx, names, decisions) {
+  const votes = new Map(decisions.map((d) => [d.filename, d.decision]));
+  const covered = names.some((n) => ctx.superseded.has(n));
+  requireProof(covered || (decisions.length === names.length && votes.size === names.length));
+  await Promise.all(
+    names.map((n) => {
+      if (ctx.superseded.has(n)) return;
+      requireProof(decisions.filter((d) => d.filename === n).length === 1);
+      return moved(ctx.inv, ctx.byName.get(n), votes.get(n));
+    })
+  );
+  return covered;
+}
+
+async function settleGroups(ctx, packet, closed) {
   requireProof(
     packet.version === closed.version &&
       packet.level === ctx.inv.archiveDir &&
@@ -475,9 +546,29 @@ function settleGroups(ctx, packet, closed) {
             receipt.responseHash === digest(text) &&
             digest(JSON.parse(text)) === group.evidence
         );
-        Object.assign(row, hold(apply, 'ORIGINAL_DELIVERY_UNCERTAIN'));
+        if (ctx.supplement) {
+          const events = ctx.ledger.get(request);
+          requireProof(
+            events?.length === 1 &&
+              events[0].event === 'submit_error' &&
+              events[0].status === 520 &&
+              events[0].service_tier === 'flex' &&
+              !events[0].batch_id
+          );
+          ctx.uncertain.set(request, group.requestDigest);
+          requireProof(ctx.uncertain.size <= ctx.policy.recovery.maxUncertainRequests);
+          row.reason = 'SETTLED_520';
+        } else Object.assign(row, hold(apply, 'ORIGINAL_DELIVERY_UNCERTAIN'));
       }
       ctx.charge(raw, request);
+    } else if (ctx.supplement) {
+      if (group.kind === 'replacement') {
+        ctx.charge(await ctx.supplement.replacement(group), request);
+        for (const n of apply) ctx.superseded.add(n);
+        ctx.successors.push(apply);
+        continue;
+      }
+      ctx.v1.set(request, packet);
     } else if (
       !ctx.events.some((e) => e.event === 'completed' && e.batch_id === response && e.custom_id === request)
     ) {
@@ -516,6 +607,15 @@ async function settlements(ctx, order) {
   const packets = await additionalSettlements(inv.archiveDir, order, prior);
   if (prior?.closed) packets.push(prior.closed);
   if (!prior?.closed && ctx.names.includes('flex-review-v1.json')) throw Error('Missing settlement.');
+  if (ctx.supplement) {
+    const seals = packets.map((x) => digest(x)).sort();
+    requireProof(
+      digest(seals) === digest([...ctx.policy.recovery.settlements].sort()) &&
+        ctx.boundOrder &&
+        ctx.priorAccount &&
+        ctx.policy.accounts.luna === ctx.priorAccount
+    );
+  }
   for (const closed of packets) {
     for (const [file, hash] of closed.claims) {
       requireProof(
@@ -533,7 +633,7 @@ async function settlements(ctx, order) {
       ctx.settledClaims.set(claim.digest, file);
     }
     const file = closed.version === 1 ? 'flex-review-v1.json' : 'flex-review-v2-' + closed.packet + '.json';
-    settleGroups(ctx, await json(base, file), closed);
+    await settleGroups(ctx, await json(base, file), closed);
   }
   if (prior) {
     for (const row of prior.orphans) {
@@ -541,12 +641,17 @@ async function settlements(ctx, order) {
         path.basename(row.file) === row.file &&
           entries.inputs.has(row.file) &&
           usableNames(ctx, row.images) &&
-          row.images.every((n) => ctx.applied.has(n))
+          (ctx.supplement || row.images.every((n) => ctx.applied.has(n)))
       );
       const matching = lines(await read(path.join(base, 'inputs', row.file))).find(
         (line) => digest(line) === row.hash
       );
       requireProof(matching && JSON.parse(matching).custom_id === row.custom_id);
+      if (ctx.supplement) {
+        const { body } = JSON.parse(matching);
+        checkLabels(body, row.images);
+        for (const n of row.images) if (!ctx.applied.has(n)) ctx.orphanPeers.add(n);
+      }
       ctx.resolved.add(row.custom_id);
     }
   }
@@ -593,7 +698,26 @@ async function ticketRow(ctx, file) {
         entries.results.delete(result)
     );
     const line = await read(rawPath);
-    const req = await json(base, 'inputs', input);
+    const inputText = await read(path.join(base, 'inputs', input));
+    const req = JSON.parse(inputText);
+    if (assigned && ctx.v1.has(id)) {
+      const packet = ctx.v1.get(id);
+      const text = (...p) => read(path.join(base, ...p));
+      await verifySettledFlex({
+        ticket,
+        group: assigned,
+        packet,
+        inputText,
+        resultText: line,
+        ticketText: await text('tickets', file),
+        statusText: await text('status', status),
+        jobsText: ctx.log,
+        orderText: await text('queued-order-v1.json'),
+        claimText: packet.addendum?.request === id ? await text('tickets', key) : null,
+      });
+      await readAnswer(ctx, ticket, req, rawPath, line, claim, true);
+      return;
+    }
     if (assigned) {
       const answer = JSON.parse(line);
       requireProof(
@@ -643,6 +767,11 @@ async function accountBatch(ctx) {
     }
   }
   for (const [id, ticket] of ctx.batches) {
+    const saved = ctx.external.get(id);
+    if (saved) {
+      requireProof(!batchResults.has(id));
+      ctx.charge(saved.row.response.body, id);
+    }
     const names = ticket.used_images;
     if (ctx.settled.has(id)) {
       requireProof(digest(ctx.settled.get(id).used) === digest(names));
@@ -652,16 +781,17 @@ async function accountBatch(ctx) {
     try {
       const events = ctx.ledger.get(id) ?? [];
       const status = await json(ctx.base, 'status', safeId(id) + '.status.json');
-      const result = batchResults.get(id),
+      const result = saved?.row ?? batchResults.get(id),
         raw = result?.response?.body;
       requireProof(
         ctx.batchInputs.has(id) &&
-          ticket.status === 'completed' &&
+          (saved
+            ? ticket.status === 'in_progress' && status.status === 'in_progress'
+            : ticket.status === 'completed' && status.status === 'completed') &&
           status.id === ticket.batch_id &&
-          status.status === 'completed' &&
           status.input_file_id === ticket.input_file_id &&
           events[0]?.event === 'submitted' &&
-          events.at(-1)?.status === 'completed' &&
+          events.at(-1)?.status === status.status &&
           events.every((e, i) => e.batch_id === ticket.batch_id && (i === 0 || e.event === 'status')) &&
           result?.response?.status_code === 200 &&
           /^resp_[a-zA-Z0-9_-]+$/.test(raw.id) &&
@@ -673,11 +803,13 @@ async function accountBatch(ctx) {
       );
       ctx.charge(raw, id);
       const decisions = JSON.parse(extractStructured(raw).text).decisions;
-      const votes = new Map(decisions.map((d) => [d.filename, d.decision]));
-      requireProof(votes.size === names.length && decisions.length === names.length);
-      await Promise.all(names.map((n) => moved(ctx.inv, ctx.byName.get(n), votes.get(n))));
+      const covered = await checkFiling(ctx, names, decisions);
       requireProof(ctx.priorAccount && ctx.priorAccount === ctx.policy.accounts.luna);
-      ctx.rows.push({ names, legacy: 'replace', reason: 'OTHER_SERVICE_TIER' });
+      ctx.rows.push({
+        names,
+        legacy: 'replace',
+        reason: covered ? 'COVERED_ORIGINAL' : 'OTHER_SERVICE_TIER',
+      });
     } catch {
       ctx.rows.push(hold(names, 'BATCH_RECONCILIATION'));
     }
@@ -706,13 +838,28 @@ async function outstanding(ctx) {
             ticket.output_budget.effort === body.reasoning.effort &&
             body.max_output_tokens === ticket.output_budget.max_output_tokens
         );
+        if (ctx.supplement && (ctx.v1.has(id) || ticket.status !== 'completed')) {
+          const saved = await ctx.supplement.batch(ticket, line, ctx.settled.get(id) ?? null);
+          ctx.external.set(id, saved);
+        }
         ctx.batchInputs.add(id);
         continue;
       }
       if (ctx.resolved.has(id)) continue;
       const linked = ctx.settled.get(id);
-      if (linked && digest(linked.used) === digest(names) && linked.requestDigest === digest([id, body]))
+      if (linked && digest(linked.used) === digest(names) && linked.requestDigest === digest([id, body])) {
+        if (ctx.uncertain.has(id)) {
+          requireProof(
+            !ctx.originals.has(id) &&
+              body.model === model &&
+              body.service_tier === 'flex' &&
+              body.reasoning?.effort === linked.effort &&
+              body.max_output_tokens <= PAIR_PROFILE.luna.max
+          );
+          ctx.originals.add(id);
+        }
         continue;
+      }
       if (
         ctx.applied.size &&
         names.every((n) => ctx.applied.has(n)) &&
@@ -731,6 +878,10 @@ async function outstanding(ctx) {
   }
   for (const g of ctx.settled.values()) {
     if (g.kind === 'recovered' && !ctx.seen.has(g.request)) ctx.report.holds.push('MISSING_SETTLED_TICKET');
+  }
+  requireProof(ctx.uncertain.size === ctx.originals.size);
+  if (ctx.supplement) {
+    for (const id of ctx.v1.keys()) if (ctx.batches.has(id)) requireProof(ctx.external.has(id));
   }
   await accountBatch(ctx);
   if (entries.tickets.size || entries.status.size) ctx.report.holds.push('UNBOUND_CLAIM');
@@ -760,6 +911,15 @@ async function inspect(inv, policy, context, opts) {
     settled: new Map(),
     settledClaims: new Map(),
     resolved: new Set(),
+    supplement: policy.recovery ? await recoveryReceipts(policy.recovery.directory) : null,
+    orphanPeers: new Set(),
+    verifiedOrdinary: new Set(),
+    v1: new Map(),
+    external: new Map(),
+    successors: [],
+    superseded: new Set(),
+    uncertain: new Map(),
+    originals: new Set(),
     charge(raw, request) {
       const fingerprint = digest([request, raw]);
       if (charged.has(raw.id)) requireProof(charged.get(raw.id) === fingerprint);
@@ -792,6 +952,7 @@ async function inspect(inv, policy, context, opts) {
     ctx.current.set(digest(names), { names, paths });
   }
   const log = await optional(read(path.join(base, 'jobs.ndjson')));
+  ctx.log = log;
   ctx.events = lines(log ?? '').map((s) => JSON.parse(s));
   for (const event of ctx.events) {
     const id = event.custom_id;
@@ -815,15 +976,43 @@ async function inspect(inv, policy, context, opts) {
   const known = new Set(ctx.rows.map((r) => digest(r.names)));
   for (const [key, { names, paths }] of ctx.current) {
     if (known.has(key)) continue;
+    if (names.every((n) => ctx.superseded.has(n))) continue;
     if (entries.tickets.delete(claimFile(paths))) ctx.rows.push(hold(names, 'INTERRUPTED_CLAIM'));
     else if (names.every((n) => ctx.byName.get(n).location === 'source')) {
       ctx.rows.push(ctx.boundOrder ? { names, legacy: 'fresh' } : hold(names, 'ORDER_BINDING'));
     } else ctx.rows.push(hold(names, 'MISSING_TICKET'));
   }
   await outstanding(ctx);
-  await verifyLegacy(inv, report);
+  let supplement;
+  if (ctx.supplement) {
+    for (const n of ctx.orphanPeers) requireProof(ctx.verifiedOrdinary.has(n));
+    const rebuilt = rebuildSettledPeers({
+      rows: ctx.rows,
+      queue: [...ctx.current.values()].map((g) => g.names),
+      successors: ctx.successors,
+      maxOverlapPhotos: policy.recovery.maxOverlapPhotos,
+    });
+    ctx.rows = rebuilt.rows;
+    report.dialogueReviewGroups = ctx.rows.filter((r) => r.proof?.dialogueReview).length;
+    report.repeatReasons = {};
+    for (const r of ctx.rows)
+      if (r.legacy === 'replace')
+        report.repeatReasons[r.reason] = (report.repeatReasons[r.reason] ?? 0) + r.names.length;
+    if (ctx.supplement.manifest().length)
+      supplement = { directory: policy.recovery.directory, manifest: ctx.supplement.manifest() };
+    Object.assign(report, {
+      ...(supplement && { supplementDigest: digest(supplement) }),
+      externalRows: ctx.external.size,
+      overlapPhotos: rebuilt.overlapPhotos,
+      restoredGroups: rebuilt.restoredGroups,
+      uncertainOriginalRequests: ctx.uncertain.size,
+      priorReserveMicros: ctx.uncertain.size * PAIR_PROFILE.luna.reserveMicros,
+    });
+  }
+  await verifyLegacy(inv, report, supplement);
   const result = partitionLegacy(inv, policy, ctx.rows, report);
-  report.liabilityKnown = report.holds.length === 0;
+  if (supplement) result.supplement = supplement;
+  report.liabilityKnown = report.holds.length === 0 && !ctx.uncertain.size;
   // No budget is released by a hold. This is a provisional set-aside per
   // held assignment. It does not bound unassigned or unmetered old traffic.
   report.heldReserveMicros = report.heldGroups * PAIR_PROFILE.luna.reserveMicros;

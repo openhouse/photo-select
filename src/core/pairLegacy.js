@@ -126,3 +126,41 @@ export function partitionLegacy(inv, policy, rows, report) {
   );
   return { groups, report };
 }
+
+// Only sealed v1 replacement applications can give up a duplicate claim.
+// Restore complete queue groups first, then keep remaining names in packet order.
+// Never borrow a vote when an original peer list or its ownership changed.
+export function rebuildSettledPeers({ rows, queue, successors, maxOverlapPhotos }) {
+  const pending = new Set(successors.flat()),
+    occupied = new Set();
+  const valid = (ok) => check(ok, 'Unresolved predecessor ownership.');
+  valid(pending.size === successors.flat().length);
+  const result = rows.slice();
+  let overlapPhotos = 0,
+    restoredGroups = 0;
+  for (const row of rows) {
+    const covered = row.names.filter((n) => pending.has(n));
+    if (covered.length) {
+      valid(row.reason === 'COVERED_ORIGINAL' && row.legacy === 'replace' && !row.proof);
+      overlapPhotos += covered.length;
+      for (const n of covered) pending.delete(n);
+    }
+    for (const n of row.names) {
+      valid(!occupied.has(n));
+      occupied.add(n);
+    }
+  }
+  valid(overlapPhotos <= maxOverlapPhotos);
+  for (const names of queue) {
+    if (!names.some((n) => pending.has(n))) continue;
+    valid(names.every((n) => pending.delete(n)));
+    result.push({ names, legacy: 'replace', reason: 'RESTORED_QUEUE' });
+    restoredGroups++;
+  }
+  for (const list of successors) {
+    const names = list.filter((n) => pending.delete(n));
+    if (names.length) result.push({ names, legacy: 'replace', reason: 'SETTLED_SUCCESSOR' });
+  }
+  valid(!pending.size);
+  return { rows: result, overlapPhotos, restoredGroups };
+}

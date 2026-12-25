@@ -187,7 +187,7 @@ it('reports observational counts only', async () => {
   expect(a.archivePhotos).toBe(3);
   expect(JSON.stringify(a)).not.toContain(dir);
 });
-it('plans and pilots a real ordinary handoff with a mock Meta-only transport', async () => {
+it.each([false,true])('pilots an ordinary handoff with only Meta, staged %s', async (staged) => {
   const workspace = path.join(root, 'pair'),
     config = path.join(root, 'policy.json');
   await writeFile(
@@ -195,6 +195,7 @@ it('plans and pilots a real ordinary handoff with a mock Meta-only transport', a
     JSON.stringify({
       version: 2,
       accounts: { luna: 'local-a', meta: 'other' },
+      ...(staged && {pilotFirst:true}),
       priorAccount: 'local-a',
       budgetUsd: 10,
       requestLimit: 10,
@@ -251,6 +252,7 @@ it('plans and pilots a real ordinary handoff with a mock Meta-only transport', a
   );
   expect(sent).toHaveLength(1);
   expect(sent[0]).toContain('api.meta.ai');
+  if (staged) await call('verify');
   expect((await call('ready')).reviewDigest).toBeTruthy();
 });
 it('does not treat an unacknowledged request or a missing move as unsubmitted', async () => {
@@ -377,4 +379,101 @@ it('quotes the complete corrected assignment exactly once and rejects a re-seale
   packet.level = dir;
   await seal();
   expect((await classify()).report.heldPhotos).toBe(3);
+});
+
+it('keeps a known 520 exposure separate and requires the exact settlement and limit', async () => {
+  const read = async (...parts) => JSON.parse(await readFile(path.join(...parts)));
+  const order = await read(base, 'queued-order-v1.json');
+  const key = 'flex-v1-' + digest([order.queue, false]) + '.json',
+    pending = await read(base, 'tickets', key);
+  const claim = { digest: pending.digest, role: pending.role };
+  await writeFile(path.join(base, 'tickets', key), JSON.stringify(claim));
+  const row = await read(base, 'results', 'resp_1.jsonl');
+  const { safeId } = await import('../src/providers/openai-batch.js');
+  const id = row.custom_id,
+    safe = safeId(id),
+    raw = { ...row.response.body, id: 'resp_replacement' };
+  for (const rel of [
+    'results/resp_1.jsonl',
+    'tickets/' + safe + '.ticket.json',
+    'status/' + safe + '.status.json',
+  ])
+    await rm(path.join(base, rel));
+  const event = { event: 'submit_error', status: 520, service_tier: 'flex', custom_id: id };
+  await writeFile(path.join(base, 'jobs.ndjson'), JSON.stringify(event) + '\n');
+  const text = JSON.stringify(raw);
+  const original = { custom_id: id, digest: claim.digest, approval: digest('first pass') };
+  const receipt = {
+    approval: original.approval,
+    claimHash: digest(original),
+    id: raw.id,
+    status: 200,
+    responseHash: digest(text),
+  };
+  const group = {
+    used: ordered,
+    apply: ordered,
+    request: id,
+    requestDigest: claim.digest,
+    response: raw.id,
+    model,
+    effort: 'max',
+    kind: 'replacement',
+    evidence: digest(raw),
+    raw,
+    reply: JSON.parse(raw.output[0].content[0].text),
+    repairs: [],
+    replacement: { claim: original, receipt, text },
+  };
+  const packet = { version: 2, order: digest(order), prior: null, level: archiveDir, groups: [group] };
+  const moves = await Promise.all(
+    ordered.map(async (n) => {
+      const h = digest(n);
+      const { current } = await read(dir, '_keep', '.photo-materialization', h.slice(0, 2), h + '.json');
+      return [n, 'keep', current.operationId, current.sha256];
+    })
+  );
+  const record = {
+    version: 2,
+    order: digest(order),
+    prior: null,
+    packet: digest(packet),
+    moves,
+    claims: [[key, digest(claim)]],
+  };
+  for (const [name, body] of [
+    ['review', packet],
+    ['settled', { record, digest: digest(record) }],
+  ])
+    await writeFile(
+      path.join(base, 'flex-' + name + '-v2-' + digest(packet) + '.json'),
+      JSON.stringify(body)
+    );
+  const recovery = {
+    directory: root,
+    maxUncertainRequests: 1,
+    maxOverlapPhotos: 0,
+    settlements: [digest(record)],
+  };
+  const run = async (options = {}) =>
+    classifyLegacy(
+      inv,
+      { ...policy, recovery: { ...recovery, ...options } },
+      'Stable source material. '.repeat(500),
+      { priorAccount: 'local-a' }
+    );
+  expect((await classify()).report.heldPhotos).toBe(3);
+  expect((await run()).report).toMatchObject({
+    holds: [],
+    uncertainOriginalRequests: 1,
+    priorReserveMicros: 163250,
+    liabilityKnown: false,
+    replacementPhotos: 3,
+    reusedPhotos: 0,
+    sunkRequests: 1,
+  });
+  expect((await run({ maxUncertainRequests: 0 })).report.heldPhotos).toBe(3);
+  expect((await run({ settlements: [digest('other')] })).report.heldPhotos).toBe(3);
+  await writeFile(path.join(base, 'jobs.ndjson'), JSON.stringify({ ...event, status: 500 }) + '\n');
+  expect((await run()).report.heldPhotos).toBe(3);
 });

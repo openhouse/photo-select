@@ -91,7 +91,8 @@ export function pairRequest(role, p, prefixTokens) {
   };
 }
 
-export function checkDispatch({ role, request, requestHash, reserveMicros }, now) {
+export function checkDispatch({ role, request, requestHash, reserveMicros, nativeReceipt }, now) {
+  check(!nativeReceipt, 'Historical evidence is ineligible for dispatch.');
   const s = profile(role);
   if (role === 'meta') validateRoute(s, s.endpoint);
   check(now <= Date.parse(s.tariffDate) + 90 * 86400000, 'Review paired pricing before dispatch.');
@@ -159,6 +160,29 @@ export function readWire(wire, raw) {
             blocks[0]?.type === 'text' &&
             typeof blocks[0].text === 'string'));
     check(valid, 'Unexpected response blocks.');
+    // Ordinary selection accepted free-text speaker fields. Only a bound
+    // historical receipt can carry those labels forward, for dialogue review.
+    const historical = wire.nativeReceipt;
+    if (historical) {
+      check(
+        luna &&
+          historical.adapter === 'ordinary-flex-panel-v1' &&
+          historical.rawHash === digest(raw) &&
+          /^[0-9a-f]{64}$/.test(wire.requestHash) &&
+          historical.requestHash === wire.requestHash &&
+          (!wire.request || digest(wire.request) === wire.requestHash),
+        'Different historical evidence.'
+      );
+      const labels = JSON.parse(msg.content.find((b) => b.type === 'text').text).minutes.map(
+        (m) => m.speaker
+      );
+      check(
+        labels.every((label) => typeof label === 'string' && label.trim()),
+        'Empty historical speaker.'
+      );
+      const vote = normalize(msg, { files, curators: labels, phase: 'triage' });
+      return { ...meter, ...vote, dialogueReview: labels.some((label) => !roster.includes(label)) };
+    }
     return { ...meter, ...normalize(msg, { files, curators: roster, phase: 'triage' }) };
   } catch (error) {
     // Only a malformed *model answer* may use the pre-reserved parse repair.

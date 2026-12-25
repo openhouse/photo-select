@@ -67,7 +67,10 @@ export function claim(ctx, key, group) {
   for (const r of Object.keys(prices)) {
     const s = old[r];
     row[r] = { left: slots[r].requests, reserve: prices[r], attempts: s?.attempts ?? [] };
-    if (s) row[r].replacementFor = ctx.replace;
+    if (s) {
+      row[r].replacementFor = ctx.replace;
+      if (s.wire) row[r].wire = s.wire;
+    }
   }
   if (group.proof && !old.luna) row.luna = { adopted: true, attempts: [], left: 0 };
   ctx.j.set(key, row);

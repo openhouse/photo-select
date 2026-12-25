@@ -189,3 +189,33 @@ it.each(['luna', 'meta'])('rejects contradictory effort in a %s envelope', async
   const response = { ...reply(role), reasoning: { effort: 'medium' }, reasoning_effort: 'medium' };
   expect(() => readWire(wire, response)).toThrow();
 });
+
+it('preserves free-text speaker evidence on pinned ordinary receipts only', async () => {
+  const wire = await make('luna');
+  const old = value();
+  old.minutes[0].speaker = 'A (simulated)';
+  const raw = reply('luna', JSON.stringify(old));
+  const nativeReceipt = {
+    adapter: 'ordinary-flex-panel-v1',
+    rawHash: digest(raw),
+    requestHash: wire.requestHash,
+  };
+  const imported = { ...wire, nativeReceipt };
+  expect(() => readWire(wire, raw)).toThrow();
+  expect(readWire(imported, raw)).toMatchObject({ minutes: old.minutes, dialogueReview: true });
+  expect(() => readWire({ ...imported, role: 'meta' }, raw)).toThrow();
+  expect(() => readWire({ ...imported, requestHash: 'a'.repeat(64) }, raw)).toThrow();
+  expect(() => readWire(imported, { ...raw, id: 'resp_2' })).toThrow();
+  await expect(
+    sendWire(imported, {
+      fetcher: async () => {
+        throw Error('unexpected');
+      },
+    })
+  ).rejects.toThrow(/dispatch/);
+  old.decisions.pop();
+  const invalid = reply('luna', JSON.stringify(old));
+  expect(() =>
+    readWire({ ...wire, nativeReceipt: { ...nativeReceipt, rawHash: digest(invalid) } }, invalid)
+  ).toThrow();
+});

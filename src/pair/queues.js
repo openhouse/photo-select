@@ -4,6 +4,8 @@ import { check } from '../core/anthropic.js';
 import { roles } from '../core/pairedPlan.js';
 import { allocation, adapt } from '../core/pairAllocation.js';
 import { adopt, claim, dispatch, reconcile } from './dispatch.js';
+import { fits } from '../core/pairPolicy.js';
+import { localPreparations } from './groupCheck.js';
 import { buildGroup } from './plan.js';
 
 const peer = (r) => (r === 'luna' ? 'meta' : 'luna');
@@ -83,6 +85,9 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     // admit it, the peer can still finish any previously funded work.
     const list = single[r].length ? single[r] : fresh;
     const i = list.at(-1);
+    // Give one worker sole ownership of preparation. Fund neither reader until both hashes are durable.
+    if (ctx.perGroup && i !== undefined && !j.get(key(i)))
+      return fits(groups[i], policy, policy.caps, j.used) ? list.pop() : undefined;
     if (i === undefined || !claim(ctx, key(i), groups[i])) return;
     list.pop();
     if (list === fresh) funded[peer(r)].push(i);
@@ -90,14 +95,20 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
   }
 
   let cold = false;
-  const preparing = new Map();
+  const preparing = new Map(), recent = new Map(), local = localPreparations();
   function prepare(i) {
+    if (recent.has(i)) {
+      const pair = recent.get(i);
+      recent.delete(i);
+      return pair;
+    }
     if (!preparing.has(i)) {
       const g = groups[i];
       preparing.set(
         i,
-        buildGroup(g, ctx.map, ctx.text)
+        (ctx.perGroup ? local(ctx, g, i) : buildGroup(g, ctx.map, ctx.text))
           .then((wires) => {
+            if (!wires) return null;
             if (g.hashes)
               check(
                 roles.every((r, k) => wires[r].requestHash === g.hashes[k]),
@@ -116,7 +127,30 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
   async function work(i, r) {
     const g = groups[i],
       id = key(i);
+    const first = ctx.perGroup && !j.get(id);
     const wires = await prepare(i);
+    if (ctx.perGroup && (ctx.stop || ctx.signal?.aborted)) return;
+    if (first && g.imageHold) {
+      eligible--;
+      backlog.meta--;
+      backlog.luna--;
+      ctx.progress?.({ level, imageHold: i + 1, heldPhotos: g.ids.length });
+      return;
+    }
+    if (ctx.perGroup) check(wires && !g.pending && g.hashes && !g.imageHold, 'Incomplete group verification.');
+    if (first) {
+      if (!claim(ctx, id, g)) {
+        (g.proof ? single.meta : fresh).push(i);
+        return;
+      }
+      if (!g.proof) {
+        // A lagging peer can rebuild against the saved hashes after bounded eviction.
+        if (recent.size >= 6) recent.delete(recent.keys().next().value);
+        recent.set(i, wires);
+        funded[peer(r)].push(i);
+        wake?.();
+      }
+    }
     if (g.proof && !j.get(id).luna.receipt) await adopt(ctx, id, g, wires.luna);
     await dispatch(ctx, id, r, wires[r]);
     const s = j.get(id)[r];

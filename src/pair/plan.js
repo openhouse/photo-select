@@ -96,7 +96,10 @@ export async function handoff(options, run, doc = null, transition = false) {
   // A plain, previously unseen source has no pin yet. Take the very same
   // private lock as withSelectionPeople, without creating a source marker.
   const writer = path.join(dir, 'selection.lock');
-  check(dir !== source && !dir.startsWith(source + path.sep), 'Use private people storage outside the source.');
+  check(
+    dir !== source && !dir.startsWith(source + path.sep),
+    'Use private people storage outside the source.'
+  );
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const st = fs.lstatSync(dir);
   check(st.isDirectory() && !(st.mode & 0o077) && st.uid === process.getuid(), 'Unsafe people storage.');
@@ -128,7 +131,7 @@ export function loadPlan(workspace) {
   return doc;
 }
 
-export function checkPlan(plan) {
+export function checkPlan(plan, scan) {
   check(
     digest(plan.policy.profile) === digest(PAIR_PROFILE) && plan.policy.implementation === implementation(),
     'Provider or rendering implementation changed. Review the plan.'
@@ -138,24 +141,37 @@ export function checkPlan(plan) {
     check(
       fs.realpathSync(plan.policyPath) === plan.policyPath &&
         fileHash(plan.policyPath) === plan.policyHash &&
-        plan.runtime === runtimeDigest(),
+        (scan ? plan.policy.pilotFirst && scan.from === plan.runtime && scan.to === runtimeDigest() &&
+          (scan.from === scan.to || scan.from === '2544a189b10d8af0ba020dc96a5e8acc6da3b46c563b53a235caa48df5af13bb')
+          : plan.runtime === runtimeDigest()),
       'Policy or paired implementation changed.'
     );
     partition(plan.inv, plan.groups);
+    check(!!plan.policy.pilotFirst === !!plan.inv.pilotFirst, 'Inconsistent verification mode.');
+    if (plan.policy.pilotFirst) {
+      const { groups, pilot, policy } = plan;
+      check(plan.basis === 'catch-up' && pilot.length === policy.pilot.groups &&
+        new Set(pilot).size === pilot.length && pilot.every(i => groups[i]?.hashes?.length === 2 &&
+          !groups[i].candidate && (groups[i].legacy !== 'reuse' || groups[i].proof)) &&
+        digest(pilotBound(groups, policy, pilot)) === digest(plan.pilotBound), 'Invalid staged pilot.');
+    }
   }
   verifyText(plan);
 }
 
-function runtimeDigest() {
+export function runtimeDigest() {
   return digest(
     [
       './cli.js',
+      './decodeScan.js',
+      './groupCheck.js',
       './dispatch.js',
       './inputs.js',
       './journal.js',
       './runner.js',
       './plan.js',
       './legacy.js',
+      './legacyReceipts.js',
       '../core/pairLegacy.js',
       '../tokenEstimate.js',
       '../chatClient.js',
@@ -185,9 +201,10 @@ export function verifyText(plan) {
 }
 
 // Prepare once per group, share those exact bytes, and discard after the two sends.
-export async function buildGroup(group, map, context) {
+export async function buildGroup(group, map, context, binding, failures) {
   const items = [];
-  for (const id of group.ids) items.push(await prepareItem(map.get(id)));
+  for (const id of group.ids) items.push(await prepareItem(map.get(id), binding, failures));
+  if (failures?.length) return null; // All peers were checked. Never construct a shortened request.
   const args = { group: { ...group, items }, context };
   const luna = await createWire({ ...args, role: 'luna' });
   const meta = await createWire({ ...args, role: 'meta' });
@@ -241,6 +258,7 @@ export async function planPair(o, env) {
     check(fs.realpathSync(policyPath) === policyPath, 'Use the original private policy file.');
     policyHash = fileHash(policyPath);
     Object.assign(policy, readTerms(readSafe(policyPath), o.schedule ?? 'auto'));
+    check(!policy.recovery || o.basis === 'catch-up', 'Historical recovery requires a catch-up plan.');
     check(fileHash(policyPath) === policyHash, 'Policy changed while reading.');
     check(Number(o.level ?? 1) === 1, 'Version 2 requires a full Level 1 inventory.');
   }
@@ -261,12 +279,12 @@ export async function planPair(o, env) {
   destinationCheck(o.workspace, sources);
   return handoff(opts, async () => {
     const text = context ? fs.readFileSync(context, 'utf8') : '';
-    const inv = await inventory({ ...opts, onProgress: env.progress, signal: env.signal });
+    const inv = await inventory({ ...opts, pilotFirst: policy.pilotFirst, onProgress: env.progress, signal: env.signal });
     const proofs = o.basis === 'adopt-luna' ? await adoptLuna({ ...inv, proofFile }) : null;
-    let groups, report;
+    let groups, report, supplement;
     if (o.basis === 'catch-up') {
       const { classifyLegacy } = await import('./legacy.js');
-      ({ groups, report } = await classifyLegacy(inv, policy, text, {
+      ({ groups, report, supplement } = await classifyLegacy(inv, policy, text, {
         priorAccount: policy.priorAccount,
         signal: env.signal,
         onProgress: env.progress,
@@ -282,10 +300,16 @@ export async function planPair(o, env) {
     const map = new Map(inv.items.map((x) => [x.id, x]));
     let sunk = 0,
       cached = false;
-    for (const [i, g] of groups.entries()) {
+    // The first non-adopted wire determines whether a cache probe is required.
+    const pending = policy.pilotFirst ? pilotSelection(groups, policy, false) : null;
+    const order = pending ?? groups.keys();
+    for (const i of order) {
+      const g = groups[i];
       env.signal?.throwIfAborted();
       if (proofs) g.proof = proofs[i];
-      const wires = await buildGroup(g, map, text);
+      const wires = await buildGroup(g, map, text, pending ? inv : undefined);
+      if (pending && i === pending[0] && !g.proof && wires.luna.cacheKey)
+        pending.splice(1, pending.length - 1, ...pilotSelection(groups, policy, true).slice(1));
       if (g.proof) {
         await verifyLuna(g, wires.luna);
         sunk += g.proof.spentMicros;
@@ -302,6 +326,7 @@ export async function planPair(o, env) {
         policyPath,
         policyHash,
         report: report ?? null,
+        ...(supplement && { supplement }),
         cached,
         pilot: pilotSelection(groups, policy, cached),
       }),
@@ -318,6 +343,13 @@ export async function planPair(o, env) {
       sunk: report?.sunkMicros ?? sunk,
     };
     if (v2) {
+      if (pending) {
+        check(digest(pending) === digest(plan.pilot), 'Staged pilot membership changed.');
+        for (const g of groups) if (!g.hashes && g.proof) {
+          g.candidate = g.proof;
+          delete g.proof;
+        }
+      }
       plan.pilotBound = pilotBound(groups, policy, plan.pilot);
       check(
         groups.every((g) => fits(g, policy, policy.caps)),
@@ -351,11 +383,15 @@ function destinationCheck(workspace, inputs) {
   }
 }
 
+function provisionalReport({reusedGroups, reusedPhotos, ...rest}) {
+  return { ...rest, candidateGroups: reusedGroups, candidatePhotos: reusedPhotos };
+}
+
 export function preview(plan, id) {
   const { policy: p, groups, inv } = plan;
   const estimates = {};
   for (const r of roles) {
-    const needed = r === 'luna' ? groups.filter((g) => !g.proof) : groups;
+    const needed = groups.filter(g => !g.imageHold && (r !== 'luna' || !g.proof));
     const requests = needed.length,
       price = p.profile[r].reserveMicros;
     estimates[r] = {
@@ -373,7 +409,9 @@ export function preview(plan, id) {
     state: 'planned',
     ...(plan.version === 2 && {
       version: 2,
-      report: plan.report,
+      report: !p.pilotFirst ? plan.report : provisionalReport(plan.report),
+      ...(p.pilotFirst && { pilotFirst: true, verification: 'Pilot groups only. Other reuse is provisional.',
+        pendingPhotos: inv.items.length - plan.pilot.reduce((n,i) => n+groups[i].ids.length,0) }),
       policy: p.schedule,
       accounts: p.accounts,
       destinations: roles.map((r) => p.profile[r].endpoint),
@@ -391,11 +429,16 @@ export function preview(plan, id) {
     photos: inv.items.length,
     groups: groups.length,
     excludedAsides: inv.excludedAsides,
-    reusedLunaGroups: groups.length - estimates.luna.requests,
-    reusedLunaPhotos: inv.items.length - estimates.luna.newPhotos,
+    reusedLunaGroups: estimates.meta.requests - estimates.luna.requests,
+    reusedLunaPhotos: estimates.meta.newPhotos - estimates.luna.newPhotos,
     heldGroups: 0,
     heldPhotos: 0,
     sunkLunaUsd: plan.sunk / 1e6,
+    ...(plan.report?.priorReserveMicros && {
+      priorUncertainUsd: plan.report.priorReserveMicros / 1e6,
+      priorNote:
+        'Unconfirmed older delivery. Estimated reserve shown separately from verified spend and new limits.',
+    }),
     firstLevel: estimates,
     firstLevelMaxRequests: 2 * (estimates.luna.requests + estimates.meta.requests),
     firstLevelMaxUsd: Number((estimates.luna.withRepairUsd + estimates.meta.withRepairUsd).toFixed(6)),

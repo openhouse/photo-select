@@ -66,6 +66,7 @@ A plan can be technically sound while the live writer still owns the directory. 
 | Question | Implementation | Offline check |
 | --- | --- | --- |
 | Which earlier groups match? | [Receipts](../src/pair/legacy.js) and [partition](../src/core/pairLegacy.js) | [Ordinary Flex import](../tests/pairLegacy.test.js) |
+| How can settled groups be read again? | [Recovered charges](../src/pair/legacyReceipts.js) and [policy](../docs/specs/luna-meta-v2.md#restoring-previously-settled-work-from-a-private-recovery-directory) | [Ownership cases](../tests/pairRecovery.test.js) and [saved receipts](../tests/pairLegacyReceipts.test.js) |
 | Who controls this level? | [Ownership and settlement](../src/pair/ownership.js) | [Crash and release](../tests/pairOwnership.test.js) |
 | Can one reader proceed? | [Queues](../src/pair/queues.js) | [Pauses and backpressure](../tests/pairQueues.test.js) |
 | Should capacity shift? | [Allocation](../src/core/pairAllocation.js) | [Measurements and fallback](../tests/pairAllocation.test.js) |

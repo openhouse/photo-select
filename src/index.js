@@ -15,7 +15,11 @@ import { parsePositiveInteger } from "./core/parsePositiveInteger.js";
 
 if (process.argv[2] === 'pair') {
   const {cli} = await import('./pair/cli.js');
-  await cli(process.argv.slice(3));
+  const args = process.argv.slice(3);
+  if (['run', 'resume'].includes(args[0]) && args[1] === '--readback') {
+    const {withReadback} = await import('../scripts/pair-readback.mjs');
+    await withReadback(args, cli);
+  } else await cli(args);
   await new Promise(resolve=>process.stdout.write("",resolve));
   process.exit(process.exitCode || 0);
 }

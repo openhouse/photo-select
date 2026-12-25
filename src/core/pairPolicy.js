@@ -51,7 +51,7 @@ export function approvedComparison(c) {
 export function readTerms(raw, schedule) {
   fields(
     raw,
-    'version accounts priorAccount budgetUsd requestLimit luna meta workers pilot editorial rounds targetLevelSize compare reserveBytes'
+    'version accounts priorAccount budgetUsd requestLimit luna meta workers pilot editorial rounds targetLevelSize compare reserveBytes recovery pilotFirst'
   );
   check(
     raw.version === 2 && ['auto', 'fixed', 'lend'].includes(schedule),
@@ -61,6 +61,7 @@ export function readTerms(raw, schedule) {
   fields(raw.workers, 'luna meta shared');
   fields(raw.pilot, 'groups budgetUsd requestLimit');
   fields(raw.editorial, 'minGain maxExtraUsd maxReviews');
+  check(raw.pilotFirst === undefined || raw.pilotFirst === true, 'Use pilotFirst only to defer full verification.');
   const caps = { total: cap(raw) },
     workers = {};
   for (const r of roles) {
@@ -77,6 +78,22 @@ export function readTerms(raw, schedule) {
     raw.priorAccount === undefined || raw.priorAccount === raw.accounts.luna,
     'Confirm the previous Luna account.'
   );
+  if (raw.recovery !== undefined) {
+    const r = raw.recovery;
+    fields(r, 'directory settlements maxOverlapPhotos maxUncertainRequests');
+    check(
+      raw.priorAccount &&
+        typeof r.directory === 'string' &&
+        r.directory.startsWith('/') &&
+        Array.isArray(r.settlements) &&
+        r.settlements.length &&
+        r.settlements.every(evidence) &&
+        new Set(r.settlements).size === r.settlements.length,
+      'Expected a private receipt directory and exact settlement digests.'
+    );
+    integer(r.maxOverlapPhotos, Number.MAX_SAFE_INTEGER, 0);
+    integer(r.maxUncertainRequests, Number.MAX_SAFE_INTEGER, 0);
+  }
   const pilot = { groups: integer(raw.pilot.groups, 100), cap: cap(raw.pilot, caps.total) };
   const editorial = {
     minGain: integer(raw.editorial.minGain),
@@ -85,6 +102,8 @@ export function readTerms(raw, schedule) {
   };
   return {
     schedule,
+    ...(raw.pilotFirst && { pilotFirst: true }),
+    ...(raw.recovery && { recovery: raw.recovery }),
     workers,
     sharedWorkers: integer(raw.workers.shared, workers.luna + workers.meta),
     caps,

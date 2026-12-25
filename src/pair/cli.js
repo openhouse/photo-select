@@ -10,9 +10,10 @@ photo-select pair plan --dir DIR --workspace NEW --basis fresh|catch-up --policy
   [--context FILE] [--curators CSV] [--people-file FILE] [--people-policy FILE] [--seed TEXT]
 photo-select pair takeover --workspace DIR --approve PLAN_DIGEST [--accept-replacements]
 photo-select pair ready --workspace DIR
+photo-select pair verify --workspace DIR [--isolate-decode-errors [--per-group] [--first-group N] [--upgrade-plan PLAN_DIGEST]]
 photo-select pair pilot --workspace DIR --approve PILOT_DIGEST --accept-private-inputs
   --accept-retention --allow-cold --allow-repair [--replace ATTEMPT]
-photo-select pair approve --workspace DIR --approve REVIEW_DIGEST --review FILE
+photo-select pair approve --workspace DIR --approve REVIEW_DIGEST --review FILE [--accept-image-holds] [--accept-per-group]
   --accept-private-inputs --accept-retention --allow-cold --allow-repair --confirm-editorial-review
 photo-select pair settle --workspace DIR --approve PLAN_DIGEST --settlement FILE
 photo-select pair release --workspace DIR --approve PLAN_DIGEST [--acknowledge-prior-spend] [--settlement FILE]
@@ -27,7 +28,9 @@ photo-select pair status --workspace DIR
 photo-select pair run|resume --workspace DIR --approve DIGEST --accept-private-inputs
   --accept-retention --allow-cold --allow-repair --confirm-editorial-review
   [--replace ATTEMPT (resume only)]
-Audit, plan and status are local. Approval covers the plan's photos, context, tags and
+For a per-group v2 plan only, explicit owner authorization can replace --review FILE and
+--confirm-editorial-review with --skip-editorial-review PLAN_DIGEST on approve, run and resume.
+All other approvals and checks still apply. Audit, plan and status are local. Approval covers the plan's photos, context, tags and
 roster on OpenAI Flex and Meta direct, including cold pricing and a single parse repair.
 Use account labels, never credentials, on the command line. See docs/specs/luna-meta-v2.md.`;
 const consent = [
@@ -45,8 +48,9 @@ function options(cmd, args) {
     settle: [['workspace', 'approve', 'settlement'], []],
     release: [['workspace', 'approve', 'settlement'], ['acknowledge-prior-spend']],
     ready: [['workspace'], []],
+    verify: [['workspace', 'first-group', 'upgrade-plan'], ['isolate-decode-errors', 'per-group']],
     pilot: [['workspace', 'approve', 'replace'], consent.slice(0, 4)],
-    approve: [['workspace', 'approve', 'review'], consent],
+    approve: [['workspace', 'approve', 'review', 'skip-editorial-review'], [...consent, 'accept-image-holds', 'accept-per-group']],
     plan: [
       [
         'workspace',
@@ -70,8 +74,8 @@ function options(cmd, args) {
       ['no-people', 'no-recurse'],
     ],
     status: [['workspace'], []],
-    run: [['workspace', 'approve'], consent],
-    resume: [['workspace', 'approve', 'replace'], consent],
+    run: [['workspace', 'approve', 'skip-editorial-review'], consent],
+    resume: [['workspace', 'approve', 'replace', 'skip-editorial-review'], consent],
   }[cmd] ?? [[], []];
   check(strings.length, 'Unknown paired command. Use pair --help.');
   const kinds = Object.fromEntries([
@@ -108,6 +112,7 @@ export async function main([cmd, ...args], env = {}) {
   const { status, execute } = await import('./runner.js');
   if (cmd === 'status') return status(doc);
   if (doc.plan.version === 2) return (await import('./launch.js')).v2Command(doc, cmd, o, env);
+  check(!o['skip-editorial-review'], 'Direct owner authorization requires v2 per-group verification.');
   check(
     doc.plan.version === 1 && ['run', 'resume'].includes(cmd),
     'Use a v2 policy and workspace for this command.'
@@ -141,6 +146,9 @@ export async function cli(args) {
     if (
       ![
         'planned',
+        'verified',
+        'verified-with-holds',
+        'per-group-ready',
         'owned',
         'READY',
         'accepted',

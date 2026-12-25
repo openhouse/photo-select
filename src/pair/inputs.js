@@ -282,7 +282,7 @@ async function peopleBinding({ dir, peopleFile, policyPath, noPeople }) {
   };
 }
 
-async function bounded(rows, workers, signal, onProgress, task) {
+export async function bounded(rows, workers, signal, onProgress, task) {
   let cursor = 0,
     done = 0,
     failed;
@@ -326,8 +326,10 @@ export async function inventory({
   onProgress,
   signal,
   workers,
+  pilotFirst = false,
 }) {
   const paths = await resolveInput({ dir, level, basis });
+  requireInput(!pilotFirst || (version === 2 && basis === 'catch-up' && level === 1));
   const membership = await directoryGeneration(paths.archiveDir);
   if (version === 2 && basis === 'fresh') await requireUnstarted(paths);
   const { names, expected, editions, excludedAsides, locations, history } =
@@ -335,6 +337,7 @@ export async function inventory({
   const options = {
     dir: await realpath(dir),
     ...(version === 2 && { version }),
+    ...(pilotFirst && { pilotFirst }),
     level,
     basis,
     noPeople,
@@ -354,9 +357,23 @@ export async function inventory({
   await bounded(names, workers, signal, onProgress, async (filename, index) => {
     const file = path.join(paths.archiveDir, filename);
     const row = snapshot?.get(filename);
+    const identity = typeof row?.identity === 'string' ? row.identity : row?.identity?.sha256;
+    // A pinned manifest is an expectation, never a substitute for checking pixels.
+    // Stage only the complete partition, people edition and both file generations.
+    if (pilotFirst) {
+      const location = locations.get(filename);
+      const digest = expected[filename].sha256;
+      requireInput(!snapshot || (row && identity === digest), 'Missing or mismatched pinned identity.');
+      items[index] = {
+        id: hash(filename), filename, path: file, hash: digest, location,
+        stamp: await generation(file),
+        filingStamp: await generation(materialized(paths.sourceDir, location, filename)),
+        people: row ? labels.apply(row.people) : [],
+      };
+      return;
+    }
     const { bytes, stamp } = await readOnce(file);
     const digest = hash(bytes);
-    const identity = typeof row?.identity === 'string' ? row.identity : row?.identity?.sha256;
     requireInput(
       (!expected || expected[filename].sha256 === digest) && (!row || identity === digest),
       'Source image differs from the archive or pinned people identity.'
@@ -386,12 +403,41 @@ export async function inventory({
   return inv;
 }
 
-export async function prepareItem(item) {
+// Only the strict decoder can report a damaged JPEG. Never downgrade a failed
+// read, changed filing, unsupported format, allocation error or receipt mismatch.
+const brokenJPEG = /^(?:Input buffer has corrupt header: )?VipsJpeg: (?:Corrupt JPEG data: bad Huffman code|premature end of JPEG image|JPEG datastream contains no image)$/i;
+
+export async function prepareItem(item, binding, failures) {
   requireInput(item.id === hash(item.filename) && path.basename(item.path) === item.filename);
   const { bytes } = await readOnce(item.path, item.stamp);
   requireInput(hash(bytes) === item.hash);
-  const prepared = await renderSurrogate(bytes);
-  requireInput(hash(prepared) === item.preparedHash && prepared.length === item.preparedBytes);
+  if (binding) {
+    requireInput(binding.pilotFirst && binding.basis === 'catch-up');
+    const filed = materialized(binding.sourceDir, item.location, item.filename);
+    requireInput(hash((await readOnce(filed, item.filingStamp)).bytes) === item.hash, 'Filing differs from archive.');
+  }
+  let prepared;
+  try {
+    prepared = await renderSurrogate(bytes);
+  } catch (err) {
+    if (failures && binding && !item.preparedHash && !item.priorPreparation &&
+        /\.jpe?g$/i.test(item.filename) && !err.code && brokenJPEG.test(err.message)) {
+      const repeat = await renderSurrogate(bytes).then(() => null, e => e);
+      if (repeat && !repeat.code && repeat.message === err.message) {
+        failures.push({ id: item.id, reason: err.message });
+        return null;
+      }
+    }
+    requireInput(false, 'Image preparation failed for photo ID ' + item.id + '. Preserve the original for review.');
+  }
+  const rendered = hash(prepared);
+  if (binding && !item.preparedHash) {
+    if (item.priorPreparation)
+      requireInput(rendered === item.priorPreparation.hash && prepared.length === item.priorPreparation.bytes,
+        'The saved preparation differs from the archive.');
+    Object.assign(item, { preparedHash: rendered, preparedBytes: prepared.length });
+  }
+  requireInput(rendered === item.preparedHash && prepared.length === item.preparedBytes);
   return { ...item, dataUrl: 'data:image/jpeg;base64,' + prepared.toString('base64') };
 }
 

@@ -52,6 +52,12 @@ if [ -n "${PHOTO_SELECT_MAX_OLD_SPACE_MB:-}" ]; then
 fi
 
 
+if [ "${1:-}" = "pair" ] && [ "${2:-}" = "readback" ]; then
+  shift 2
+  cd "$TARGET_DIR"
+  exec node "$SCRIPT_DIR/scripts/pair-readback.mjs" "$@"
+fi
+
 if [ "${1:-}" = "pair" ]; then
   export DOTENV_CONFIG_PATH="$SCRIPT_DIR/.env"
   cd "$TARGET_DIR"

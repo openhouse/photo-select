@@ -5,6 +5,7 @@ import { unresolvedAttempts } from './ownership.js';
 import { pilotCaps } from '../core/pairPolicy.js';
 import { makeGroups, joinVotes, nextLevel, roles } from '../core/pairedPlan.js';
 import { Journal, folder, put, readSafe } from './journal.js';
+import { scanSummary } from './decodeScan.js';
 import { checkInventory } from './inputs.js';
 import { buildGroup, preview } from './plan.js';
 import { sealLuna, loadAdopted } from './adopt.js';
@@ -30,6 +31,8 @@ export async function status(doc, j) {
   if (!marker) return preview(plan, id);
   const { level, groups, photos } = marker;
   const detail = plan.version === 2;
+  const scan = level === 1 && j.get('decode-scan') && scanSummary(j, photos);
+  const eligible = photos - (scan?.heldPhotos ?? 0);
   const records = detail ? readSafe(path.join(plan.root, levelName(level), 'order.json')).groups : null;
   const extra = () => ({
     verifiedPhotos: 0,
@@ -95,8 +98,8 @@ export async function status(doc, j) {
   if (detail)
     for (const r of roles) {
       const v = readers[r];
-      v.queued = groups - v.verified - v.held - v.active;
-      v.queuedPhotos = photos - v.verifiedPhotos - v.heldPhotos - v.activePhotos;
+      v.queued = groups - (scan?.heldGroups ?? 0) - v.verified - v.held - v.active;
+      v.queuedPhotos = eligible - v.verifiedPhotos - v.heldPhotos - v.activePhotos;
       let billed = 0;
       for (const [k, row] of j.rows)
         if (/^\d+-\d+$/.test(k) && row[r] && !row[r].adopted) {
@@ -114,7 +117,8 @@ export async function status(doc, j) {
     ...(detail && {
       filedPhotos,
       unsettled: unresolvedAttempts(j),
-      backlogPhotos: photos - filedPhotos,
+      ...scan,
+      backlogPhotos: eligible - filedPhotos,
       schedule: j.get('schedule') ?? null,
       reservations,
       phase: j.get('launch') ? 'full' : 'pilot',
@@ -269,6 +273,17 @@ export async function execute(doc, cmd, o, env, journal) {
   const j = journal ?? (await Journal.open(root, id));
   const modern = plan.version === 2,
     pilot = cmd === 'pilot';
+  const perGroup = j.get('verification')?.mode === 'per-group';
+  if (perGroup) check(!pilot && modern && policy.pilotFirst && env.verification &&
+    j.get('acceptance')?.acceptedPerGroup === env.verification, 'Missing per-group approval.');
+  if (plan.policy.pilotFirst) {
+    if (!pilot) check(env.verification && env.verification === j.get('verification')?.hash &&
+      plan.groups.every(g => !g.candidate && (g.imageHold || (perGroup && g.pending) ? g.hashes === null : g.hashes?.length === 2)),
+      'Full verification required.');
+    else check(!j.get('verification') && !j.get('launch') &&
+      plan.pilot.every(i => plan.groups[i]?.hashes?.length === 2 && !plan.groups[i].candidate),
+      'Incomplete or superseded pilot.');
+  }
   const prior = j.get('status');
   if (!modern && prior && cmd === 'run') check(false, 'Use pair resume for an existing run.');
   if (o.replace)
@@ -291,10 +306,12 @@ export async function execute(doc, cmd, o, env, journal) {
     }
   }
   if (!j.get('account')) j.set('account', { binding });
+  const held = !pilot && plan.groups.some(g => g.imageHold);
   const ctx = {
     ...env,
     plan: pilot ? { ...plan, policy: { ...policy, caps: pilotCaps(policy) } } : plan,
-    allowed: pilot ? new Set(plan.pilot) : null,
+    allowed: pilot ? new Set(plan.pilot) : held ?
+      new Set([...plan.groups.keys()].filter(i => !plan.groups[i].imageHold)) : null,
     id,
     j,
     keys,
@@ -321,6 +338,7 @@ export async function execute(doc, cmd, o, env, journal) {
   for (let round = 1; ; round++) {
     const level = inv.level + round - 1;
     ctx.level = level;
+    ctx.perGroup = perGroup && round === 1;
     ctx.dir = folder(root, levelName(level));
     folder(ctx.dir, 'replies');
     folder(ctx.dir, 'votes');
@@ -355,6 +373,12 @@ export async function execute(doc, cmd, o, env, journal) {
       break;
     }
     if (modern) await ctx.validateOwnership();
+    if (held || (ctx.perGroup && groups.some(g => g.imageHold))) {
+      check(plan.groups.every((g, i) => g.imageHold ? !j.get(keyFor(level, i)) : j.get(keyFor(level, i))?.joined),
+        'Unexpected gap in eligible groups.');
+      mark('image-review-required');
+      break;
+    }
     const { hash, keep } = finish(ctx, groups, items, previous);
     const state = nextLevel(policy, round, items.length, keep.length);
     if (state !== 'next') {

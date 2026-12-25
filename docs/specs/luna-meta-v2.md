@@ -155,3 +155,82 @@ Run `npm run evals:pair` and `npm run hillclimb`. The [offline examples](../../e
 - Pause Meta, then Luna, through an entire funded level. Let each overtake the other. Verify bounded memory, no premature descent, identical vote outputs, no deadlock with one funded group and recovery from provider and host backpressure.
 - Kill and resume around handoff, intent, raw publication, vote and seal. Reject stale writers, concurrent starts, payment drift, changed tags, missing peers and an unconfirmed 520. Exercise a specific approved replacement and a late duplicate.
 - Prove a missing live or editorial decision blocks launch. Re-read the approved full plan after pilot, run one start twice, verify no duplicate work, complete two levels and demonstrate a safe rollback on synthetic data.
+
+### Restoring previously settled work from a private recovery directory
+
+The optional `recovery` object in a catch-up policy requires four fields.
+
+| Field | Meaning |
+| --- | --- |
+| `directory` | Canonical absolute path of the private recovery tree. It contains the saved Batch statuses, results and input index plus the isolated replacement records. |
+| `settlements` | Exact set of SHA-256 digests of all reviewed settlement records on this level. A changed or additional settlement requires a new review. |
+| `maxOverlapPhotos` | Upper bound on distinct names covered by both an ordinary earlier ticket and a sealed replacement. |
+| `maxUncertainRequests` | Upper bound on original HTTP 520s with a verified, already completed replacement. |
+
+Use the original account declaration. Check the local plan before accepting any replacements. The pilot and the full selection retain separate approvals. The original writer stays in charge until an exclusive handoff.
+
+1. Verify the original inputs, service tier, application records, moves, raw responses and usage. Pin external evidence digests and recheck them at takeover and resume. Include verified prior charges once. Keep the possible cost of each qualified original HTTP 520 in a separate estimate and mark its billing status unknown. An unacknowledged live dispatch still blocks.
+2. Preserve the original queue groups when a sealed repair redistributed all their photos. For earlier tickets, retain the original peer list and require proof of every unaffected filing. Read the entire conflicting group again. Only the remaining uncovered applications from the repair enter their own groups, in recorded order. Every new group gets both readers. Missing peers, incomplete group coverage, conflicting ordinary owners and unbound repairs stop the transfer.
+3. A metered ordinary reply with invalid filename coverage may be quoted for replacement if the original claim binds the exact input, every photo is still at source, and the group matches the queue. An ordinary filename correction requires a new reading. The plan lists replacement photo counts by reason.
+4. For an exact original Max Flex request, check the stored response against the ordinary free-text speaker schema. Preserve its labels and flag nonliteral dialogue in the proof and report. Filenames, decisions, billing and the recorded roster remain independently checked. New dispatches retain their strict roster validation. Historical receipts cannot be sent.
+
+### Stage a small pilot before decoding the full archive
+
+For a stopped Level 1 catch-up only, set `"pilotFirst": true` in the **private** v2 policy before planning. The default remains full verification during planning. Use this option when an unrelated image needs investigation. Keep that photo with its original group. Preserve the archive, filing, people edition, context, ordinary evidence and prior charges.
+
+Planning still checks all members, both file generations, manifest identities, the legacy ledger, settlements and exact assignments. Earlier prepared image hashes outside the pilot are candidates. Only the selected groups receive newly verified archive and filing hashes, a strict render, reconstruction of both requests and verification of any adopted vote. A broken pilot image stops planning. The preview quotes a conservative cost while other candidates remain pending. The global ceiling and a takeover confer no permission to launch.
+
+After `pilot-complete`, expect a verification hold. The default **offline** step checks the whole archive. For a long scan, see [per-group verification](#verify-remaining-groups-before-dispatch).
+
+```sh
+./photo-select-here.sh pair verify --workspace "$PAIR"
+./photo-select-here.sh pair ready --workspace "$PAIR"
+```
+
+Verification checks both copies, rendering, historical preparations, saved votes and both requests for every group. It sends no requests. Keep the resulting `full-verification.json` with the owner and journal. A failed check withholds the review digest. Check the reported photo ID against the private inventory. Never truncate a group, invent a decision, replace the original in place or turn off strict decoding. Changes to a pinned source or implementation require a reconciled successor. Preserve the paid pilot record during that transition.
+
+When verification succeeds, the journal binds the new evidence to the unchanged pilot plan. Approval still requires independent blind review and separate authority for full spending. Full runs and resumes check this evidence before dispatch. See [the offline examples](../../tests/pairPilotFirst.test.js).
+
+### Keep an unreadable JPEG with its original peers
+
+After a completed staged pilot, opt into a local scan. Use the one-based group number from the **paired** order for an optional priority check. This changes verification order only.
+
+```sh
+./photo-select-here.sh pair verify --workspace "$PAIR" --isolate-decode-errors
+./photo-select-here.sh pair status --workspace "$PAIR"
+./photo-select-here.sh pair ready --workspace "$PAIR"
+```
+
+- For an interrupted scan, repeat the first command. Use `--first-group N` to check a suspect group first. The journal stores the verifier identity, image evidence and both request hashes in checkpoints of up to 12 groups. Restart rechecks source and filing generations, the ledger and pilot before reusing a checkpoint. An interrupted checkpoint may need local reprocessing.
+- The supported three-group predecessor pilot can upgrade once with `--upgrade-plan ORIGINAL_PLAN_DIGEST` on this verification command. The verifier checks the exact prior runtime, policy, renderer, transport, receipts, plan and ownership. It pins the successor runtime alongside the unchanged plan.
+- A repeated recognized JPEG decoder failure after matching both file hashes can hold a non-pilot group with no prior preparation for that image. Check every peer. Create no shortened request, vote or reservation. Changed sources, prior evidence mismatches, candidate reuse failures, unknown errors and damaged pilot frames still stop verification. Without the option, decoding remains strict for every group.
+- Check `imageHolds` for the group number, ordered photo IDs, failures and reasons. `checkedGroups` includes holds. In full-scan mode, finish the pass to get `verified-with-holds` and a review digest in readiness. The review binds the exact exceptions. Approval also requires `--accept-image-holds`, independent blind review and separate spending authority. The original historical report remains unchanged. New estimates and queues exclude the held groups.
+- When all eligible work is filed, `image-review-required` keeps Level 1 open. There is no level seal, automatic exclusion, or descent. Preserve the original group and receipts for a reviewed successor. Never edit the archive, pilot or verification files to clear a hold.
+
+### Verify remaining groups before dispatch
+
+After a staged pilot, before verification finishes, optionally defer the remaining Level 1 checks. This allows paid work to begin while other groups can still fail. Both flags are required.
+
+```sh
+./photo-select-here.sh pair verify --workspace "$PAIR" --isolate-decode-errors --per-group
+./photo-select-here.sh pair ready --workspace "$PAIR"
+```
+
+1. This offline step keeps completed checkpoints and holds, checks the pilot and any requested `--first-group N`, and writes `per-group-verification.json`. To carry a partial scan across the supported scanner upgrade, add `--upgrade-plan "$PLAN_DIGEST"`. The journal binds the predecessor and successor to the original plan. Other runtime changes require reconciliation.
+2. At `per-group-ready`, run `pair ready`. Expect `HOLD` with `verificationMode: "per-group"` and a `reviewDigest` if the checks pass. Inspect `checkedGroups`, `pendingGroups`, `pendingPhotos` and `imageHolds`. Treat `pendingReusePhotos` as provisional. Only `verifiedReusePhotos` have confirmed reuse.
+3. Add `--accept-per-group` to the standard **approval** command to accept deferred checks and possible later holds. Also add `--accept-image-holds` for known holds. Keep the blind review, transfer terms and separate spending decision. Use the launch command only at `READY`.
+4. Before either reader sends, verify both copies, strict rendering, both requests and any prior vote for that group. Journal the result for resume. A qualifying JPEG failure holds all peers without requests or votes. Other groups can finish, but any hold prevents sealing and descent. Source drift and unclassified failures still stop work.
+
+### Direct owner authorization for a per-group plan
+
+The default requires independent editorial evidence. If the owner explicitly decides to skip that comparison for a specific verified per-group plan, substitute `--skip-editorial-review PLAN_DIGEST` for both `--review FILE` and `--confirm-editorial-review` on approval. Use the same substitution for the confirmation flag on run and resume. Retain the separate `--approve` digest for each stage, transfer consents, charges, holds and verification flags. A missing ballot or an elapsed wait never authorizes this choice.
+
+The acceptance contains an owner record and a distinct launch digest bound to this plan, pilot, transport, verification, runtime and ceilings. No review, votes, score or improvement over controls may be inferred. The original per-group scanner evidence stays immutable. The runner recognizes that scanner only at explicit approval and pins its successor for continuation. A different runtime after approval requires reconciliation. All input, accounting, recovery, hold and level completion rules still apply.
+
+### Live Terminal readback
+
+In an approved v2 command, insert `--readback` immediately after `pair run` or `pair resume` and before `--workspace DIR`. Use a private Terminal. Control-C pauses the writer and lets requests drain. The observer reads the existing checkpoint silently and prints newly verified readings with fictional speaker labels, tag additions, exact speaker counts, votes and reasons. Historical Luna readings are marked as reused. Held responses stay out of the discussion. The joint summary lists photos only one model kept.
+
+`./photo-select-here.sh pair readback --workspace DIR` follows new events independently. Control-C there closes only the display. Append `--summary` for a one-time aggregate without the private text.
+
+Progress counts photographs with both votes filed against all photos on this level. The slower queue sets the ETA, excluding review. The forecast adds each reader's measured base cost per completed paid group times its remaining queue to the level meter. It includes pilot work and metered failures, excludes previously purchased Luna readings, reservations and future replacements, and assumes similar cache use. Stale or paused queues suppress projections. An unpriced outcome makes the meter partial and hides the forecast. These figures do not change the spending cap.
