@@ -17,6 +17,10 @@ Read [the specification](../../docs/specs/paired-finder.md). Use the actual chec
 6. Between moves, compare unique direct photographs plus both destinations with the archive. At closure verify zero direct photographs, both receipts for every group, no pending additions or unresolved holds, a complete partition and a saved seal. For mixed results, check the child's initial archive against its parent's keeps, then track additions separately. A small mixed set still descends. Confirm an all-keep or all-aside cut completes without a child.
 7. Run `npm run evals:paired-folders`. Report synthetic checks, deployed release, observed progress, holds and final completion separately. A live count alone cannot establish that later cuts have completed.
 
+## Check a slow level
+
+Compare both readers’ verified photo counts with `filedPhotos` and the actual moves. For a completed group, measure the delay from the later saved reply to its move receipt. For unmatched groups, [inspect the missing reader](../../wiki/pair-scheduling.md#where-does-a-group-wait). Never move a waiting group by hand.
+
 ## Check a recovered group
 
 Follow [paired recovery](../../docs/specs/paired-recovery.md). Check warnings against the original reply and verify both receipts before counting a file. Preserve any approved review rendition, its parked predecessor and the Level 1 backup. Confirm later cuts use the reviewed bytes with the same ID. A missing or changed copy requires investigation. Never resend to fix a move. Verify settlement separately from the folder counts.

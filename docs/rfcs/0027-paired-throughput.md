@@ -1,6 +1,20 @@
+---
+id: photo-select-rfc-0027
+title: Keep paired readers working through isolated failures
+kind: research-inquiry
+status: draft
+stage: implemented
+rfc: "0027"
+visibility: public-safe
+sensitivity: low
+last_reviewed: 2026-12-25
+canonical_path: docs/rfcs/0027-paired-throughput.md
+relations: [{type: uses_method, target: photo-select-paired-throughput, href: ../specs/paired-throughput.md, context: Verify reader recovery and the stopped handoff.}]
+---
+
 # RFC 0027 · Keep paired readers working through isolated failures
 
-Proposed for the [paired scheduler](0024-luna-meta.md) and [Finder rounds](0026-paired-finder.md).
+[Operating specification](../specs/paired-throughput.md) for the [paired scheduler](0024-luna-meta.md) and [Finder rounds](0026-paired-finder.md).
 
 ## Problem and goal
 

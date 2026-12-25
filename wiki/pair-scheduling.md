@@ -8,7 +8,7 @@ sensitivity: low
 last_reviewed: 2026-12-25
 canonical_path: wiki/pair-scheduling.md
 summary: Check an interrupted level, reuse verified groups and compare independent schedules.
-relations: [{type: uses_method, target: photo-select-pair-recovery, href: pair-recovery.md, context: Check when a reader can try again.}, {type: uses_method, target: photo-select-pair-finder, href: pair-finder.md, context: Follow a joint decision into a working directory.}, {type: related_to, target: photo-select-rfc-0025, href: ../docs/rfcs/0025-one-command-selection.md, context: Start or resume a pair.}, {type: related_to, target: photo-select-rfc-0024, href: ../docs/rfcs/0024-luna-meta.md, context: Review the takeover.}, {type: uses_method, target: photo-select-multiround, href: multiround.md, context: Account for the first-cut asides.}, {type: related_to, target: photo-select-rfc-0021, href: ../docs/rfcs/0021-rolling-flex.md, context: Preserve Flex recovery and admission.}]
+relations: [{type: uses_method, target: photo-select-paired-throughput, href: ../docs/specs/paired-throughput.md, context: Measure the recovery limit.}, {type: related_to, target: photo-select-rfc-0027, href: ../docs/rfcs/0027-paired-throughput.md, context: Check how isolated failures affect the queues.}, {type: uses_method, target: photo-select-pair-recovery, href: pair-recovery.md, context: Check when a reader can try again.}, {type: uses_method, target: photo-select-pair-finder, href: pair-finder.md, context: Follow a joint decision into a working directory.}, {type: related_to, target: photo-select-rfc-0025, href: ../docs/rfcs/0025-one-command-selection.md, context: Start or resume a pair.}, {type: related_to, target: photo-select-rfc-0024, href: ../docs/rfcs/0024-luna-meta.md, context: Review the takeover.}, {type: uses_method, target: photo-select-multiround, href: multiround.md, context: Account for the first-cut asides.}, {type: related_to, target: photo-select-rfc-0021, href: ../docs/rfcs/0021-rolling-flex.md, context: Preserve Flex recovery and admission.}]
 ---
 
 # Can Meta catch up with Luna?
@@ -50,6 +50,21 @@ The coordinator can save Luna’s twelfth reply while Meta has saved only one. E
 With a [paired working folder](pair-finder.md), those eleven groups remain directly in the active directory. Each group moves as soon as the two decisions are verified and recorded. Descent waits for the last outstanding group and a complete physical check.
 
 For a held group, [check the saved decision](pair-recovery.md) before budgeting a second reading. A recovery warning, a paid retry and a pending charge each describe a different part of the record.
+
+## Where does a group wait?
+
+Suppose a 10-photo group has Meta’s decisions. Luna’s request times out after several verified cache reads. Under [RFC 0027](../docs/rfcs/0027-paired-throughput.md), the [reader policy](../src/core/pairRecovery.js) can isolate the timeout. Meta’s vote stays saved. An authorized Luna retry waits for its own deadline while the next group can still finish. A second failure moments later can pause Luna. A successful service check lets Luna take several groups again, within [bounded recovery limits](../docs/specs/paired-throughput.md).
+
+Measure two equal intervals on the same level with comparable group sizes and cache conditions. Count the change in `filedPhotos` per hour. Then ask where elapsed time went.
+
+| Evidence | Check |
+| --- | --- |
+| One reader has many more verified photos | Count groups with only that reader’s receipt. Separate adopted votes and local recovery from new replies. |
+| Busy workers, few active requests | Compare `schedule.active` with each reader’s `active`, preparation time and the host pressure signal. |
+| A reader has few slots despite a long queue | Check `schedule.pauses`, `schedule.deferred`, `schedule.recoveryLimit` and actual cache reuse. |
+| Both replies arrived, little progress in Finder | Compare the later reply time with the move receipt. Track held groups separately. |
+
+Include downtime, billed attempts and open reservations. Check how many eligible groups a change actually filed before concluding it helped. [Offline cases](../tests/pairRecoveryPolicy.test.js) establish the policy’s behavior. Live comparisons require fresh measurements.
 
 ## Which allocation actually helps?
 

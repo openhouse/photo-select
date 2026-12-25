@@ -7,7 +7,7 @@ visibility: public-safe
 sensitivity: low
 last_reviewed: 2026-12-25
 canonical_path: docs/specs/paired-recovery.md
-relations: [{type: uses_method, target: photo-select-pair-recovery, href: ../../wiki/pair-recovery.md, context: Trace two different holds.}, {type: uses_method, target: photo-select-paired-finder, href: paired-finder.md, context: Check working copies and seals.}]
+relations: [{type: uses_method, target: photo-select-paired-throughput, href: paired-throughput.md, context: Upgrade an existing routine recovery launch.}, {type: uses_method, target: photo-select-pair-recovery, href: ../../wiki/pair-recovery.md, context: Trace two different holds.}, {type: uses_method, target: photo-select-paired-finder, href: paired-finder.md, context: Check working copies and seals.}]
 ---
 
 # Recover a paired decision
@@ -41,6 +41,8 @@ Before the first grant the allowance is zero. The journal pins the approved limi
 
 After interruption, keep one writer and use the same launch digest and original consent options. Check the cooldown, reservations and attempt IDs before interpreting progress. Verify both receipts before filing the union. Verify all groups, outstanding charges and the [physical level](paired-finder.md#read-the-working-folder) where applicable before reporting a seal.
 
+For an isolated transport fault, [check which work can continue](paired-throughput.md#decide-what-waits). A provider cooldown can delay even a fully reserved retry.
+
 ## Upgrade a pinned predecessor
 
 New full v2 plans use the current implementation directly. An older pinned runtime requires a supported handoff. Each earlier transition applied to a specific drained Level 1 predecessor.
@@ -59,6 +61,8 @@ TIP=$(node -e 'console.log(require(process.argv[1]).hash)' "$PAIR/tip.json")
 ```
 
 Check the predecessor chain, review copy if present, launch, working root and stopped tip. On approval repeat without `--dry-run`. Keep the original tip for an interrupted installation. Check `routine-upgrade.json` against the journal. A changed tip, changed binding or active writer blocks the upgrade. This local step sends nothing. Resume separately under the original launch approval. Any new routine retry allowance requires its own explicit limit.
+
+For a supported **routine-upgrade** predecessor, follow the [throughput handoff](paired-throughput.md#upgrade-a-stopped-owner-run). Keep the pinned retry allowance and its consumed slots.
 
 ## Offline checks
 

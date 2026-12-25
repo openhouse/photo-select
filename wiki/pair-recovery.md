@@ -8,7 +8,7 @@ sensitivity: low
 last_reviewed: 2026-12-25
 canonical_path: wiki/pair-recovery.md
 summary: Follow a saved vote and a missing vote through a restart and a billing hold.
-relations: [{type: uses_method, target: photo-select-paired-recovery, href: ../docs/specs/paired-recovery.md, context: Check the evidence and retry authority.}, {type: uses_method, target: photo-select-pair-scheduling, href: pair-scheduling.md, context: Follow the two queues.}, {type: uses_method, target: photo-select-pair-finder, href: pair-finder.md, context: Locate a pending photograph.}]
+relations: [{type: uses_method, target: photo-select-paired-throughput, href: ../docs/specs/paired-throughput.md, context: Trace an individual retry deadline.}, {type: uses_method, target: photo-select-paired-recovery, href: ../docs/specs/paired-recovery.md, context: Check the evidence and retry authority.}, {type: uses_method, target: photo-select-pair-scheduling, href: pair-scheduling.md, context: Follow the two queues.}, {type: uses_method, target: photo-select-pair-finder, href: pair-finder.md, context: Locate a pending photograph.}]
 ---
 
 # Does this group need another reading?
@@ -22,6 +22,10 @@ Imagine Luna kept a photograph. Meta returned a reasoned aside for it and a deci
 Luna’s keep cannot supply Meta’s vote. The whole group waits. A narrowly supported spelling change can identify an existing vote when the filename has one possible match across the project. A missing row has no vote to recover.
 
 With explicit [retry authority](../docs/specs/paired-recovery.md#decide-whether-to-fund-a-missing-reading), the [queues](pair-scheduling.md) may send the same group to Meta once more. Luna’s original receipt stays in place. Both readers [share one allowance](../src/pair/routine.js) across rounds. If Meta has already had a parse repair for that group, automatic recovery stops there.
+
+## Does a timeout stop the whole reader?
+
+Suppose Meta has just returned several good readings and one request times out. That group can wait on its own while others proceed. A burst of faults or a provider backoff can pause the whole reader. [Check the deadline and the recovery limit](../docs/specs/paired-throughput.md#decide-what-waits) before restarting. The retry counter carries across restarts.
 
 ## Why can a filed group still block the next cut?
 

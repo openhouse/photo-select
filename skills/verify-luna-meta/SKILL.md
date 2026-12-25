@@ -36,6 +36,12 @@ Read the [installed contract and policy example](../../docs/specs/luna-meta-v2.m
 3. Inspect the existing `--retry-limit` grant before resuming. Only with explicit authority for possible duplicate charges, set a first run-wide limit. Keep all caps. Confirm only the missing reader repeats and no repair or replacement triggers a third automatic attempt. An interrupted intent without an outcome retains its original liability. Verify the wait before retrying it.
 4. Run `npm run evals:paired-recovery`. Check that local replay adds zero requests, restart keeps the remaining allowance and cooldown, and unresolved charges prevent sealing. Report synthetic results separately from live spending, editorial review and completion.
 
+## Diagnose slow paired filing
+
+1. Follow the [throughput checks](../../docs/specs/paired-throughput.md). Record two journal snapshots, elapsed time, both readers’ active sends, local recoveries, adopted votes, retries and paired filings. Compare the reader limits, pauses and host pressure before adding workers.
+2. Test isolation, throttling, a missed cache probe and a restart with a deferred retry using `npm run evals:paired-throughput`. An isolated timeout has no cache measurement. A confirmed miss still closes the affected window.
+3. For a pinned routine predecessor, [preview the stopped upgrade](../../docs/specs/paired-throughput.md#upgrade-a-stopped-owner-run). Match the plan digest for installation and the launch digest for resume. Preserve all reservations and the retry count. Verify one writer and fresh receipts before assessing speed.
+
 ## Prepare a v1 selection
 
 1. Use the existing launcher and Node version. Read `./photo-select-here.sh pair --help`. Check credential presence privately. Never put keys on the command line.
