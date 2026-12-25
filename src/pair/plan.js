@@ -168,6 +168,8 @@ export function runtimeDigest() {
       './reviewCopy.js',
       './imageHolds.js',
       './dispatch.js',
+      './routine.js',
+      './localBallot.js',
       './filename.js',
       './speakerUpgrade.js',
       './inputs.js',

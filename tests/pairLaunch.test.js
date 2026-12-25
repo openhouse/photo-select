@@ -343,3 +343,115 @@ it('requires eligible pilot routes before proposing a recursive takeover', async
   expect(pilotSelection([prior, prior], { ...recurse, recurse: false }, true)).toEqual([0, 1]);
   expect(pilotSelection([prior, {}, {}], recurse, true)).toEqual([1, 2, 0]);
 });
+
+it('salvages a complete vote with missing minutes on both full readers, including on replay', async () => {
+  const { review } = await tested();
+  await decision(review.reviewDigest);
+  const { launchDigest } = await call('ready');
+  const old = env.fetcher;
+  env.fetcher = async (...args) => {
+    const envelope = await (await old(...args)).json();
+    const m = envelope.output?.[0].content[0] ?? envelope.choices[0].message;
+    const key = m.text ? 'text' : 'content';
+    const { decisions } = JSON.parse(m[key]);
+    m[key] = JSON.stringify({ decisions });
+    return Response.json(envelope);
+  };
+  const result = await send('run', launchDigest, confirm);
+  expect(result.filedGroups).toBe(3);
+  expect(result.readers.luna.localRecoveries + result.readers.meta.localRecoveries).toBe(4);
+  expect((await send('resume', launchDigest, confirm)).filedGroups).toBe(3);
+  expect(attempts).toHaveLength(6);
+});
+
+it('pins a cross-run allowance, debits the failed call, and stops before the next round until settlement', async () => {
+  const { review } = await tested();
+  await decision(review.reviewDigest);
+  const { launchDigest } = await call('ready');
+  const old = env.fetcher;
+  const cold = [];
+  env.fetcher = async (...args) => {
+    if (args[0].includes('meta.ai') && !cold.length) {
+      cold.push(args[1].body);
+      return new Response('', {status:504});
+    }
+    return old(...args);
+  };
+  let clock = Date.now();
+  env.now = () => clock;
+  env.setTimer = (wake, delay) => setTimeout(() => { clock += delay; wake(); }, 1);
+  const done = await send('run', launchDigest, confirm, '--retry-limit', '1');
+  expect(done.state).toBe('settlement-required');
+  expect(done.retries).toEqual({limit:1, used:1});
+  expect(done.filedGroups).toBe(3);
+  expect(done.unsettled).toHaveLength(1);
+  expect(done.cumulative.meta.requests).toBe(4);
+  expect(done.reservations.meta.pendingMicros).toBe(95801);
+  const {attempt} = done.unsettled[0];
+  await expect(send('resume', launchDigest, confirm, '--retry-limit', '2')).rejects.toThrow(/limit/i);
+  const proof = path.join(root, 'bill.json');
+  json(proof, {version:1,plan:done.digest,entries:[
+    {role:'meta',attempt,account:'m',outcome:'not-billed',micros:0,evidence:'b'.repeat(64)}
+  ]});
+  await approve('settle', done.digest, '--settlement', proof);
+  const again = await send('resume', launchDigest, confirm);
+  expect(again.unsettled).toEqual([]);
+  expect(again.retries).toEqual({limit:1, used:1});
+  expect(attempts).toHaveLength(6);
+});
+
+it('reaches a missing Level 2 vote on resume without rebilling the sealed level', async () => {
+  config.rounds = 2;
+  const { review } = await tested();
+  await decision(review.reviewDigest);
+  const { launchDigest } = await call('ready');
+  const old = env.fetcher;
+  let failed = 0;
+  env.fetcher = async (...args) => {
+    if (attempts.length >= 6 && args[0].includes('meta.ai') && !failed++) {
+      return new Response('', {status:504});
+    }
+    return old(...args);
+  };
+  let time = Date.now();
+  env.now = () => time;
+  env.setTimer = (wake, delay) => setTimeout(() => { time += delay; wake(); }, 1);
+  const before = await send('run', launchDigest, confirm);
+  expect(before.level).toBe(2);
+  expect(before.holds).toHaveLength(1);
+  const seal = path.join(ws,'level-001','seal.json');
+  const prior = fs.readFileSync(seal,'utf8');
+  const done = await send('resume',launchDigest,confirm,'--retry-limit','1');
+  expect(done.level).toBe(2);
+  expect(done.state).toBe('settlement-required');
+  expect(done.filedGroups).toBe(1);
+  expect(done.retries).toEqual({limit:1,used:1});
+  expect(fs.readFileSync(seal,'utf8')).toBe(prior);
+  expect(attempts).toHaveLength(8);
+});
+
+it('carries both metered attempts into the Luna proof after a conflicting reading', async () => {
+  const { review } = await tested();
+  await decision(review.reviewDigest);
+  const { launchDigest } = await call('ready');
+  const old = env.fetcher;
+  let first = true;
+  env.fetcher = async (...args) => {
+    const res = await old(...args);
+    if (!first || !args[0].includes('openai.com')) return res;
+    first = false;
+    const data = await res.json(), part = data.output[0].content[0], val = JSON.parse(part.text);
+    val.decisions.push({...val.decisions[0],decision:'aside'});
+    part.text = JSON.stringify(val);
+    return Response.json(data);
+  };
+  const done = await send('run',launchDigest,confirm,'--retry-limit','1');
+  expect(done.retries).toEqual({limit:1,used:1});
+  expect(done.unsettled).toEqual([]);
+  expect(done.filedGroups).toBe(3);
+  const proof = JSON.parse(fs.readFileSync(path.join(ws,'level-001','luna.json')));
+  expect(proof.groups.reduce((n,g)=>n+g.spentMicros,0)).toEqual(done.cumulative.luna.micros);
+  expect(proof.groups.filter(g=>g.repair)).toHaveLength(1);
+  await send('resume',launchDigest,confirm);
+  expect(attempts).toHaveLength(7);
+});

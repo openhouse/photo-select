@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { check, digest } from '../core/anthropic.js';
+import { bindRetries, retryStatus } from './routine.js';
 import { restoreFilename } from './filename.js';
 import { unresolvedAttempts } from './ownership.js';
 import { pilotCaps } from '../core/pairPolicy.js';
@@ -37,6 +38,7 @@ export async function status(doc, j) {
   const records = detail ? readSafe(path.join(plan.root, levelName(level), 'order.json')).groups : null;
   const sizes = records?.map(g => g.ids.length).concat(marker.intake?.sizes ?? []);
   const extra = () => ({
+    localRecoveries: 0,
     verifiedPhotos: 0,
     adoptedPhotos: 0,
     active: 0,
@@ -66,6 +68,7 @@ export async function status(doc, j) {
       if (detail) {
         if (s.receipt) {
           view.verifiedPhotos += size;
+          if (s.receipt.recovery) view.localRecoveries++;
           if (s.adopted) view.adoptedPhotos += size;
         } else if (s.held) {
           view.held++;
@@ -118,6 +121,7 @@ export async function status(doc, j) {
   return {
     ...(detail && {
       filedPhotos,
+      retries: retryStatus(j),
       unsettled: unresolvedAttempts(j),
       ...scan,
       backlogPhotos: eligible - filedPhotos,
@@ -167,6 +171,8 @@ function join(ctx, key, group, index) {
 }
 
 function finish(ctx, groups, items, previous) {
+  const settlements = new Map((ctx.j.get('settlements')?.records ?? [])
+    .map(({ entry }) => [entry.attempt, entry.micros]));
   const keep = [],
     aside = [],
     votes = [],
@@ -185,8 +191,12 @@ function finish(ctx, groups, items, previous) {
       requestHash: s.receipt.requestHash,
       rawPath: 'replies/' + last.hash + '.json',
       rawHash: last.rawHash,
-      repair: last.repair,
-      spentMicros: g.proof?.spentMicros ?? last.micros + (last.repair ? s.attempts.at(-2).micros : 0),
+      repair: last.repair || !!s.routineFor,
+      // Preserve existing sealed proofs. A new routine successor carries its
+      // original debit too, including any independently confirmed charge.
+      spentMicros: g.proof?.spentMicros ?? (s.routineFor
+        ? s.attempts.reduce((cost, a) => cost + (a.micros ?? settlements.get(a.hash)), 0)
+        : last.micros + (last.repair ? s.attempts.at(-2).micros : 0)),
     });
   }
   const all = new Set([...keep, ...aside]);
@@ -337,6 +347,7 @@ export async function execute(doc, cmd, o, env, journal) {
         ctx.responseIds.add(a.responseId);
       }
     }
+  if (modern && !pilot) ctx.routine = bindRetries(ctx, o.retryLimit);
   for (const r of roles) ctx.lanes[r] = new Lane(r, policy.workers[r]);
   if (env.workingRoot) {
     check(modern && !pilot && policy.recurse,'Physical levels require a recursive paired launch.');
@@ -382,7 +393,8 @@ export async function execute(doc, cmd, o, env, journal) {
       mark('pilot-complete');
       break;
     }
-    if (modern && unresolvedAttempts(j).length) {
+    // An interrupted later round must not strand us at a prior seal.
+    if (modern && unresolvedAttempts(j).some(a => Number(a.key.split('-')[0]) <= level)) {
       mark('settlement-required');
       break;
     }
@@ -445,6 +457,7 @@ async function physicalRounds(ctx, doc, o, perGroup) {
     }
     for (const x of extra.items) ctx.originals.set(x.id, x);
     ctx.map = ctx.physical.map;
+    ctx.pendingIntake = extra.pending;
     const groups = original.concat(extra.groups),
       items = base.concat(extra.items).map((x) => ctx.map.get(x.id));
     ctx.allowed = new Set([...groups.keys()].filter((i) => !groups[i].imageHold));
@@ -479,6 +492,7 @@ async function physicalRounds(ctx, doc, o, perGroup) {
         ctx.physical.guard();
         const before = extra.pending.length;
         extra = await scan({});
+        ctx.pendingIntake = extra.pending;
         nextScan = Date.now() + 60000;
         if (extra.pending.length !== before) mark('started');
       };

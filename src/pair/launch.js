@@ -315,6 +315,11 @@ function restoreVerified(doc, j, reviewCopy = j.get('recovery-upgrade')?.reviewC
 
 async function operate(doc, j, cmd, o, env) {
   const { plan: p, digest: id } = doc;
+  if (o.retryLimit !== undefined) check(
+    ['run', 'resume'].includes(cmd) && Number.isSafeInteger(o.retryLimit) &&
+      o.retryLimit > 0 && o.retryLimit <= p.policy.caps.total.requests,
+    'Use a positive retry limit within the approved request cap.'
+  );
   if (cmd === 'release') {
     check(o.approve === id, 'Release requires the original plan digest.');
     check(
@@ -328,12 +333,13 @@ async function operate(doc, j, cmd, o, env) {
   const proposed = cmd === 'upgrade' && { plan:o.approve, launch:j.get('launch')?.digest,
     workers:positive(o.workers, MAX_PAIR_WORKERS), release:o.release };
   const recovery = o['service-recovery'] || o['transport-recovery'];
-  const heldPass = recoveryUpgrade(doc, j, (o['recover-held'] || o['recover-filename']) && proposed,
-    o['stopped-tip'], o['review-copy'], o['recover-filename']);
+  const recover = o['recover-held'] || o['recover-filename'] || o['routine-recovery'];
+  const heldPass = recoveryUpgrade(doc, j, recover && proposed,
+    o['stopped-tip'], o['review-copy'], o['recover-filename'], o['routine-recovery']);
   const physical = heldPass || workingUpgrade(doc, j, o['working-root'] && proposed, o['stopped-tip'], o['working-root']);
   const service = !physical && serviceUpgrade(p.root, j, recovery && proposed, o['stopped-tip']);
   if (service && proposed) check(recovery, 'Recovery already installed.');
-  if (physical && proposed) check(heldPass ? o['recover-held'] || o['recover-filename'] : o['working-root'], 'Physical handoff already installed.');
+  if (physical && proposed) check(heldPass ? recover : o['working-root'], 'Physical handoff already installed.');
   const revision = physical || service || proposed || prior;
   const receiptFile = path.join(p.root,'speaker-upgrade.json');
   if (revision) {

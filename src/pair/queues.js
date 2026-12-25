@@ -5,6 +5,7 @@ import { roles } from '../core/pairedPlan.js';
 import { allocation, adapt } from '../core/pairAllocation.js';
 import { cooldown } from '../core/pairRecovery.js';
 import { Lane, adopt, claim, dispatch, reconcile, recoverHeld, targeted } from './dispatch.js';
+import { recoverReader } from './routine.js';
 import { fits } from '../core/pairPolicy.js';
 import { localPreparations } from './groupCheck.js';
 import { buildGroup } from './plan.js';
@@ -49,6 +50,7 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     ctx.pauses[r] = 'service';
     recovery[r] = cooldown(recovery[r], now(), retryAfter);
     changed = true;
+    return recovery[r].until;
   };
   // There may be no request left to wake the scheduler. Drain this lane
   // before replacing its cache window, even when the deadline passed.
@@ -72,6 +74,17 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     eligible++;
     reconcile(ctx, key(i));
     if (ctx.recoveryAttempts?.size) recoverHeld(ctx, key(i), g);
+    for (const r of roles) {
+      recoverReader(ctx, key(i), g, r);
+      const lane = j.get(key(i))?.[r];
+      if (!lane?.routineFor || !lane.left) continue;
+      const a = lane.attempts[0];
+      const until = a.retryAt ?? (!a.rawHash ? a.time + 30000 : 0);
+      if (until > now()) {
+        ctx.pauses[r] = 'service';
+        recovery[r] = { phase: 'cooldown', count: 1, until: Math.max(recovery[r]?.until ?? 0, until) };
+      }
+    }
     await file(i);
     if (joined.has(i)) continue;
     // The repair manifest pins both request hashes before this group is
@@ -208,8 +221,11 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       verified[r]++;
       backlog[r]--;
     } else if (s.held) {
-      held = true;
-      backlog[r]--;
+      if (recoverReader(ctx, id, g, r)) funded[r].push(i);
+      else {
+        held = true;
+        backlog[r]--;
+      }
     } else if (!ctx.stop && !ctx.signal?.aborted) {
       // The pause caught a worker before dispatch. Its existing reservation
       // must return to this lane without charging it again.

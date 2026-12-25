@@ -163,3 +163,9 @@ it('keeps stray private inputs out of parse diagnostics', () => {
     expect(error.message).not.toContain('sensitive-path');
   }
 });
+
+it('accepts an explicit bounded paired allowance and rejects ambiguous values', () => {
+  expect(parseShortcut(argv({'retry-limit':'2'})).retryLimit).toBe(2);
+  for (const x of ['0', '1.2', '9e3', '-1', 'Infinity', '140001'])
+    expect(() => parseShortcut(argv({'retry-limit':x}))).toThrow();
+});

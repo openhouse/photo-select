@@ -168,6 +168,19 @@ it.each([true, false])('resumes between readers without repeating a request (val
     expect(sent[6].luna).not.toBe(sent[7].luna);
     expect((await run()).state).toBe('HOLD');
     expect(sent).toHaveLength(8);
+    expect((await run('--retry-limit','1','--preflight')).state).toBe('resume');
+    expect((await run('--retry-limit','1')).state).toBe('HOLD');
+    expect(sent).toHaveLength(8);
+    env.ask = async (action, text) => {
+      expect(action).toBe('retry');
+      expect(text).toMatch(/billed/);
+      return 'yes';
+    };
+    const result = await run('--retry-limit','1');
+    expect(result.state).toBe('complete');
+    expect(result.retries).toEqual({limit:1,used:1});
+    expect(sent).toHaveLength(11);
+    expect(sent[8]).toEqual(sent[6]);
     return;
   }
   out.length = 0;

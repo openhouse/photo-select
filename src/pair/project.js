@@ -10,6 +10,7 @@ import { compareShortcut } from '../core/pairShortcut.js';
 import { exclusive, Journal, put, readSafe } from './journal.js';
 import { loadPlan, verifyText } from './plan.js';
 import { verifyEdition } from './inputs.js';
+import { retryStatus, missingAttempt } from './routine.js';
 import { checkOwner, unresolvedAttempts } from './ownership.js';
 
 const exists = (f) => !!fs.lstatSync(f, { throwIfNoEntry: false });
@@ -71,7 +72,7 @@ function fresh(dir) {
   );
 }
 
-async function inspect(doc, recheck = true) {
+async function inspect(doc, requested, recheck = true) {
   const { root, inv, generation } = doc.plan;
   try {
     return await exclusive(root, async () => {
@@ -82,10 +83,11 @@ async function inspect(doc, recheck = true) {
       const service = !physical && serviceUpgrade(root, j);
       const upgrade = physical || service || j.get('speaker-upgrade');
       if (upgrade) {
-        const name = pass?.filenameAttempt ? 'filename' : pass ? 'recovery' : physical ? 'working' : service?.stoppedTip ? 'transport' : service ? 'service' : 'speaker';
+        const name = pass?.routineRecovery ? 'routine' : pass?.filenameAttempt ? 'filename' : pass ? 'recovery' : physical ? 'working' : service?.stoppedTip ? 'transport' : service ? 'service' : 'speaker';
         check(digest(upgrade) === digest(readSafe(path.join(root, name + '-upgrade.json'))) &&
           upgrade.workers===doc.plan.policy.sharedWorkers, 'Changed upgrade receipt.');
       }
+      check(!requested || requested <= doc.plan.policy.caps.total.requests, 'Retry limit exceeds request ceiling.');
       const owner = j.get('owner'),
         launch = j.get('launch'),
         accepted = j.get('acceptance');
@@ -108,21 +110,46 @@ async function inspect(doc, recheck = true) {
       let heldGroups = 0;
       for (const row of j.rows.values()) if (row.luna?.held || row.meta?.held) heldGroups++;
       const approved = new Set(pass?.attempts);
-      if (unresolvedAttempts(j).some(x => !approved.has(x.attempt)) || (!launch && heldGroups))
+      const retries = retryStatus(j);
+      check(!requested || ((!retries.limit || retries.limit === requested) &&
+        requested <= doc.plan.policy.caps.total.requests), 'Check the saved retry limit.');
+      const available = (requested ?? retries.limit) > retries.used;
+      let transient = false;
+      if (launch) for (const [key,row] of j.rows) {
+        if (!/^\d+-\d+$/.test(key)) continue;
+        for (const r of ['luna','meta']) {
+          const lane = row[r];
+          if (!lane || lane.adopted) continue;
+          if (lane.routineFor) approved.add(lane.routineFor);
+          const a = lane.attempts.at(-1);
+          // Dispatch still reconciles the saved bytes and refuses late files.
+          if (!a?.hash) continue;
+          const level = 'level-' + key.split('-')[0].padStart(3,'0');
+          const local = !a.event && exists(path.join(root,level,'replies',a.hash+'.json'));
+          if (available && lane.attempts.length === 1 && missingAttempt(a)) transient = true;
+          if (local || (available && lane.attempts.length === 1 && (!a.event || missingAttempt(a))))
+            approved.add(a.hash);
+        }
+      }
+      const pending = unresolvedAttempts(j);
+      if (pending.some(x => !approved.has(x.attempt)) || (!launch && heldGroups))
         return {
           state: 'HOLD',
           next: 'Inspect pair status and reconcile outstanding requests before resuming.',
         };
       if (state === 'complete') return { state };
       if (state && !['started', 'paused', 'pilot-complete'].includes(state) &&
-          !(pass && j.hash === digest([pass.stoppedTip, pass.filenameAttempt ? 'filename-upgrade' : 'recovery-upgrade', pass])))
+          !(launch && state === 'held' && available) &&
+          !(launch && state === 'service' && transient) &&
+          !(launch && state === 'settlement-required' && !pending.length) &&
+          !(pass && j.hash === digest([pass.stoppedTip, pass.routineRecovery ? 'routine-upgrade' : pass.filenameAttempt ? 'filename-upgrade' : 'recovery-upgrade', pass])))
         return { state: 'HOLD', next: 'Inspect pair status before continuing.', reason: state };
       if (!launch) return { state: accepted ? 'approved' : state === 'pilot-complete' ? 'review' : 'pilot' };
       check(
         launch.digest && launch.digest === accepted?.launchDigest && !!accepted.review !== !!accepted.owner,
         'Check the launch approval.'
       );
-      return { state: 'resume', heldGroups, launch: launch.digest, owner: !!accepted.owner };
+      return { state: 'resume', heldGroups, retries, launch: launch.digest, owner: !!accepted.owner };
     });
   } catch (e) {
     if (!e.safe || !e.message.startsWith('Active writer.')) throw e;
@@ -131,7 +158,7 @@ async function inspect(doc, recheck = true) {
     // turn into a takeover or a paid resume, even if the other job pauses.
     if (recheck) {
       await wait(120);
-      const latest = await inspect(doc, false);
+      const latest = await inspect(doc, requested, false);
       if (latest.state === 'complete') return latest;
     }
     return { state: 'active' };
@@ -166,7 +193,8 @@ export async function resolveProject(o, prepare, base) {
     const working = path.join(root, 'working-upgrade.json');
     const recovery = path.join(root, 'recovery-upgrade.json');
     const filename = path.join(root, 'filename-upgrade.json');
-    const revision = exists(filename) ? filename : exists(recovery) ? recovery : exists(working) ? working : exists(transport) ? transport :
+    const routine = path.join(root, 'routine-upgrade.json');
+    const revision = exists(routine) ? routine : exists(filename) ? filename : exists(recovery) ? recovery : exists(working) ? working : exists(transport) ? transport :
       exists(service) ? service : path.join(root, 'speaker-upgrade.json');
     if (exists(revision)) doc.plan.policy = workerPolicy(doc.plan.policy, readSafe(revision), doc.digest, release());
     compareShortcut(o, doc);
@@ -180,7 +208,7 @@ export async function resolveProject(o, prepare, base) {
     const link = binding(doc);
     if (exists(pointer(home)))
       check(digest(readSafe(pointer(home))) === digest(link), 'Workspace binding changed.');
-    const status = await inspect(doc);
+    const status = await inspect(doc, o.retryLimit);
     if (!o.preflight && !exists(pointer(home))) {
       if (root !== local || status.state === 'active') checkOwner(o.dir, doc);
       put(pointer(home), link);

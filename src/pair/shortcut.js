@@ -14,8 +14,9 @@ import { resolveProject } from './project.js';
 
 const terms = ['--accept-private-inputs', '--accept-retention', '--allow-cold', '--allow-repair'];
 const confirm = ['--confirm-editorial-review'];
-const transfer =
-  'OpenAI Flex and Meta direct receive photos, context, roster and any people tags (possibly contact details). Provider retention and global processing may apply. Allow cold pricing and one parse repair. No automatic transport retries.';
+const transfers =
+  'OpenAI Flex and Meta direct receive photos, context, roster and any people tags (possibly contact details). Provider retention and global processing may apply. Allow cold pricing and one parse repair.';
+const transfer = transfers + ' No automatic transport retries.';
 const cap = (c) => '$' + c.micros / 1e6 + ' estimated base USD and ' + c.requests + ' requests';
 
 async function prepare(o, env, home, workspace) {
@@ -97,6 +98,8 @@ export async function shortcut(args, env = {}) {
       budgetUsd: o.budgetUsd,
       requestLimit: policy?.caps.total.requests ?? 140000,
       heldGroups: project.heldGroups,
+      retries: project.retries,
+      requestedRetryLimit: o.retryLimit,
       next: project.next,
       reason: project.reason,
     };
@@ -123,7 +126,14 @@ export async function shortcut(args, env = {}) {
     return result ?? hold('Readback could not start. Inspect pair status.');
   };
   const editorial = project.owner ? ['--skip-editorial-review', id] : confirm;
-  if (state === 'resume') return call('resume', '--approve', project.launch, ...terms, ...editorial);
+  const retryFlags = o.retryLimit ? ['--retry-limit', String(o.retryLimit)] : [];
+  const retryTerms = 'Allow up to ' + o.retryLimit + ' additional requests across both readers and all levels ' +
+    'inside the existing caps. The original and replacement may both be billed. This limit persists on resume.';
+  if (state === 'resume') {
+    if (o.retryLimit && !project.retries.limit && !(await approved('retry', retryTerms)))
+      return hold('Confirm the retry allowance in Terminal or omit --retry-limit.');
+    return call('resume', '--approve', project.launch, ...terms, ...editorial, ...retryFlags);
+  }
 
   if (state === 'planned') {
     if (
@@ -183,7 +193,7 @@ export async function shortcut(args, env = {}) {
   if (
     !(await approved(
       'run',
-      transfer +
+      (o.retryLimit ? transfers + ' ' + retryTerms : transfer) +
         ' Full run for ' +
         photos +
         ' photos, up to ' +
@@ -206,6 +216,7 @@ export async function shortcut(args, env = {}) {
     '--approve',
     accepted.launchDigest,
     ...terms,
+    ...retryFlags,
     ...(accepted.editorialReview === 'skipped' ? ['--skip-editorial-review', id] : confirm)
   );
 }

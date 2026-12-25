@@ -7,6 +7,7 @@ import { open } from 'node:fs/promises';
 import { lock } from '../storage/native.js';
 import { held, isDigest } from '../core/peopleSnapshot.js';
 import { check, digest } from '../core/anthropic.js';
+import { readReceipt } from '../core/pairReceipt.js';
 import { verifiedFilenameReplacement } from './filename.js';
 import { put, readSafe } from './journal.js';
 
@@ -100,6 +101,19 @@ export function unsettledAttempts(journal) {
   return pending;
 }
 
+// A locally recovered historical replacement can clear the vote, but
+// settlement still requires its original bytes and an independent statement.
+function localReplacement(journal, key, role, lane, last) {
+  const { receipt, wire } = lane;
+  if (!receipt.local || !receipt.recovery || wire.role !== role || receipt.requestHash !== wire.requestHash ||
+      receipt.rawHash !== last.rawHash || !isDigest(last.hash)) return false;
+  const level = 'level-' + key.split('-')[0].padStart(3, '0');
+  const data = readSafe(path.join(path.dirname(journal.file), level, 'replies', last.hash + '.json'));
+  if (digest(data) !== last.rawHash || digest([role,data.id]) !== last.responseId) return false;
+  const vote = readReceipt(wire, data, receipt);
+  return vote.costMicros === last.micros && digest(vote.decisions) === digest(lane.decisions);
+}
+
 function receiptBinding(journal, { key, role, attempt, issue }) {
   const lane = journal.get(key)[role],
     last = lane.attempts.at(-1);
@@ -109,7 +123,8 @@ function receiptBinding(journal, { key, role, attempt, issue }) {
       lane.receipt.hash === last.hash &&
       last.hash !== attempt &&
       (['verified', 'retry_recovered'].includes(last.event) ||
-        (last.event === 'invalid' && verifiedFilenameReplacement(journal,{key,role,attempt}))) &&
+        (last.event === 'invalid' && (localReplacement(journal, key, role, lane, last) ||
+          verifiedFilenameReplacement(journal,{key,role,attempt})))) &&
       Number.isSafeInteger(last.micros) &&
       last.micros > 0,
     'Recover the original request and verify its replacement before settling.'

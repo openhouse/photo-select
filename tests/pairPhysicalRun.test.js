@@ -188,9 +188,12 @@ test('recovers a complete ballot locally, replays readback and files the union w
       minutes: [{ speaker: 'Not on roster', text: 'Take these.' }],
       decisions: files.map(filename => ({filename,decision:'keep',reason:'Motion'})),
     })));
-  expect(result.state).toBe('held');
-  expect((await run(() => { throw Error('Unexpected send'); })).state).toBe('held');
-  const { row, used, open } = await authorizeHeld(workspace);
+  expect(result.state).toBe('complete');
+  expect(result.readers.meta.localRecoveries).toBe(1);
+  const { Journal } = await import('../src/pair/journal.js');
+  const open = () => Journal.open(workspace, loadPlan(workspace).digest);
+  const first = await open(), row = first.get('1-0'), used = first.used;
+  expect(first.get('recovery-upgrade')).toBeUndefined();
   for (let i=0; i<2; i++) {
     const recovered = await run(() => { throw Error('Unexpected send'); });
     expect(recovered.state).toBe('complete');

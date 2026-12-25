@@ -108,6 +108,10 @@ it('tails committed bytes, replays both models and never reads a held or duplica
       j.set('1-0', row);
       const text = await view.poll();
       expect(text).toContain(PAIR_PROFILE[role].effort);
+      const prior = { hash:digest('earlier'), event:'HTTP_504' };
+      const retried = { ...row[role], routineFor:prior.hash, attempts:[prior,...row[role].attempts] };
+      expect(describeReply(role, retried, raw, policy)).toContain('verified on retry');
+      expect(text).not.toContain('verified on retry');
       expect(text).toContain('B (2 photos, 1 exact turn)');
       expect(text).toContain('C (2 photos, 0 exact turns)');
       expect(text).toMatch(/First.*Second/s);

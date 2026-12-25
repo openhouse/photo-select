@@ -398,25 +398,68 @@ function heldAttempts(doc, j) {
 const recoveryRelease = 'c2caf3d5cb1d55272b62f6f13a38eae69f797e37117b89b6408621eb0bf65e56';
 const filenameFile = root => path.join(root, 'filename-upgrade.json');
 
-export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filenameAttempt) {
+// A runtime migration preserves the original grants and makes no new request.
+// The paid command binds any additional retry authority separately.
+const filenameRelease = '3afe0bf212e9171365f4560be4af47dfbb01be7f27da37bbff411d923d595130';
+const routineFile = root => path.join(root, 'routine-upgrade.json');
+
+export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filenameAttempt, routine) {
+  const file = routineFile(doc.plan.root);
+  const exists = fs.lstatSync(file, { throwIfNoEntry: false });
+  const installed = j.get('routine-upgrade');
+  if (!installed && !routine) {
+    check(!exists, 'Missing routine upgrade record.');
+    return filenameChain(doc, j, release(), proposal, stoppedTip, reviewCopy, filenameAttempt);
+  }
+  check(!exists || installed, 'Orphaned routine receipt.');
+  check(!!proposal === !!routine && reviewCopy === undefined && filenameAttempt === undefined &&
+    j.get('filename-upgrade'), 'Expected only the reviewed filename upgrade before routine recovery.');
+  const prior = filenameChain(doc, j, filenameRelease);
+  const revision = { ...prior, release: release(), predecessor: digest(prior),
+    stoppedTip: proposal ? stoppedTip : installed.stoppedTip, routineRecovery: true };
+  check(typeof revision.stoppedTip === 'string' && /^[a-f0-9]{64}$/.test(revision.stoppedTip) &&
+    (!installed || digest(installed) === digest(revision)), 'Changed routine upgrade.');
+  if (exists) check(digest(readSafe(file)) === digest(revision), 'Changed routine receipt.');
+  else check(proposal, 'Missing routine receipt.');
+  if (proposal) checkDrained(doc, j, proposal, revision, 'routine-upgrade', installed);
+  return revision;
+}
+
+function checkDrained(doc, j, proposal, revision, key, installed) {
+  const { plan, launch, workers, release, stoppedTip, working } = revision;
+  const status = j.get('status'), schedule = j.get('schedule');
+  const stops = ['paused', 'service', 'held'];
+  if (key === 'routine-upgrade') stops.push('reconcile', 'settlement-required');
+  checkDestination(doc, working);
+  check(digest(proposal) === digest({ plan, launch, workers, release }) &&
+    j.hash === (installed ? digest([stoppedTip, key, revision]) : stoppedTip) &&
+    status?.level === 1 && stops.includes(status.state) &&
+    schedule?.level === 1 && roles.every(r => schedule.active?.[r] === 0),
+    'Pause and drain before approving recovery.');
+  for (const [key, row] of j.rows)
+    if (/^\d+-\d+$/.test(key))
+      for (const role of roles)
+        for (const a of row[role]?.attempts ?? []) check(a.event, 'Drain all requests before recovery.');
+}
+
+function filenameChain(doc, j, version, proposal, stoppedTip, reviewCopy, filenameAttempt) {
   const file = filenameFile(doc.plan.root);
   const exists = fs.lstatSync(file, { throwIfNoEntry: false });
   const installed = j.get('filename-upgrade');
   if (!installed && filenameAttempt === undefined) {
     check(!exists, 'Missing filename upgrade record.');
-    return recoveryChain(doc, j, release(), proposal, stoppedTip, reviewCopy);
+    return recoveryChain(doc, j, version, proposal, stoppedTip, reviewCopy);
   }
   check(!exists || installed, 'Orphaned filename receipt.');
   check(reviewCopy === undefined && !!proposal === (filenameAttempt !== undefined),
     'Use only the approved filename recovery mode.');
   const prior = recoveryChain(doc, j, recoveryRelease);
   check(prior, 'Expected the original held-response recovery.');
-  const { plan, launch, workers, working } = prior;
   const revision = {
     ...prior,
     predecessor: digest(prior),
     stoppedTip: proposal ? stoppedTip : installed.stoppedTip,
-    release: release(),
+    release: version,
     filenameAttempt: proposal ? filenameAttempt : installed.filenameAttempt,
   };
   check([revision.stoppedTip, revision.filenameAttempt].every(x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x)) &&
@@ -424,19 +467,7 @@ export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filena
     'Changed filename upgrade or replacement attempt.');
   if (exists) check(digest(readSafe(file)) === digest(revision), 'Changed filename receipt.');
   else check(proposal, 'Missing filename receipt.');
-  if (proposal) {
-    const status = j.get('status'), schedule = j.get('schedule');
-    checkDestination(doc, working);
-    check(digest(proposal) === digest({ plan, launch, workers, release: revision.release }) &&
-      j.hash === (installed ? digest([stoppedTip, 'filename-upgrade', revision]) : stoppedTip) &&
-      status?.level === 1 && ['paused', 'service', 'held'].includes(status.state) &&
-      schedule?.level === 1 && roles.every(r => schedule.active?.[r] === 0),
-      'Pause and drain before approving filename recovery.');
-    for (const [key, row] of j.rows)
-      if (/^\d+-\d+$/.test(key))
-        for (const role of roles)
-          for (const a of row[role]?.attempts ?? []) check(a.event, 'Drain all requests before recovery.');
-  }
+  if (proposal) checkDrained(doc, j, proposal, revision, 'filename-upgrade', installed);
   return revision;
 }
 
@@ -477,11 +508,11 @@ function recoveryChain(doc, j, version, proposal, stoppedTip, reviewCopy) {
 }
 
 export function installRecoveryUpgrade(root, j, revision) {
-  const filename = Object.hasOwn(revision, 'filenameAttempt');
-  const key = filename ? 'filename-upgrade' : 'recovery-upgrade';
+  const key = revision.routineRecovery ? 'routine-upgrade' :
+    Object.hasOwn(revision, 'filenameAttempt') ? 'filename-upgrade' : 'recovery-upgrade';
   const installed = j.get(key);
   check(j.hash === (installed ? digest([revision.stoppedTip, key, revision]) : revision.stoppedTip) &&
     (!installed || digest(installed) === digest(revision)), 'Stale upgrade receipt.');
   if (!installed) j.set(key, revision);
-  put(filename ? filenameFile(root) : recoveryFile(root), revision);
+  put(path.join(root, key + '.json'), revision);
 }

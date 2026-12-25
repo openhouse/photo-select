@@ -466,3 +466,147 @@ it.each(['certificate','redirect','preflight'])('keeps %s errors out of service 
   expect(count('meta')).toBe(cause==='preflight'?0:1);
   expect(ctx.j.get('schedule').draining).toBe('reconcile');
 });
+
+function routine(ctx, limit = 1) {
+  ctx.routine = { limit, used: 0 };
+  return recover(ctx);
+}
+
+it('recovers a previously held, intact vote without another request or rewriting its evidence', async () => {
+  const { ctx, run, calls } = await fixture({photos:10});
+  ctx.intercept = (r, a) => {
+    if (r === 'meta') {
+      const message = a.choices[0].message, result = JSON.parse(message.content);
+      result.decisions.push(result.decisions[0]);
+      message.content = JSON.stringify(result);
+    }
+  };
+  expect(await run()).toBe('held');
+  const saved = ctx.j.get('1-0').meta.attempts;
+  routine(ctx,0);
+  expect(await run()).toBeUndefined();
+  expect(ctx.j.get('1-0').meta.receipt.recovery).toMatch(/identical repeat/);
+  expect(ctx.j.get('1-0').meta.attempts).toEqual(saved);
+  expect(await run()).toBeUndefined();
+  expect(calls).toHaveLength(2);
+});
+
+it('respects Retry-After on a final-group outage and retries only that reader, at most once', async () => {
+  const {ctx,run,count,calls} = await fixture({photos:10});
+  const waits = routine(ctx, 4);
+  ctx.intercept = r => r === 'meta' ? new Response('', {status:504,headers:{'retry-after':'65'}}) : null;
+  await run();
+  expect(count('meta')).toBe(2);
+  expect(waits[0]).toBeGreaterThanOrEqual(65000);
+  expect(calls.filter(c => c.role === 'meta')[1]).toEqual(calls.find(c => c.role === 'meta'));
+  expect(count('luna')).toBe(1);
+  expect(ctx.j.get('1-0').meta.attempts).toHaveLength(2);
+  expect(ctx.j.used.meta.micros).toBe(2*ctx.j.get('1-0').meta.reserve);
+  await run();
+  expect(count('meta')).toBe(2);
+});
+
+it('shares one extra attempt between competing invalid groups and never retries its parse failure', async () => {
+  const {ctx,run,count} = await fixture({photos:30,sharedWorkers:6,per:3});
+  routine(ctx);
+  const seen = new Set();
+  ctx.intercept = (r,a) => {
+    if (r !== 'meta') return;
+    const msg = a.choices[0].message;
+    const val = JSON.parse(msg.content), file = val.decisions.pop().filename;
+    msg.content = seen.has(file) ? '{' : JSON.stringify(val);
+    seen.add(file);
+  };
+  expect(await run()).toBe('held');
+  expect(count('meta')).toBe(4);
+  expect(count('luna')).toBe(3);
+  expect(ctx.routine.used).toBe(1);
+  expect(ctx.j.used.meta.requests).toBe(4);
+  await run();
+  expect(count('meta')).toBe(4);
+});
+
+it('restores a funded cooldown across restart and checks for a late original right before retry', async () => {
+  const {ctx, run, count} = await fixture({photos:10});
+  const waits = routine(ctx);
+  const stop = new AbortController();
+  ctx.signal = stop.signal;
+  ctx.intercept = r => r === 'meta' ? new Response('', {status:503,headers:{'Retry-After':'90'}}) : null;
+  ctx.progress = () => { if (ctx.j.get('1-0').meta.routineFor) stop.abort(); };
+  expect(await run()).toBe('paused');
+  expect(waits).toEqual([]);
+  const { retryStatus } = await import('../src/pair/routine.js');
+  ctx.j = await Journal.open(ctx.plan.root,ctx.id);
+  ctx.j.set('retry-policy',{limit:1});
+  ctx.routine = retryStatus(ctx.j);
+  expect(ctx.routine).toEqual({limit:1, used:1});
+  ctx.signal = ctx.progress = null;
+  const oldTimer = ctx.setTimer;
+  ctx.setTimer = (wake, delay) => oldTimer(() => {
+    const file = ctx.j.get('1-0').meta.routineFor;
+    fs.writeFileSync(path.join(ctx.dir, 'replies',file+'.json'), '{}');
+    wake();
+  },delay);
+  await expect(run()).rejects.toThrow(/late response/i);
+  expect(waits[0]).toBeGreaterThanOrEqual(90000);
+  expect(count('meta')).toBe(1);
+});
+
+it('leaves unknown failures, auth and exhausted caps on hold even with a retry grant', async () => {
+  const { missingAttempt } = await import('../src/pair/routine.js');
+  expect(missingAttempt({event:'uncertain'})).toBe(false);
+  expect(missingAttempt({event:'HTTP_401',retryAt:10})).toBe(false);
+  expect(missingAttempt({event:'HTTP_504',retryAt:null})).toBe(false);
+  expect(missingAttempt({event:'HTTP_504'})).toBe(true);
+  const {ctx, run, count} = await fixture({photos:10});
+  routine(ctx);
+  ctx.intercept = r => r === 'meta' ? new Response('',{status:502}) : null;
+  // Reopen a historical server hold under a tighter available balance.
+  ctx.routine.limit = 0;
+  await run();
+  ctx.routine.limit = 1;
+  ctx.plan.policy.caps.meta.requests = ctx.j.used.meta.requests;
+  expect(await run()).toBe('held');
+  ctx.plan.policy.caps.meta.requests++;
+  ctx.plan.policy.caps.total.micros = ctx.j.used.meta.micros + ctx.j.used.luna.micros;
+  expect(await run()).toBe('held');
+  expect(count('meta')).toBe(1);
+  expect(ctx.routine.used).toBe(0);
+});
+
+it('rejects contradictory JSON keys even when a permissive decoder would keep a complete final value', async () => {
+  const {ctx,run,count} = await fixture({photos:10});
+  routine(ctx,2);
+  ctx.intercept = (role, raw) => {
+    if (role === 'meta') {
+      const message = raw.choices[0].message;
+      message.content = message.content.replace('"decision":"keep"', '"decisi\\u006fn":"aside","decision":"keep"');
+    }
+  };
+  expect(await run()).toBe('held');
+  expect(ctx.j.get('1-0').meta.receipt).toBeUndefined();
+  expect(count('meta')).toBe(1);
+  expect(ctx.routine.used).toBe(0);
+});
+
+it.each([true,false])('recovers interrupted intents, local reply present = %s', async saved => {
+  const {ctx,run,count} = await fixture({photos:10});
+  const waits = routine(ctx);
+  const append = ctx.j.set.bind(ctx.j);
+  ctx.j.set = (k,v) => {
+    if (k === '1-0' && v.meta?.receipt) throw new Error('crash before receipt');
+    append(k,v);
+  };
+  await expect(run()).rejects.toThrow(/crash before receipt/);
+  ctx.j = await Journal.open(ctx.plan.root,ctx.id);
+  const {hash} = ctx.j.get('1-0').meta.attempts[0];
+  if (!saved) fs.unlinkSync(path.join(ctx.dir,'replies',hash+'.json'));
+  ctx.responseIds = new Set();
+  ctx.stop = undefined;
+  expect(await run()).toBeUndefined();
+  expect(count('meta')).toBe(saved ? 1 : 2);
+  expect(count('luna')).toBe(1);
+  expect(ctx.routine.used).toBe(saved ? 0 : 1);
+  expect(waits).toEqual(saved ? [] : [30000]);
+  expect(ctx.j.get('1-0').meta.receipt).toBeDefined();
+});

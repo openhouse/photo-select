@@ -48,7 +48,7 @@ export function describeReply(role, s, raw, policy, color = false, tags = new Ma
   const lines = [
     highlight((role === 'luna' ? 'Luna' : 'Meta') + ' ' + clean(profile.effort) + ' · ' + clean(profile.model), color) +
       ' · ' +
-      (s.adopted ? 'reused reading' : 'verified') +
+      (s.adopted ? 'reused reading' : s.routineFor && s.attempts.length === 2 ? 'verified on retry' : 'verified') +
       ' · fictional voices',
     additions
       ? 'Additional curators from people tags · ' + (credits.join(' · ') || 'none')

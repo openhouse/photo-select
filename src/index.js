@@ -210,6 +210,7 @@ Paired selection · same command to start or resume
   --selection union --workers N --schedule auto --budget-usd USD
   [--curators CSV] --context FILE [--verbose] [--preflight]
   [--people-file FILE | --no-people] [--workspace EXISTING] [--review FILE]
+  [--retry-limit N]  Additional retries across all levels within existing caps. Both attempts may be billed.
   See docs/specs/paired-command.md. Preflight does not start a job.`)
   .parse(process.argv);
 

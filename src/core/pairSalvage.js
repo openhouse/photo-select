@@ -55,8 +55,52 @@ function heldPanel(wire, raw) {
   }
 }
 
-export function salvage(wire, raw) {
+// Extra checks for new decisions only. Keep historical receipt replay
+// unchanged. A text answer cannot have a zero output count or a failed part.
+export function consistentCompletion(wire, raw) {
+  const luna = wire?.role === 'luna';
+  const parts = luna ? raw?.output : raw?.choices;
+  const count = luna ? raw?.usage?.output_tokens : raw?.usage?.completion_tokens;
+  const complete = x => x && !x.refusal && (x.status === undefined || x.status === 'completed');
+  return Number.isSafeInteger(count) && count > 0 && complete(raw) &&
+    !raw.incomplete_details && Array.isArray(parts) && parts.every(complete);
+}
+
+// Plain JSON.parse can silently make an ambiguous reply look valid. Run
+// this only on a new successful strict read, leaving old receipts replayable.
+export function unambiguousPanel(wire, raw) {
+  if (!consistentCompletion(wire, raw)) return false;
+  try {
+    const { msg } = readEnvelope(wire, raw);
+    parse(msg.content.find(b => b.type === 'text').text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Parse repair is separate. A paid ballot retry needs a safe, completed,
+// metered panel with a defect in the votes for these exact files. Unknown
+// names (including all three spelling repairs) stay out of this path.
+export function retryableBallot(wire, raw) {
+  if (!consistentCompletion(wire, raw)) return false;
   const held = heldPanel(wire, raw);
+  if (!held || salvagePanel(wire, held)) return false;
+  const { value } = held;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const key = Object.hasOwn(value, alias) ? alias : 'decisions';
+  if (Object.keys(value).some(k => k !== 'minutes' && k !== key)) return false;
+  if (!Object.hasOwn(value, key)) return Array.isArray(value.minutes);
+  return Array.isArray(value[key]) && value[key].every(row =>
+    wire.files.includes(row?.filename) &&
+    Object.keys(row).every(k => ['filename', 'decision', 'reason'].includes(k)));
+}
+
+export function salvage(wire, raw) {
+  return salvagePanel(wire, heldPanel(wire, raw));
+}
+
+function salvagePanel(wire, held) {
   if (!held) return null;
   try {
     const { files, roster } = wire;

@@ -6,6 +6,9 @@ import { CacheWindow, roles, reserve } from '../core/pairedPlan.js';
 import { transientFailure } from '../core/pairRecovery.js';
 import { recoveredReply, readReceipt } from '../core/pairReceipt.js';
 import { checkDispatch } from '../core/pairWire.js';
+import { consistentCompletion, unambiguousPanel } from '../core/pairSalvage.js';
+import { checkPredecessor } from './routine.js';
+import { localBallot } from './localBallot.js';
 import { put, readSafe } from './journal.js';
 import { readWire, sendWire, PAIR_PROFILE } from './wire.js';
 import { verifyEdition } from './inputs.js';
@@ -84,6 +87,7 @@ export function claim(ctx, key, group) {
     row[r] = { left: slots[r].requests, reserve: prices[r], attempts: s?.attempts ?? [] };
     if (s) {
       check(s.reserve === prices[r], 'Prior charge reservation changed.');
+      if (s.routineFor) row[r].routineFor = s.routineFor;
       row[r].replacementFor = last(s).hash;
       if (s.wire) row[r].wire = s.wire;
     }
@@ -103,10 +107,20 @@ function record(ctx, key, r, raw) {
   } catch (e) {
     problem = e.code === 'PARSE' ? 'parse' : 'invalid';
     meter = e.meter;
-    if (problem === 'invalid' && ctx.recoveryAttempts?.has(s.replacementFor)) {
+    if (problem === 'invalid' && ctx.routine && !s.adopted) {
+      answer = localBallot(ctx, s.wire, raw);
+      if (answer) meter = answer;
+    } else if (problem === 'invalid' && ctx.recoveryAttempts?.has(s.replacementFor)) {
       answer = recoveredReply(s.wire, raw);
       if (answer) meter = answer;
     }
+  }
+  if (ctx.routine && !s.adopted && (
+    (answer && !answer.warning && !unambiguousPanel(s.wire, raw)) ||
+    (problem === 'parse' && !consistentCompletion(s.wire, raw))
+  )) {
+    answer = null;
+    problem = 'invalid';
   }
   const responseId = raw?.id ? digest([r, raw.id]) : null;
   const duplicate = responseId && ctx.responseIds.has(responseId);
@@ -139,6 +153,7 @@ function record(ctx, key, r, raw) {
       x.decisions = answer.decisions;
       x.receipt = { hash: a.hash, rawHash: a.rawHash, requestHash: x.wire.requestHash };
       if (answer.warning) x.receipt.recovery = answer.warning;
+      if (answer.restoredFilename) x.receipt.restored = true;
     } else if (retry) x.repair = true;
     else {
       x.held = problem;
@@ -166,12 +181,13 @@ export async function adopt(ctx, key, g, wire) {
   record(ctx, key, 'luna', raw);
 }
 
-function fail(ctx, key, r, why, transport) {
+function fail(ctx, key, r, why, transport, retryAt) {
   update(ctx, key, r, (x) => {
     x.left = 0;
     x.held = why;
     last(x).event = why;
     if (transport) last(x).transport = transport;
+    if (retryAt !== undefined) last(x).retryAt = retryAt;
   });
 }
 
@@ -190,6 +206,9 @@ export function reconcile(ctx, key) {
         check(!raw?.id || digest([r, raw.id]) === a.responseId, 'Changed response identity.');
         if (s.receipt?.hash === a.hash) {
           const result = readReceipt(s.wire, raw, s.receipt);
+          if (s.receipt.restored)
+            check(localBallot(ctx, s.wire, raw)?.restoredFilename === result.restoredFilename,
+              'Filename recovery now conflicts with the inventory.');
           check(
             digest(result.decisions) === digest(s.decisions) && result.costMicros === a.micros,
             'Saved votes changed.'
@@ -199,7 +218,8 @@ export function reconcile(ctx, key) {
         check(false, 'Late response for an earlier attempt. Reconcile before sending again.');
       } else if (!a.event) {
         if (fs.existsSync(file)) record(ctx, key, r, readSafe(file));
-        else if (!s.adopted) fail(ctx, key, r, 'uncertain');
+        else if (!s.adopted) fail(ctx, key, r, 'uncertain', null,
+          ctx.routine ? (ctx.now ?? Date.now)() + 30000 : undefined);
       }
     }
   }
@@ -308,6 +328,7 @@ export async function dispatch(ctx, key, r, wire) {
       verifyText(ctx.plan);
       if (ctx.stop || ctx.signal?.aborted || ctx.pauses?.[r]) return;
       checkDispatch(wire, Date.now());
+      checkPredecessor(ctx, s);
       const hash = digest([ctx.id, key, r, wire.requestHash, s.attempts.length]);
       const file = fileFor(ctx, hash);
       check(
@@ -328,12 +349,14 @@ export async function dispatch(ctx, key, r, wire) {
           fetcher: ctx.pauses ? (url, init) => checkedFetch(ctx.fetcher, url, init, mark) : ctx.fetcher,
         });
       } catch (e) {
-        if (ctx.onService && transientFailure(e, stage)) ctx.onService(r, e.retryAfter);
+        let retryAt = null;
+        if (ctx.onService && transientFailure(e, stage)) retryAt = ctx.onService(r, e.retryAfter) ?? null;
         else if (ctx.pauses && (e.throttle || e.status === 408 || e.status >= 500 || !e.status)) {
           if (ctx.onService) ctx.stop = 'reconcile';
           else pauseReader(ctx, r, 'service');
         } else if (ctx.onService || [400, 401, 402, 403, 404, 413, 429].includes(e.status)) ctx.stop = 'service';
-        fail(ctx, key, r, e.status ? 'HTTP_' + e.status : 'uncertain', mark && !e.status ? stage : null);
+        fail(ctx, key, r, e.status ? 'HTTP_' + e.status : 'uncertain', mark && !e.status ? stage : null,
+          ctx.routine ? retryAt : undefined);
         return;
       }
       put(file, raw);
