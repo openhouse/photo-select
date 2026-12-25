@@ -610,3 +610,126 @@ it.each([true,false])('recovers interrupted intents, local reply present = %s', 
   expect(waits).toEqual(saved ? [] : [30000]);
   expect(ctx.j.get('1-0').meta.receipt).toBeDefined();
 });
+
+// Wait for independent work before advancing the clock. A provider-wide pause
+// must wake even if it prevented the next independent dispatch.
+function idleClock(ctx, role, independentSent) {
+  routine(ctx);
+  const timer = ctx.setTimer;
+  ctx.setTimer = (wake, delay) => {
+    if (ctx.pauses[role] || independentSent()) return timer(wake, delay);
+  };
+}
+
+it.each(['luna', 'meta'])('keeps a healthy %s reader moving past a single transport fault', async role => {
+  const { ctx, run, calls, count, joined } = await fixture({ long: true, sharedWorkers: 1, photos: 70 });
+  idleClock(ctx, role, () => count(role) >= 7);
+  const times = [], gate = ctx.lanes[role].gate;
+  ctx.intercept = (r, body) => {
+    if (r === 'luna' && count(r) > 1) body.usage.input_tokens_details.cached_tokens = 5000;
+    if (r !== role) return;
+    times.push(ctx.now());
+    if (count(r) === 5) return new Response('', { status: 504 });
+  };
+  const state = await run();
+  const files = calls.filter(c => c.role === role).map(c => c.files);
+  expect(times[5]).toBe(times[4]);
+  expect(new Set(files.slice(0, 7).flat()).size).toBe(70);
+  expect(files[7]).toEqual(files[4]);
+  expect(times[7] - times[4]).toBeGreaterThanOrEqual(30000);
+  expect(ctx.lanes[role].gate).toBe(gate);
+  expect(gate.active).toBe(0);
+  expect(gate.closed).toBe(false);
+  expect(state).toBeUndefined();
+  expect(joined.size).toBe(7);
+  expect(ctx.routine.used).toBe(1);
+  expect(ctx.j.used[role].requests).toBe(8);
+  expect(count(role === 'luna' ? 'meta' : 'luna')).toBe(7);
+});
+
+it('restores only the isolated deadline across restart and preserves the retry counter', async () => {
+  const { ctx, run, count, calls } = await fixture({ sharedWorkers: 1, photos: 50 });
+  idleClock(ctx, 'meta', () => count('meta') >= 5);
+  const stop = new AbortController(), times = [];
+  ctx.signal = stop.signal;
+  ctx.j.set('retry-policy', { limit: 1 });
+  ctx.intercept = role => {
+    if (role !== 'meta') return;
+    times.push(ctx.now());
+    if (count(role) === 3) return new Response('', { status: 504 });
+  };
+  ctx.progress = () => { if (ctx.routine.used) stop.abort(); };
+  expect(await run()).toBe('paused');
+  expect(count('meta')).toBe(3);
+  ctx.signal = ctx.progress = null;
+  ctx.lanes = { luna: new Lane('luna', 1), meta: new Lane('meta', 1) };
+  ctx.j = await Journal.open(ctx.plan.root, ctx.id);
+  const { retryStatus } = await import('../src/pair/routine.js');
+  ctx.routine = retryStatus(ctx.j);
+  expect(await run()).toBeUndefined();
+  const sent = calls.filter(c => c.role === 'meta');
+  expect(times[3]).toBe(times[2]);
+  expect(times[5] - times[2]).toBeGreaterThanOrEqual(30000);
+  expect(sent[5]).toEqual(sent[2]);
+  expect(count('luna')).toBe(5);
+  expect(ctx.routine).toEqual({ limit: 1, used: 1 });
+  expect(await run()).toBeUndefined();
+  expect(calls).toHaveLength(11);
+});
+
+it('escalates a second transport failure to a provider pause and respects its longer deadline', async () => {
+  const { ctx, run, count, joined } = await fixture({ photos: 60, sharedWorkers: 1 });
+  idleClock(ctx, 'meta', () => count('meta') >= 6);
+  ctx.routine.limit = 2;
+  const times = [];
+  ctx.intercept = role => {
+    if (role !== 'meta') return;
+    times.push(ctx.now());
+    if (count(role) === 3) return new Response('', { status: 504 });
+    if (count(role) === 4)
+      return Response.json({ error: { code: 'rate_limit_exceeded' } },
+        { status: 429, headers: { 'retry-after': '75' } });
+  };
+  expect(await run()).toBeUndefined();
+  expect(times[3]).toBe(times[2]);
+  expect(times[4] - times[3]).toBeGreaterThanOrEqual(75000);
+  expect(count('luna')).toBe(6);
+  expect(count('meta')).toBe(8);
+  expect(joined.size).toBe(6);
+});
+
+it('keeps an isolated successor funded but unsent after a real Luna cache miss', async () => {
+  const { ctx, run, count } = await fixture({ long: true, sharedWorkers: 1, photos: 70 });
+  idleClock(ctx, 'luna', () => count('luna') >= 7);
+  ctx.intercept = (role, body) => {
+    if (role !== 'luna') return;
+    const n = count(role);
+    if (n > 1 && n < 5) body.usage.input_tokens_details.cached_tokens = 5000;
+    if (n === 5) return new Response('', { status: 504 });
+  };
+  expect(await run()).toBe('cache');
+  expect(count('luna')).toBe(6);
+  expect(count('meta')).toBe(7);
+  expect(ctx.lanes.luna.gate.closed).toBe(true);
+  const pending = [...ctx.j.rows.values()].find(row => row.luna?.routineFor).luna;
+  expect(pending.left).toBe(1);
+  expect(pending.attempts).toHaveLength(1);
+});
+
+it('preserves a long provider stop across a manual restart without funding a successor', async () => {
+  const {ctx,run,count} = await fixture({photos:30});
+  const waits = routine(ctx);
+  ctx.intercept = r => r === 'meta' && count(r) === 1
+    ? new Response('', { status:503, headers:{'Retry-After':'7200'} }) : null;
+  expect(await run()).toBe('service');
+  ctx.j = await Journal.open(ctx.plan.root,ctx.id);
+  expect(await run()).toBe('service');
+  expect(waits).toEqual([]);
+  expect(count('meta')).toBe(1);
+  expect(ctx.routine.used).toBe(0);
+  const start=ctx.now();
+  ctx.now=()=>start + 7200001;
+  expect(await run()).toBe('held');
+  expect(count('meta')).toBe(3);
+  expect(ctx.routine.used).toBe(0);
+});
