@@ -2,6 +2,7 @@
 import { parseArgs } from 'node:util';
 import { check, digest } from './anthropic.js';
 import { CURATORS } from './knowledgeLive.js';
+import { MAX_PAIR_WORKERS } from './pairPolicy.js';
 import { PAIR_PROFILE } from './pairWire.js';
 
 const required = [
@@ -77,7 +78,10 @@ export function parseShortcut(argv) {
   );
   for (const key of required) check(v[key], 'Paired selection requires --' + key + '.');
   check(!v.provider || v.provider === 'openai-batch', 'Omit --provider or use openai-batch for Luna Flex.');
-  check(/^[1-9]\d*$/.test(v.workers) && Number(v.workers) <= 64, 'Use --workers from 1 to 64.');
+  check(
+    /^[1-9]\d*$/.test(v.workers) && Number(v.workers) <= MAX_PAIR_WORKERS,
+    `Use --workers from 1 to ${MAX_PAIR_WORKERS}.`
+  );
   const schedule = v.schedule ?? 'auto';
   check(['auto', 'lend', 'fixed'].includes(schedule), 'Use --schedule auto, lend or fixed.');
   check(!(v['people-file'] && v['no-people']), 'Cannot combine --people-file and --no-people.');

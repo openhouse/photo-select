@@ -30,16 +30,20 @@ export function describeReply(role, s, raw, policy, color = false, tags = new Ma
       digest([role, raw.id]) === a.responseId,
     'Changed reply.',
   );
-  const { minutes, decisions, costMicros, dialogueReview } = readWire(wire, raw);
+  const { minutes, decisions, costMicros, dialogueReview, speakerMatches = [] } = readWire(wire, raw);
   check(costMicros === a.micros && digest(decisions) === digest(s.decisions), 'Changed votes.');
   const profile = policy.profile[role],
     base = policy.curators;
   const additions = base.every((n, i) => wire.roster[i] === n) ? wire.roster.slice(base.length) : null;
-  const credits = (additions ?? []).map((n) => {
+  const matches = new Set(speakerMatches.map(({ turn, index }) =>
+    clean(minutes[turn].speaker) + ' → ' + clean(wire.roster[index])));
+  const credits = (additions ?? []).map((n, i) => {
     const turns = minutes.filter((m) => m.speaker === n).length;
+    const resolved = speakerMatches.filter(({ index }) => index === base.length + i).length;
+    const extra = resolved ? ', ' + resolved + ' resolved ' + (resolved === 1 ? 'turn' : 'turns') : '';
     const matched = wire.files.filter((f) => tags.get(f)?.includes(n)).length;
     const photos = policy.renderer?.identity === 'passthrough' && matched >= 2 ? matched + ' photos, ' : '';
-    return clean(n) + ' (' + photos + turns + ' exact ' + (turns === 1 ? 'turn' : 'turns') + ')';
+    return clean(n) + ' (' + photos + turns + ' exact ' + (turns === 1 ? 'turn' : 'turns') + extra + ')';
   });
   const lines = [
     highlight((role === 'luna' ? 'Luna' : 'Meta') + ' ' + clean(profile.effort) + ' · ' + clean(profile.model), color) +
@@ -50,6 +54,7 @@ export function describeReply(role, s, raw, policy, color = false, tags = new Ma
       ? 'Additional curators from people tags · ' + (credits.join(' · ') || 'none')
       : 'Recorded roster · ' + list(wire.roster) + ' · additions uncertain',
     ...(dialogueReview ? ['Historical speaker labels differ from the roster.'] : []),
+    ...(matches.size ? ['Resolved speaker labels · ' + [...matches].join(' · ')] : []),
     '— Discussion —',
     ...minutes.map((m) => '  • ' + highlight(clean(m.speaker), color) + ': ' + clean(m.text)),
   ];
@@ -97,11 +102,31 @@ function duration(sec) {
   return Math.floor(m / 60) + 'h ' + (m % 60) + 'm';
 }
 
+export function readerPhase(q, role) {
+  const phase = q?.recovery?.[role]?.phase;
+  return phase === 'cooldown' && q.active?.[role] > 0 ? 'draining' : phase;
+}
+
 export function progress({ rows, status, schedule: q, policy, imageHolds, full }, now) {
   const { level, photos, state } = status;
   const rates = q?.rates ?? {}, seen = new Set();
-  const live =
-    full && state === 'started' && q?.level === level && now - q.time >= 0 && now - q.time < 300000 && !Object.keys(q.pauses).length;
+  const started = state === 'started' && q?.level === level;
+  const current = started && !q.draining && now >= q.time && now - q.time < 300000;
+  const live = full && current && !Object.keys(q.pauses).length;
+  const recovery = [];
+  if (started && q.draining) recovery.push('Stopping · ' + clean(String(q.draining)) + ' · draining active work');
+  if (q?.level === level && q.recovery) for (const r of roles) {
+    const step = q.recovery[r];
+    const name = r === 'luna' ? 'Luna' : 'Meta';
+    if (step?.phase === 'stopped') recovery.push(name + ' recovery stopped');
+    else if (current && readerPhase(q, r) === 'draining')
+      recovery.push(name + ' draining ' + q.active[r] + ' active ' + (q.active[r] === 1 ? 'group' : 'groups'));
+    else if (current && step?.phase === 'probe') recovery.push(name + ' checking service');
+    else if (current && step?.phase === 'cooldown' && Number.isSafeInteger(step.until)) {
+      const seconds = Math.ceil((step.until - now) / 1000);
+      recovery.push(name + (seconds > 0 ? ' cooling down · check in ' + seconds + 's' : ' cooldown elapsed · awaiting update'));
+    }
+  }
   let filed = 0, holds = 0, known = 0, spent = 0, future = 0;
   let seconds = 0, timed = live, priced = live, unknown = false;
   const stats = { luna: { n: 0, cost: 0 }, meta: { n: 0, cost: 0 } };
@@ -160,6 +185,7 @@ export function progress({ rows, status, schedule: q, policy, imageHolds, full }
   return [
     'Level ' + level + ' · ' + count(filed) + ' / ' + count(photos) + ' photos paired · ' + pct + '% · ' + clean(state) + snapshot,
     ...(q?.level === level && Object.keys(q.pauses).length ? ['Paused readers · ' + roles.filter((r) => q.pauses[r]).join(', ')] : []),
+    ...(recovery.length ? [recovery.join('  /  ')] : []),
     'Queue ETA · ' + eta + ' · review excluded · ' + review,
     'Level base cost · ' + measured + ' · forecast ' + projection + ' · run ' + usd(known) + ' metered / ' + cap + ' cap',
   ].join('\n');

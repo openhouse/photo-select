@@ -25,6 +25,7 @@ photo-select pair plan --dir DIR --workspace NEW --basis fresh|adopt-luna
   [--luna-workers N] [--meta-workers N] [--luna-budget-usd USD] [--meta-budget-usd USD]
   [--luna-request-limit N] [--meta-request-limit N]
 photo-select pair status --workspace DIR
+photo-select pair upgrade --workspace DIR --approve PLAN_DIGEST --release RELEASE_DIGEST --workers N [--service-recovery | --transport-recovery --stopped-tip HASH] [--dry-run]
 photo-select pair run|resume --workspace DIR --approve DIGEST --accept-private-inputs
   --accept-retention --allow-cold --allow-repair --confirm-editorial-review
   [--replace ATTEMPT (resume only)]
@@ -73,6 +74,7 @@ function options(cmd, args) {
       ],
       ['no-people', 'no-recurse'],
     ],
+    upgrade: [['workspace','approve','workers','release','stopped-tip'],['service-recovery','transport-recovery','dry-run']],
     status: [['workspace'], []],
     run: [['workspace', 'approve', 'skip-editorial-review'], consent],
     resume: [['workspace', 'approve', 'replace', 'skip-editorial-review'], consent],
@@ -88,6 +90,10 @@ function options(cmd, args) {
     'Duplicate or empty option.'
   );
   check(cmd === 'audit' ? values.dir : values.workspace, 'Specify the directory or workspace.');
+  if (cmd === 'upgrade') check(values.approve && values.release && values.workers,
+    'Specify the original plan, reviewed release and worker count.');
+  if (cmd === 'upgrade') check(!!values['transport-recovery'] === !!values['stopped-tip'] &&
+    !(values['transport-recovery'] && values['service-recovery']), 'Specify exactly one recovery and its stopped tip.');
   return values;
 }
 
@@ -145,6 +151,8 @@ export async function cli(args) {
     console.log(JSON.stringify(result, null, 2));
     if (
       ![
+        'upgraded',
+        'upgrade-preview',
         'planned',
         'verified',
         'verified-with-holds',

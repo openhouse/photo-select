@@ -5,6 +5,7 @@ import os from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
 import path from 'node:path';
 import { check, digest } from '../core/anthropic.js';
+import { release, workerPolicy, serviceUpgrade } from './speakerUpgrade.js';
 import { compareShortcut } from '../core/pairShortcut.js';
 import { exclusive, Journal, put, readSafe } from './journal.js';
 import { loadPlan, verifyText } from './plan.js';
@@ -76,6 +77,10 @@ async function inspect(doc, recheck = true) {
     return await exclusive(root, async () => {
       await verifyEdition(inv);
       const j = await Journal.open(root, doc.digest);
+      const service = serviceUpgrade(root, j);
+      const upgrade = service || j.get('speaker-upgrade');
+      if (upgrade) check(digest(upgrade) === digest(readSafe(path.join(root, service?.stoppedTip ? 'transport-upgrade.json' : service ? 'service-upgrade.json' : 'speaker-upgrade.json'))) &&
+        upgrade.workers===doc.plan.policy.sharedWorkers, 'Changed upgrade receipt.');
       const owner = j.get('owner'),
         launch = j.get('launch'),
         accepted = j.get('acceptance');
@@ -149,6 +154,10 @@ export async function resolveProject(o, prepare, base) {
       put(pointer(home), { workspace: root, digest: plan.digest });
     }
     const doc = loadPlan(root);
+    const service = path.join(root, 'service-upgrade.json');
+    const transport = path.join(root, 'transport-upgrade.json');
+    const revision = exists(transport) ? transport : exists(service) ? service : path.join(root, 'speaker-upgrade.json');
+    if (exists(revision)) doc.plan.policy = workerPolicy(doc.plan.policy, readSafe(revision), doc.digest, release());
     compareShortcut(o, doc);
     verifyText(doc.plan);
     readSafe(doc.plan.policyPath);

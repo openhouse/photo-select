@@ -14,14 +14,14 @@ let base;
 afterEach(() => {
   if (base) fs.rmSync(base, { recursive: true, force: true });
 });
-async function fixture({ long = false, budget = 4, sharedWorkers = 2, per = 1 } = {}) {
+async function fixture({ long = false, budget = 4, sharedWorkers = 2, per = 1, photos = 34 } = {}) {
   base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pair-queues-')));
   const dir = folder(base, 'input'),
     workspace = path.join(base, 'work');
   const img = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'blue' } })
     .jpeg()
     .toBuffer();
-  for (let i = 0; i < 34; i++) fs.writeFileSync(path.join(dir, i + '.jpg'), img);
+  for (let i = 0; i < photos; i++) fs.writeFileSync(path.join(dir, i + '.jpg'), img);
   const context = path.join(base, 'brief.md');
   const text = long ? 'A quiet meeting. '.repeat(300) : '';
   fs.writeFileSync(context, text);
@@ -299,4 +299,170 @@ it('backs off under host pressure then lends idle slots under the same shared ce
   expect(peak).toBeGreaterThan(2);
   expect(peak).toBeLessThanOrEqual(4);
   expect(joined.size).toBe(4);
+});
+
+// Run the same journal, transport and verification with a virtual cooldown clock.
+function recover(ctx) {
+  const waits = [];
+  let now = Date.now();
+  ctx.now = () => now;
+  ctx.recoverService = true;
+  ctx.setTimer = (wake, delay) => setTimeout(() => {
+    waits.push(delay);
+    now += delay;
+    wake();
+  }, 5);
+  return waits;
+}
+
+it('wakes both drained readers on untouched groups, retaining both ambiguous charges and rechecking cache', async () => {
+  const { ctx, run, calls, count, joined } = await fixture({long:true});
+  const waits = recover(ctx);
+  ctx.intercept = (role, answer) => {
+    if (count(role) === 1) throw new TypeError('fetch failed');
+    if (role === 'luna') {
+      const usage = answer.usage.input_tokens_details;
+      if (count(role) === 2) usage.cache_write_tokens = 5000;
+      else usage.cached_tokens = 5000;
+    }
+  };
+  expect(await run()).toBe('held');
+  expect(waits.length).toBeGreaterThan(0);
+  for (const r of ['luna','meta']) {
+    expect(count(r)).toBe(4);
+    expect(new Set(calls.filter(c => c.role === r).flatMap(c => c.files)).size).toBe(34);
+    const rows = [...ctx.j.rows].filter(([k]) => /^1-/.test(k)).map(([,v]) => v[r]);
+    const held = rows.filter(s => s.held);
+    expect(held).toHaveLength(1);
+    expect(held[0].held).toBe('uncertain');
+    expect(ctx.j.used[r].micros).toBe(held[0].reserve + rows.reduce((n,s) => n + (s.attempts[0].micros ?? 0), 0));
+    if (r === 'luna') expect(rows.filter(s=>s.receipt).map(s=>s.attempts[0].phase).sort()).toEqual(['probe','reader','seed']);
+  }
+  expect(joined.size).toBeGreaterThanOrEqual(2);
+});
+
+it('observes Retry-After, preserves popped but unsent reservations and lets the healthy reader finish', async () => {
+  const { ctx, run, count, calls } = await fixture({ per: 3, sharedWorkers: 6 });
+  const waits = recover(ctx);
+  ctx.intercept = role => role === 'meta' && count(role) === 1
+    ? Response.json({error:{code:'rate_limit_exceeded'}},{status:429, headers:{'Retry-After':'75'}}) : null;
+  expect(await run()).toBe('held');
+  expect(waits[0]).toBeGreaterThanOrEqual(75000);
+  for (const role of ['luna','meta']) {
+    expect(count(role)).toBe(4);
+    expect(new Set(calls.filter(c => c.role === role).flatMap(c => c.files)).size).toBe(34);
+  }
+});
+
+it('stops repeated failures after three spaced checks and never replays an ambiguous request', async () => {
+  const { ctx, run, count } = await fixture();
+  const waits = recover(ctx);
+  ctx.intercept = r => r === 'meta' ? new Response('', {status:503}) : null;
+  expect(await run()).toBe('service');
+  expect(waits).toEqual([30000,60000,120000]);
+  expect(count('meta')).toBe(4);
+  expect(count('luna')).toBe(4);
+  expect(ctx.j.get('schedule').recovery.meta.phase).toBe('stopped');
+});
+
+it('cancels the cooldown promptly on Control-C and dispatches nothing more', async () => {
+  const { ctx, run, count } = await fixture();
+  recover(ctx);
+  const controller = new AbortController();
+  ctx.signal = controller.signal;
+  ctx.setTimer = () => setTimeout(()=>controller.abort(), 5);
+  ctx.intercept = () => new Response('',{status:503});
+  expect(await run()).toBe('paused');
+  expect(count('luna')).toBe(1);
+  expect(count('meta')).toBe(1);
+});
+
+it('keeps real cache misses closed even when service recovery is enabled', async () => {
+  const { ctx, run, count } = await fixture({long:true});
+  const waits = recover(ctx);
+  expect(await run()).toBe('cache');
+  expect(count('luna')).toBe(2);
+  expect(waits).toEqual([]);
+});
+
+it('gives a pending cache check the next free preparation slot without raising the four-slot cap', async () => {
+  const { localPreparations } = await import('../src/pair/groupCheck.js');
+  const starts = [], releases = [];
+  const local = localPreparations(async (_,g) => {
+    starts.push(g);
+    await new Promise(resolve => releases.push(resolve));
+  });
+  const jobs = Array.from({length:6},(_,i) => local({},i,i,i === 5));
+  expect(starts).toEqual([0,1,2,3]);
+  releases.shift()();
+  await jobs[0];
+  expect(starts).toEqual([0,1,2,3,5]);
+  releases.splice(0).forEach(done => done());
+  await jobs[1];
+  releases.shift()();
+  await Promise.all(jobs);
+});
+
+it('does not reset the failure limit on a seed when each cache probe fails', async () => {
+  const { ctx, run, count } = await fixture({long:true, photos:94});
+  const waits = recover(ctx);
+  ctx.intercept = (role, answer) => {
+    if (role !== 'luna') return;
+    if (count(role) % 2 === 0) return new Response('', {status:503});
+    answer.usage.input_tokens_details.cache_write_tokens = 5000;
+  };
+  expect(await run()).toBe('service');
+  expect(count('luna')).toBe(8);
+  expect(waits).toEqual([30000,60000,120000]);
+});
+
+it.each([422, 429, 401])('never auto-recovers unclassified HTTP %s or account errors', async status => {
+  const { ctx, run, count } = await fixture();
+  const waits = recover(ctx);
+  ctx.intercept = r => r === 'meta' ? new Response('', {status}) : null;
+  expect(await run()).toBe('service');
+  expect(count('meta')).toBe(1);
+  expect(waits).toEqual([]);
+});
+
+it('distinguishes a connect timeout from a certificate failure and an excessive service delay', async () => {
+  const { transientFailure, cooldown } = await import('../src/core/pairRecovery.js');
+  const failure = code => new TypeError('fetch failed', { cause: { code } });
+  expect(transientFailure(failure('CERT_HAS_EXPIRED'))).toBe(false);
+  expect(transientFailure(failure('UND_ERR_CONNECT_TIMEOUT'))).toBe(true);
+  expect(cooldown(null,1000,'3601').phase).toBe('stopped');
+});
+
+it.each(['request','body','envelope'])('isolates an unreadable provider %s after dispatch without replay', async stage => {
+  const {ctx,run,count,joined,calls} = await fixture();
+  const waits = recover(ctx);
+  ctx.intercept = role => {
+    if (role !== 'meta' || count('meta') !== 1) return;
+    if (stage === 'request') throw new TypeError('fetch failed', {cause:new Error('socket ended')});
+    if (stage === 'body') return {status:200,ok:true,text:async()=>{throw new TypeError('terminated')}};
+    return new Response('<private unreadable bytes>');
+  };
+  expect(await run()).toBe('held');
+  expect(waits.length).toBeGreaterThan(0);
+  expect(count('meta')).toBe(4);
+  expect(joined.size).toBe(3);
+  expect(new Set(calls.filter(c=>c.role==='meta').flatMap(c=>c.files)).size).toBe(34);
+  const held=[...ctx.j.rows.values()].find(x=>x.meta?.held).meta;
+  expect(held.held).toBe('uncertain');
+  expect(held.attempts).toHaveLength(1);
+  expect(held.attempts[0].transport).toBe(stage);
+  expect(fs.readFileSync(ctx.j.file,'utf8')).not.toContain('private unreadable bytes');
+});
+it.each(['certificate','redirect','preflight'])('keeps %s errors out of service recovery',async cause=>{
+  const {ctx,run,count}=await fixture();
+  const waits=recover(ctx);
+  if(cause==='preflight')ctx.keys.meta='';
+  else ctx.intercept=r=>{
+    if(r==='meta')throw new TypeError('fetch failed',{cause: cause==='certificate'?
+      Object.assign(Error('expired'),{code:'CERT_HAS_EXPIRED'}):Error('unexpected redirect')});
+  };
+  expect(await run()).toBe('reconcile');
+  expect(waits).toEqual([]);
+  expect(count('meta')).toBe(cause==='preflight'?0:1);
+  expect(ctx.j.get('schedule').draining).toBe('reconcile');
 });

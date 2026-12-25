@@ -3,7 +3,8 @@ import os from 'node:os';
 import { check } from '../core/anthropic.js';
 import { roles } from '../core/pairedPlan.js';
 import { allocation, adapt } from '../core/pairAllocation.js';
-import { adopt, claim, dispatch, reconcile } from './dispatch.js';
+import { cooldown } from '../core/pairRecovery.js';
+import { Lane, adopt, claim, dispatch, reconcile } from './dispatch.js';
 import { fits } from '../core/pairPolicy.js';
 import { localPreparations } from './groupCheck.js';
 import { buildGroup } from './plan.js';
@@ -40,6 +41,22 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
   let eligible = 0,
     held = false;
   ctx.pauses = {};
+  const recovery = {}, ramp = {};
+  let changed = false;
+  if (ctx.recoverService) ctx.onService = (r, retryAfter) => {
+    if (ctx.pauses[r] && ctx.pauses[r] !== 'service') return;
+    ctx.pauses[r] = 'service';
+    recovery[r] = cooldown(recovery[r], now(), retryAfter);
+    changed = true;
+  };
+  // There may be no request left to wake the scheduler. Drain this lane
+  // before replacing its cache window, even when the deadline passed.
+  function nextCheck() {
+    if (ctx.stop || ctx.signal?.aborted) return Infinity;
+    return Math.min(...roles.map(r =>
+      recovery[r]?.phase === 'cooldown' && ctx.pauses[r] === 'service' && !active[r] && backlog[r]
+        ? recovery[r].until : Infinity));
+  }
   function file(i) {
     if (!joined.has(i) && join(ctx, key(i), groups[i], i)) joined.add(i);
   }
@@ -96,7 +113,7 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
 
   let cold = false;
   const preparing = new Map(), recent = new Map(), local = localPreparations();
-  function prepare(i) {
+  function prepare(i, urgent) {
     if (recent.has(i)) {
       const pair = recent.get(i);
       recent.delete(i);
@@ -106,7 +123,7 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       const g = groups[i];
       preparing.set(
         i,
-        (ctx.perGroup ? local(ctx, g, i) : buildGroup(g, ctx.map, ctx.text))
+        (ctx.perGroup ? local(ctx, g, i, urgent) : buildGroup(g, ctx.map, ctx.text))
           .then((wires) => {
             if (!wires) return null;
             if (g.hashes)
@@ -128,7 +145,9 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     const g = groups[i],
       id = key(i);
     const first = ctx.perGroup && !j.get(id);
-    const wires = await prepare(i);
+    const urgent = recovery[r]?.phase === 'probe' ||
+      (r === 'luna' && !cold && ctx.lanes.luna.gate.phase !== 'reader');
+    const wires = await prepare(i, urgent);
     if (ctx.perGroup && (ctx.stop || ctx.signal?.aborted)) return;
     if (first && g.imageHold) {
       eligible--;
@@ -138,6 +157,10 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       return;
     }
     if (ctx.perGroup) check(wires && !g.pending && g.hashes && !g.imageHold, 'Incomplete group verification.');
+    if (first && ctx.pauses[r]) {
+      (g.proof ? single[r] : fresh).push(i);
+      return;
+    }
     if (first) {
       if (!claim(ctx, id, g)) {
         (g.proof ? single.meta : fresh).push(i);
@@ -155,12 +178,27 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     await dispatch(ctx, id, r, wires[r]);
     const s = j.get(id)[r];
     if (s.receipt) {
+      // Luna's seed is not proof of reuse. Bound repeated probe failures
+      // even if the intervening seeds succeed.
+      if (!ctx.pauses[r] && ramp[r] && (s.attempts.at(-1).phase === 'cold' ||
+          ctx.lanes[r].gate.phase === 'reader')) {
+        if (recovery[r]) {
+          delete recovery[r];
+          changed = true;
+        }
+        if (++ramp[r] >= policy.workers[r]) delete ramp[r];
+      }
       completed[r]++;
       verified[r]++;
       backlog[r]--;
     } else if (s.held) {
       held = true;
       backlog[r]--;
+    } else if (!ctx.stop && !ctx.signal?.aborted) {
+      // The pause caught a worker before dispatch. Its existing reservation
+      // must return to this lane without charging it again.
+      check(ctx.pauses[r] && s.left > 0 && s.attempts.every(a => a.event), 'Lost queue ownership.');
+      funded[r].push(i);
     }
     file(i);
     ctx.progress?.({
@@ -199,7 +237,8 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
   }
   function publish(done = false) {
     const time = now();
-    if (!done && time - lastSnapshot < 5000) return;
+    if (!done && !changed && !ctx.stop && time - lastSnapshot < 5000) return;
+    changed = false;
     lastSnapshot = time;
     // Keep the level average as an ETA fallback only. Adaptive comparisons
     // use evidence at the candidate concurrency, never this mixed rate.
@@ -236,6 +275,8 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       rateBasis,
       etaSeconds,
       pauses: { ...ctx.pauses },
+      recovery: { ...recovery },
+      draining: ctx.stop ?? null,
     });
   }
 
@@ -250,7 +291,21 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
         return;
       }
     }
-    const demand = each((r) => (ctx.pauses[r] ? 0 : backlog[r]));
+    for (const r of roles) {
+      const step = recovery[r];
+      if (!step) continue;
+      if (ctx.pauses[r] && ctx.pauses[r] !== 'service') {
+        delete recovery[r];
+        changed = true;
+      } else if (step.phase === 'cooldown' && !active[r] && backlog[r] && time >= step.until) {
+        ctx.lanes[r] = new Lane(r, policy.workers[r]);
+        delete ctx.pauses[r];
+        recovery[r] = { ...step, phase: 'probe' };
+        ramp[r] = 1;
+        changed = true;
+      }
+    }
+    const demand = each((r) => (ctx.pauses[r] ? 0 : Math.min(backlog[r], ramp[r] ?? Infinity)));
     if (!cold && ctx.lanes.luna.gate.phase !== 'reader') demand.luna = Math.min(demand.luna, 1);
     const baseline = allocation(policy, demand, turn, !!stress);
     // A donor's in-flight work may outlive the slot transfer. Start the
@@ -260,7 +315,7 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       completed = zero();
     }
     const prev = state;
-    state = adapt(policy, stress ? null : state, { time, limits, completed, backlog: demand, baseline });
+    state = adapt(policy, stress || ramp.luna || ramp.meta ? null : state, { time, limits, completed, backlog: demand, baseline });
     if (prev?.time !== state.time) completed = zero();
     limits = state.limits;
     const shared = stress ? Math.max(1, Math.floor(policy.sharedWorkers / 2)) : policy.sharedWorkers;
@@ -294,9 +349,19 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     } catch (error) {
       failed(error);
     }
-    if (!running()) break;
+    const deadline = nextCheck();
+    if (!running() && deadline === Infinity) break;
     await new Promise((resolve) => {
-      wake = resolve;
+      let timer;
+      wake = () => {
+        clearTimeout(timer);
+        ctx.signal?.removeEventListener('abort', wake);
+        resolve();
+      };
+      if (deadline !== Infinity) {
+        ctx.signal?.addEventListener('abort', wake, { once: true });
+        timer = (ctx.setTimer ?? setTimeout)(wake, Math.max(0, deadline - now()));
+      }
     });
   }
   if (failure) throw failure;

@@ -6,7 +6,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { check, digest } from '../src/core/anthropic.js';
-import { compact, describeReply, joint, progress } from '../src/core/pairReadback.js';
+import { compact, describeReply, joint, progress, readerPhase } from '../src/core/pairReadback.js';
 import { readSafe } from '../src/pair/journal.js';
 
 function load(root) {
@@ -52,7 +52,7 @@ export function follow(root, { summary = false, color = false, pilot = false } =
         tip.bytes >= bytes,
       'Journal changed.',
     );
-    const lines = [], previous = state.status;
+    const lines = [], previous = state.status, prior = state.schedule;
     if (bytes < tip.bytes) {
       const input = fs.createReadStream(file, { start: bytes, end: tip.bytes - 1 });
       for await (const line of createInterface({ input, crlfDelay: Infinity })) {
@@ -81,7 +81,10 @@ export function follow(root, { summary = false, color = false, pilot = false } =
       initial = false;
       return message;
     }
-    if (!initial && !lines.length && now - lastTime < 60000 && state.status === previous) return '';
+    // Show a recovery change even if neither reader has a new reply yet.
+    const transition = prior?.draining !== state.schedule?.draining ||
+      ['luna', 'meta'].some(r => readerPhase(prior, r) !== readerPhase(state.schedule, r));
+    if (!initial && !transition && !lines.length && now - lastTime < 60000 && state.status === previous) return '';
     lastTime = now;
     initial = false;
     lines.push(new Date(now).toLocaleTimeString('en-US') + ' · ' + progress(state, now));

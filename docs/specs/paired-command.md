@@ -62,7 +62,7 @@ let the active readers finish saving before restarting.
   uses a verified snapshot. Only `--no-people` disables tags. A missing or
   mismatched lookup holds planning. A restart uses the frozen edition.
 * Groups contain up to ten photos. One keep is sufficient to advance.
-  Both decisions must verify before a level can close. Set 1–64 shared
+  Both decisions must verify before a level can close. Set 1–256 shared
   workers. The scheduler accepts `auto` (default), `fixed` or `lend`.
   Auto lends unused slots until comparative evidence supports adaptation.
 * The pilot uses up to three groups, 12 requests and the smaller of $2 or

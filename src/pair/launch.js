@@ -4,14 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { check, digest } from '../core/anthropic.js';
 import { roles } from '../core/pairedPlan.js';
-import { checkReview, fits } from '../core/pairPolicy.js';
+import { checkReview, fits, MAX_PAIR_WORKERS } from '../core/pairPolicy.js';
 import { Journal, put, readSafe, exclusive } from './journal.js';
 import { checkInventory } from './inputs.js';
 import { checkOwner, claimOwner, releaseOwner, settleOwner, unresolvedAttempts } from './ownership.js';
-import { checkPlan, handoff, loadPlan, preview, buildGroup, verifyLuna, runtimeDigest } from './plan.js';
+import { checkPlan, handoff, loadPlan, preview, buildGroup, verifyLuna, runtimeDigest, implementation, positive } from './plan.js';
 import { execute } from './runner.js';
 import { restoreChecks } from './groupCheck.js';
 import { scanBinding, scanGroups, scanSummary } from './decodeScan.js';
+import { checkUpgrade, previousRuntime, speakerRepairs, serviceUpgrade, installServiceUpgrade } from './speakerUpgrade.js';
 import { readWire } from './wire.js';
 
 const terms = ['accept-private-inputs', 'accept-retention', 'allow-cold', 'allow-repair'];
@@ -171,15 +172,15 @@ function canContinue(doc, j, review) {
 // the original scan, pilot, editorial criteria and previous journal entries intact.
 const previousScanner = 'bd9ea3530867f35befb7d08a70a0b03ce66c5b86c79d516ebda93c9b194fb0ac';
 
-function ownerRecord(doc, j, reviewDigest) {
+function ownerRecord(doc, j, reviewDigest, runtime = runtimeDigest()) {
   const v = j.get('verification');
   check(v?.mode === 'per-group' && v.scan?.plan === doc.digest && /^[a-f0-9]{64}$/.test(reviewDigest),
     'Owner approval requires the verified per-group plan.');
   return { editorialReview: 'skipped', plan: doc.digest, reviewDigest,
-    verification: v.hash, priorRuntime: v.scan.to, runtime: runtimeDigest(), caps: doc.plan.policy.caps };
+    verification: v.hash, priorRuntime: v.scan.to, runtime, caps: doc.plan.policy.caps };
 }
 
-function executionScan(doc, j, cmd, o, scan) {
+function executionScan(doc, j, cmd, o, scan, revision) {
   const accepted = j.get('acceptance');
   const skipped = o['skip-editorial-review'];
   if (skipped) {
@@ -191,12 +192,12 @@ function executionScan(doc, j, cmd, o, scan) {
   if (!accepted?.owner && !(cmd === 'approve' && skipped && !accepted)) return scan;
   const runtime = runtimeDigest();
   check(scan?.plan === doc.digest && (scan.to === runtime || scan.to === previousScanner) &&
-    (!accepted || accepted.owner?.runtime === runtime), 'Owner authorization runtime changed.');
+    (!accepted || accepted.owner?.runtime === (revision ? previousRuntime : runtime)), 'Owner authorization runtime changed.');
   return { ...scan, to: runtime };
 }
 
-function ownerDigest(doc, j, bind, owner, reviewDigest) {
-  check(digest(owner) === digest(ownerRecord(doc, j, reviewDigest)), 'Owner authorization changed.');
+function ownerDigest(doc, j, bind, owner, reviewDigest, revision) {
+  check(digest(owner) === digest(ownerRecord(doc, j, reviewDigest, revision ? previousRuntime : undefined)), 'Owner authorization changed.');
   return digest(['owner-go-v1', bind, owner]);
 }
 
@@ -310,7 +311,26 @@ async function operate(doc, j, cmd, o, env) {
     return releaseOwner(doc, j, o.settlement);
   }
   const scan = scanBinding(doc, j, cmd, o);
-  await checkSources(doc, executionScan(doc, j, cmd, o, scan));
+  const prior = j.get('speaker-upgrade');
+  const proposed = cmd === 'upgrade' && { plan:o.approve, launch:j.get('launch')?.digest,
+    workers:positive(o.workers, MAX_PAIR_WORKERS), release:o.release };
+  const recovery = o['service-recovery'] || o['transport-recovery'];
+  const service = serviceUpgrade(p.root, j, recovery && proposed, o['stopped-tip']);
+  if (service && proposed) check(recovery, 'Recovery already installed.');
+  const revision = service || proposed || prior;
+  const receiptFile = path.join(p.root,'speaker-upgrade.json');
+  if (revision) {
+    if (!service) {
+      if (prior && proposed) check(digest(prior)===digest(proposed),'Different upgrade already installed.');
+      if (fs.existsSync(receiptFile)) check(digest(readSafe(receiptFile))===digest(revision),'Upgrade receipt changed.');
+      else check(cmd === 'upgrade','Missing upgrade receipt.');
+    }
+    // Never edit the original document. Only the exact authorized release
+    // can supply the replacement validator and concurrency for this launch.
+    const policy = checkUpgrade(doc,j,revision);
+    p.policy = { ...policy, implementation:implementation() };
+  } else check(!fs.existsSync(receiptFile),'Missing upgrade record.');
+  await checkSources(doc, executionScan(doc, j, cmd, o, scan, revision));
   if (cmd === 'takeover') {
     check(o.approve === id, 'Review the takeover digest.');
     check(
@@ -333,6 +353,31 @@ async function operate(doc, j, cmd, o, env) {
     check(o.approve === id && o.settlement, 'Settlement requires the plan digest and private evidence.');
     return settleOwner(doc, j, o.settlement);
   }
+  if (cmd === 'upgrade') {
+    const accepted=j.get('acceptance'), status=j.get('status');
+    check(status?.state===(service?.stoppedTip ? 'reconcile' : service ? 'service' : 'paused') && status.level===1 && !accepted.review &&
+      j.get('launch').verification===restoreVerified(doc,j) &&
+      accepted.acceptedPerGroup===j.get('verification').hash &&
+      accepted.launchDigest===ownerDigest(doc,j,digest([j.get('account').binding,'live']),
+        accepted.owner,accepted.owner.reviewDigest,revision), 'Pause the approved live owner run first.');
+    if (service) {
+      if (!o['dry-run']) {
+        validateOwnership();
+        installServiceUpgrade(p.root, j, revision);
+      }
+      return { state: o['dry-run'] ? 'upgrade-preview' : 'upgraded', ...revision };
+    }
+    const {patches,totals}=speakerRepairs(doc,j);
+    const before=digest(j.used);
+    if (!o['dry-run']) {
+      validateOwnership();
+      if (!prior) j.set('speaker-upgrade',revision);
+      put(receiptFile,revision);
+      for (const [key,row] of patches) j.set(key,row);
+      check(digest(j.used)===before,'Upgrade changed a reservation.');
+    }
+    return {state:o['dry-run']?'upgrade-preview':'upgraded',workers:revision.workers,restored:totals};
+  }
   const locked = { ...env, validateOwnership };
   // Verification is offline. Recheck the stored account and transport binding against
   // the pilot digest here. Paid commands still require both matching credentials.
@@ -353,7 +398,7 @@ async function operate(doc, j, cmd, o, env) {
     boundApproval(o, cmd);
     const accepted = j.get('acceptance');
     if (accepted.owner)
-      check(!accepted.review && launch.digest === ownerDigest(doc, j, binding, accepted.owner, accepted.owner.reviewDigest),
+      check(!accepted.review && launch.digest === ownerDigest(doc, j, binding, accepted.owner, accepted.owner.reviewDigest, revision),
         'Changed direct launch authorization.');
     if (p.policy.pilotFirst) {
       locked.verification = restoreVerified(doc, j);

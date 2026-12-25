@@ -3,6 +3,7 @@ import path from 'node:path';
 import { check, digest } from '../core/anthropic.js';
 import { isBillingLimitError } from '../core/providerErrors.js';
 import { CacheWindow, roles, reserve } from '../core/pairedPlan.js';
+import { transientFailure } from '../core/pairRecovery.js';
 import { checkDispatch } from '../core/pairWire.js';
 import { put, readSafe } from './journal.js';
 import { readWire, sendWire, PAIR_PROFILE } from './wire.js';
@@ -16,7 +17,10 @@ const metadata = ({ request, ...wire }) => wire;
 // v1 pauses the whole group pipeline. v2 can drain a single provider
 // without idling the other one. Billing and integrity faults remain global.
 function pauseReader(ctx, role, cause) {
-  if (ctx.pauses) ctx.pauses[role] ??= cause;
+  if (ctx.pauses) {
+    // A real cache failure always outranks a concurrent transport pause.
+    if (cause === 'cache' || !ctx.pauses[role]) ctx.pauses[role] = cause;
+  }
   else ctx.stop ??= cause;
 }
 
@@ -36,10 +40,13 @@ export class Lane {
       await new Promise((resolve) => this.waiting.push(resolve));
     }
   }
-  finish(ctx, phase, result) {
-    if (!this.gate.leave(phase, result)) pauseReader(ctx, this.role, 'cache');
-    if (result) this.failures = 0;
-    else if (++this.failures >= 3) pauseReader(ctx, this.role, 'reader-errors');
+  finish(ctx, phase, result, interrupted = false) {
+    const ok = this.gate.leave(phase, result);
+    if (!interrupted) {
+      if (!ok) pauseReader(ctx, this.role, 'cache');
+      if (result) this.failures = 0;
+      else if (++this.failures >= 3) pauseReader(ctx, this.role, 'reader-errors');
+    }
     for (const wake of this.waiting.splice(0)) wake();
   }
 }
@@ -145,11 +152,12 @@ export async function adopt(ctx, key, g, wire) {
   record(ctx, key, 'luna', raw);
 }
 
-function fail(ctx, key, r, why) {
+function fail(ctx, key, r, why, transport) {
   update(ctx, key, r, (x) => {
     x.left = 0;
     x.held = why;
     last(x).event = why;
+    if (transport) last(x).transport = transport;
   });
 }
 
@@ -185,9 +193,12 @@ export function reconcile(ctx, key) {
 
 // Intercept 429 before the transports discard the error body. Retain only
 // an allowlisted throttle bit. Unknown quota failures stop both readers.
-async function checkedFetch(fetcher, url, init) {
+async function checkedFetch(fetcher, url, init, mark) {
   let response;
-  if (fetcher) response = await fetcher(url, init);
+  if (fetcher) {
+    mark?.('request');
+    response = await fetcher(url, init);
+  }
   else {
     const { getGlobalDispatcher } = await import('undici');
     const timeout = 1800000;
@@ -199,7 +210,13 @@ async function checkedFetch(fetcher, url, init) {
         );
       },
     };
+    mark?.('request');
     response = await fetch(url, { ...init, dispatcher, signal: AbortSignal.timeout(timeout) });
+  }
+  const retryAfter = response.headers?.get('retry-after');
+  if (response.status === 408 || response.status >= 500) {
+    await response.body?.cancel().catch(() => {});
+    throw Object.assign(Error('Provider unavailable.'), { status: response.status, retryAfter });
   }
   if (response.status === 429) {
     let err;
@@ -210,7 +227,17 @@ async function checkedFetch(fetcher, url, init) {
       ['rate_limit_exceeded', 'rate_limit_error', 'rate_limited'].includes(
         err?.error?.code ?? err?.error?.type
       ) && !isBillingLimitError(err);
-    throw Object.assign(Error('Provider capacity or account hold.'), { status: 429, throttle });
+    throw Object.assign(Error('Provider capacity or account hold.'), { status: 429, throttle, retryAfter });
+  }
+  // The direct adapters only consume ok and text() on success. Retain
+  // the failed stage, never error text, credentials or unreadable bodies.
+  if (mark && response.ok) {
+    mark('body');
+    return { ok: true, status: response.status, async text() {
+      const text = await response.text();
+      mark('envelope');
+      return text;
+    } };
   }
   return response;
 }
@@ -222,7 +249,7 @@ export async function dispatch(ctx, key, r, wire) {
     if (s.held || s.receipt || !s.left) return;
     const phase = await lane.enter(wire, ctx);
     if (!phase) return;
-    let result;
+    let result, interrupted = true;
     try {
       await verifyEdition(
         ctx.plan.inv,
@@ -244,26 +271,30 @@ export async function dispatch(ctx, key, r, wire) {
         x.attempts.push({ hash, phase, repair: !!x.repair, time: Date.now() });
         delete x.repair;
       });
-      let raw;
+      let raw, stage = 'preflight';
+      const mark = ctx.onService ? value => { stage = value; } : null;
       try {
         raw = await sendWire(wire, {
           key: ctx.keys[r],
-          fetcher: ctx.pauses ? (url, init) => checkedFetch(ctx.fetcher, url, init) : ctx.fetcher,
+          fetcher: ctx.pauses ? (url, init) => checkedFetch(ctx.fetcher, url, init, mark) : ctx.fetcher,
         });
       } catch (e) {
-        if (ctx.pauses && (e.throttle || e.status === 408 || e.status >= 500 || !e.status))
-          pauseReader(ctx, r, 'service');
-        else if ([400, 401, 402, 403, 404, 413, 429].includes(e.status)) ctx.stop = 'service';
-        fail(ctx, key, r, e.status ? 'HTTP_' + e.status : 'uncertain');
+        if (ctx.onService && transientFailure(e, stage)) ctx.onService(r, e.retryAfter);
+        else if (ctx.pauses && (e.throttle || e.status === 408 || e.status >= 500 || !e.status)) {
+          if (ctx.onService) ctx.stop = 'reconcile';
+          else pauseReader(ctx, r, 'service');
+        } else if (ctx.onService || [400, 401, 402, 403, 404, 413, 429].includes(e.status)) ctx.stop = 'service';
+        fail(ctx, key, r, e.status ? 'HTTP_' + e.status : 'uncertain', mark && !e.status ? stage : null);
         return;
       }
       put(file, raw);
       result = record(ctx, key, r, raw);
+      interrupted = false;
     } catch (e) {
       ctx.stop = 'reconcile';
       throw e;
     } finally {
-      lane.finish(ctx, phase, result);
+      lane.finish(ctx, phase, result, interrupted && !!ctx.onService);
     }
   }
 }

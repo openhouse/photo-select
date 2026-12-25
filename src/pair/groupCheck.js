@@ -62,15 +62,15 @@ export async function checkGroup(ctx, g, index) {
 }
 
 // Limit local rendering independently of the transport window.
-export function localPreparations() {
+export function localPreparations(render = checkGroup) {
   let free = 4;
   const waiting = [];
-  return async function prepare(ctx, g, index) {
+  return async function prepare(ctx, g, index, urgent = false) {
     if (free) free--;
-    else await new Promise(resolve => waiting.push(resolve));
+    else await new Promise(resolve => urgent ? waiting.unshift(resolve) : waiting.push(resolve));
     try {
       if (ctx.stop || ctx.signal?.aborted) return null;
-      return await checkGroup(ctx, g, index);
+      return await render(ctx, g, index);
     } finally {
       if (waiting.length) waiting.shift()();
       else free++;

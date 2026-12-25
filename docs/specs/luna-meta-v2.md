@@ -142,6 +142,18 @@ A verified replacement can still have unresolved historical liability. Supply `p
 
 For authorized rollback, stop admissions, drain and check all attempts, then use `pair release --workspace "$PAIR" --approve "$PLAN_DIGEST"`. Paid work requires `--acknowledge-prior-spend` and remaining unsettled attempts require `--settlement "$FILE"`. A prior writer cannot consume the paired manifests. Assess repeat charges before restoring it. Never delete an owner file by hand.
 
+### Automatic recovery for full runs
+
+On ordinary v2 runs and resumes, a recognized transport interruption, 408, 5xx or confirmed rate throttle parks the affected reader. Keep the attempt and its full cost reservation. Other readers can continue. Finish outstanding calls and return prepared, unsent groups to their existing reservations. A timer wakes the scheduler even when both readers are idle. Control-C cancels the timer.
+
+Check service on the next eligible assignment after 30, 60 and 120 seconds. Respect a longer Retry-After and leave waits over an hour to the operator. A check never replays an uncertain send. Admit one group at a time while rebuilding the cache window. Give cache initialization priority at the next local preparation slot. A seed alone cannot reset the failure limit. Once reuse passes or an authorized cold reply verifies, add one slot per verified group within the original limits. Stop that reader after three unsuccessful checks. Real cache misses, unclassified quota or account errors, missing metering and integrity failures retain their separate safeguards. Explicit replacements and pilots do not perform automatic service checks.
+
+For the drained 256-worker Level 1 speaker upgrade only, preview the successor with `pair upgrade --service-recovery --workspace "$PAIR" --approve "$PLAN_DIGEST" --release "$RELEASE" --workers 256 --dry-run`. Check the prior release, matching launch, both service holds, no outstanding sends and unchanged limits. Installing the reviewed successor without `--dry-run` adds a linked receipt. Resume separately using the original approval. Preserve earlier review holds for reconciliation before sealing.
+
+If a connection fails, a response breaks while reading, or the provider envelope cannot be decoded, keep the uncertain send and its charge. The failed stage is recorded as `request`, `body` or `envelope`, without logging private response text. Continue through the same bounded cooldown on fresh work. Credential checks, certificate or redirect faults and failures outside the transport boundary require inspection. The terminal distinguishes provider recovery from a global stop while outstanding requests drain.
+
+The service release can transfer a drained transport stop with a new uncertain attempt to the reviewed successor. Use the same upgrade command with `--transport-recovery --stopped-tip "$STOPPED_TIP"` in place of `--service-recovery`. Verify both prior receipts, the exact inactive journal tip, no open intents and the command preview. A changed tip invalidates the handoff.
+
 ### Scheduling evidence
 
 `fixed` uses bounded shares. `lend` lends idle slots. The default `auto` uses lending until a private `compare` record attests matched trials. Include `evidenceSha256`, `trials`, `lendingMedianMs`, `adaptiveMedianMs`, `lendingP95Ms`, `adaptiveP95Ms`, `withinCost` and `noLosses`. Require three or more trials, at least 5% median improvement, no slower p95 and both checks true. Even then the runtime requires fresh measurements and backs off on pressure. Record cache fraction, losses, holds and unit cost with the trace. A prediction alone cannot enable a tuning trial.
@@ -234,3 +246,29 @@ In an approved v2 command, insert `--readback` immediately after `pair run` or `
 `./photo-select-here.sh pair readback --workspace DIR` follows new events independently. Control-C there closes only the display. Append `--summary` for a one-time aggregate without the private text.
 
 Progress counts photographs with both votes filed against all photos on this level. The slower queue sets the ETA, excluding review. The forecast adds each reader's measured base cost per completed paid group times its remaining queue to the level meter. It includes pilot work and metered failures, excludes previously purchased Luna readings, reservations and future replacements, and assumes similar cache use. Stale or paused queues suppress projections. An unpriced outcome makes the meter partial and hides the forecast. These figures do not change the spending cap.
+
+### Speaker labels and shared workers
+
+New v2 runs allow 1–256 workers in total. Both queues share this ceiling.
+Cache admission, local preparation, provider holds and host pressure can
+reduce concurrency. The ceiling does not change either spending limit.
+
+Paired replies keep the raw transcript. If strict validation fails on a
+speaker, a unique match in the same group's frozen roster may resolve
+a title, typographic variant, omitted parenthesized description or titled
+surname. The reader checks the entire answer again against the roster.
+Readback separates exact turns from matched ones. Ambiguous or unknown
+speakers, unsafe replies and incomplete decisions remain on hold.
+
+A paused Level 1 per-group owner run from the supported predecessor can
+adopt this release offline. Check the plan, release and intended worker
+count. Compute the release digest from the reviewed checkout with
+`node --input-type=module -e "import {release} from './src/pair/speakerUpgrade.js'; console.log(release())"`.
+Use `pair upgrade --workspace DIR --approve PLAN_DIGEST --release RELEASE_DIGEST --workers N --dry-run`
+before applying the same command without `--dry-run`. Under the existing
+writer locks the upgrade records the release and worker ceiling, rechecks
+saved final replies, and appends receipts only for proven label recoveries.
+It preserves the original plan, billing history, approval, requests and
+unsettled holds. No network requests occur during the upgrade. Only the
+normal authorized resume may send new work. Use the approved launch digest
+and original owner flags for that resume, without a replacement flag.

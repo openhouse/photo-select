@@ -15,7 +15,7 @@ import { adoptLuna, loadAdopted } from './adopt.js';
 
 const defaults = ['Ingeborg Gerdes', 'Alexandra Munroe', 'Deborah Treisman', 'Warren Sack'];
 const fileHash = (file) => digest(fs.readFileSync(file));
-const implementation = () =>
+export const implementation = () =>
   digest(
     [
       './wire.js',
@@ -166,6 +166,7 @@ export function runtimeDigest() {
       './decodeScan.js',
       './groupCheck.js',
       './dispatch.js',
+      './speakerUpgrade.js',
       './inputs.js',
       './journal.js',
       './runner.js',
@@ -184,6 +185,7 @@ export function runtimeDigest() {
       './queues.js',
       '../core/pairPolicy.js',
       '../core/pairAllocation.js',
+      '../core/pairRecovery.js',
       '../core/pairAdopt.js',
       '../imagePreprocessor.js',
       '../selectionPeople.js',

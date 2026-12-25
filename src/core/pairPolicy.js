@@ -3,6 +3,8 @@ import { check, digest } from './anthropic.js';
 import { roles } from './pairedPlan.js';
 import { ALLOCATION_DEFAULTS } from './pairAllocation.js';
 
+export const MAX_PAIR_WORKERS = 256;
+
 function fields(row, allowed) {
   check(
     row &&
@@ -70,7 +72,7 @@ export function readTerms(raw, schedule) {
       typeof name === 'string' && /^[a-zA-Z0-9_.@-]{1,80}$/.test(name) && !/^(sk-|LLM_)/.test(name),
       'Use both account labels, never credentials.'
     );
-    workers[r] = integer(raw.workers[r], 64);
+    workers[r] = integer(raw.workers[r], MAX_PAIR_WORKERS);
     if (raw[r] !== undefined) fields(raw[r], 'budgetUsd requestLimit');
     caps[r] = raw[r] === undefined ? caps.total : cap(raw[r], caps.total);
   }
@@ -105,7 +107,7 @@ export function readTerms(raw, schedule) {
     ...(raw.pilotFirst && { pilotFirst: true }),
     ...(raw.recovery && { recovery: raw.recovery }),
     workers,
-    sharedWorkers: integer(raw.workers.shared, workers.luna + workers.meta),
+    sharedWorkers: integer(raw.workers.shared, Math.min(MAX_PAIR_WORKERS, workers.luna + workers.meta)),
     caps,
     accounts: raw.accounts,
     priorAccount: raw.priorAccount ?? null,

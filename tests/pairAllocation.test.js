@@ -1,4 +1,5 @@
 import { it, expect } from 'vitest';
+import { readTerms } from '../src/core/pairPolicy.js';
 import { allocation, candidate, adapt, ALLOCATION_DEFAULTS } from '../src/core/pairAllocation.js';
 
 const counts = (luna, meta) => ({ luna, meta });
@@ -17,6 +18,31 @@ it('lends idle capacity and respects shared, provider and host limits', () => {
   expect(allocation(policy, availability, 'luna', true)).toEqual(counts(16, 16));
   expect(allocation({ ...policy, sharedWorkers: 1 }, availability, 'meta')).toEqual(counts(0, 1));
   expect(allocation({ ...policy, sharedWorkers: 1 }, availability, 'luna')).toEqual(counts(1, 0));
+});
+it('shares up to 256 slots across both readers without lifting individual caps', () => {
+  const terms = (luna, meta, shared) =>
+    readTerms(
+      {
+        version: 2,
+        accounts: counts('l', 'm'),
+        budgetUsd: 10,
+        requestLimit: 1000,
+        workers: { luna, meta, shared },
+        rounds: 1,
+        pilot: { groups: 1, budgetUsd: 1, requestLimit: 4 },
+        editorial: { minGain: 1, maxExtraUsd: 1, maxReviews: 5 },
+      },
+      'auto'
+    );
+  const pool = terms(256, 256, 256);
+  expect(allocation(pool, counts(500, 500))).toEqual(counts(128, 128));
+  expect(allocation(pool, counts(0, 500))).toEqual(counts(0, 256));
+  expect(allocation(terms(192, 64, 192), counts(500, 500))).toEqual(counts(128, 64));
+  for (const field of ['luna', 'meta', 'shared']) {
+    const w = { luna: 256, meta: 256, shared: 256, [field]: 257 };
+    expect(() => terms(w.luna, w.meta, w.shared)).toThrow();
+  }
+  expect(() => terms(64, 64, 129)).toThrow();
 });
 it('compares only measured rates and respects saturation', () => {
   const rates = counts({ 1: 0.25, 2: 0.5, 3: 0.75, 4: 1 }, { 1: 1, 2: 2, 3: 3, 4: 4 });

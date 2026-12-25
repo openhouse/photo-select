@@ -316,6 +316,7 @@ export async function execute(doc, cmd, o, env, journal) {
     j,
     keys,
     replace: o.replace,
+    recoverService: modern && !pilot && !o.replace,
     lanes: {},
     responseIds: new Set(),
     text: plan.context ? fs.readFileSync(plan.context, 'utf8') : '',

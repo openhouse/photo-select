@@ -111,6 +111,57 @@ export function checkDispatch({ role, request, requestHash, reserveMicros, nativ
   return s.provider;
 }
 
+// Match only within this request. Titles and a trailing tag description can
+// vary in the dialogue. Never split a label at an internal parenthesis.
+function speakerName(label) {
+  if (!nonempty(label) || /\p{Cc}/u.test(label)) return null;
+  const text = label.normalize('NFC').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\p{Zs}+/gu, ' ').trim();
+  const start = text.indexOf(' (');
+  if (start >= 0) {
+    let depth = 1;
+    for (const c of text.slice(start + 2)) {
+      if (depth === 0) return null;
+      if (c === '(') depth++;
+      else if (c === ')') depth--;
+    }
+    if (depth) return null;
+  }
+  const base = start < 0 ? text : text.slice(0, start);
+  const name = base.replace(/^(Prof\.?|Professor) /, '');
+  return name && !/[()]/.test(name) ? { name, title: base !== name, tag: start >= 0 } : null;
+}
+
+function readPanel(msg, files, roster) {
+  const policy = { files, curators: roster, phase: 'triage' };
+  try {
+    return normalize(msg, policy);
+  } catch (error) {
+    // Only retry after the original bytes passed block, key and credential checks.
+    if (error.message !== 'Invalid minutes or speaker.') throw error;
+  }
+  const block = msg.content.find(b => b.type === 'text');
+  const value = JSON.parse(block.text);
+  const names = roster.map(speakerName);
+  const speakerMatches = [];
+  const minutes = value.minutes.map((m, turn) => {
+    if (roster.includes(m.speaker)) return m;
+    const label = speakerName(m.speaker);
+    check(label, 'Missing speaker name.');
+    const surname = label.title && !label.name.includes(' ');
+    const hits = names.flatMap((n, i) =>
+      n && (n.name === label.name || (surname && n.name.endsWith(' ' + label.name))) ? [i] : []
+    );
+    const [index] = hits;
+    check(hits.length === 1 && (!label.tag || names[index].tag), 'Unknown or ambiguous speaker.');
+    speakerMatches.push({ turn, index });
+    return { ...m, speaker: roster[index] };
+  });
+  const text = JSON.stringify({ ...value, minutes });
+  const content = msg.content.map(b => b === block ? { ...b, text } : b);
+  const vote = normalize({ ...msg, content }, policy);
+  return { ...vote, minutes: value.minutes, speakerMatches };
+}
+
 export function readWire(wire, raw) {
   const { role, files, roster, prefixTokens, cacheKey } = wire;
   const s = profile(role);
@@ -183,7 +234,7 @@ export function readWire(wire, raw) {
       const vote = normalize(msg, { files, curators: labels, phase: 'triage' });
       return { ...meter, ...vote, dialogueReview: labels.some((label) => !roster.includes(label)) };
     }
-    return { ...meter, ...normalize(msg, { files, curators: roster, phase: 'triage' }) };
+    return { ...meter, ...readPanel(msg, files, roster) };
   } catch (error) {
     // Only a malformed *model answer* may use the pre-reserved parse repair.
     throw Object.assign(Error('Paired answer held.'), {

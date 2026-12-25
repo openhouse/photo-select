@@ -219,3 +219,45 @@ it('preserves free-text speaker evidence on pinned ordinary receipts only', asyn
     readWire({ ...wire, nativeReceipt: { ...nativeReceipt, rawHash: digest(invalid) } }, invalid)
   ).toThrow();
 });
+
+it.each(['luna', 'meta'])('maps unique %s aliases without changing speaker text, votes or the request', async role => {
+  const roster = ['Prof. Ana Nord', 'Lee Hart (director)', 'Éva “E” O’Neil (east hall)', 'Bo (bo@example.org)'];
+  const wire = await make(role, { group: { ...group, roster } });
+  const labels = [
+    'Prof. Nord', 'Lee Hart', roster[1], 'Professor Lee Hart', 'Ana Nord',
+    'E\u0301va  "E" O\'Neil (gallery (east))', 'Bo', 'Lee Hart',
+  ];
+  const body = { ...value(), minutes: labels.map(speaker => ({ speaker, text: 'Next?' })) };
+  const raw = reply(role, JSON.stringify(body));
+  const before = digest([wire, raw]);
+  const result = readWire(wire, raw);
+  expect(result.speakerMatches).toEqual([
+    { turn: 0, index: 0 }, { turn: 1, index: 1 }, { turn: 3, index: 1 }, { turn: 4, index: 0 },
+    { turn: 5, index: 2 }, { turn: 6, index: 3 }, { turn: 7, index: 1 },
+  ]);
+  expect(result.minutes).toEqual(body.minutes);
+  expect(result.decisions).toEqual(body.decisions);
+  expect(digest([wire, raw])).toBe(before);
+  const exact = readWire(wire, reply(role, JSON.stringify({ ...value(), minutes: [body.minutes[2]] })));
+  expect(exact.speakerMatches).toBeUndefined();
+  expect(exact.costMicros).toBe(result.costMicros);
+});
+
+it('holds ambiguous, partial, invented or unsafe aliases and still checks all votes and minutes', async () => {
+  const roster = ['Prof. Ana Nord', 'Bo Nord', 'Lee Hart (writer)', 'Lee Hart (singer)', 'Jae Diaz (artist)'];
+  const wire = await make('luna', { group: { ...group, roster } });
+  const alias = { speaker: 'Jae Diaz', text: 'Next?' };
+  for (const patch of [
+    ...['Prof. Nord', 'Lee Hart', 'Lee Hart (studio)', 'Diaz', 'Jae', 'Jae D', 'May Noon', null, '  ',
+      'Jae Diaz (artist) and Lee Hart (writer)', 'Jae Diaz (sk-' + 'x'.repeat(28) + ')']
+      .map(speaker => ({ minutes: [alias, { ...alias, speaker }] })),
+    { minutes: [{ ...alias, text: 'No question' }] },
+    { minutes: [{ ...alias, other: true }] },
+    { decisions: value().decisions.slice(1) },
+    { decisions: [...value().decisions, value().decisions[0]] },
+    { speakerMatches: [] },
+  ]) {
+    const raw = reply('luna', JSON.stringify({ ...value(), minutes: [alias], ...patch }));
+    expect(() => readWire(wire, raw)).toThrow(expect.objectContaining({ code: 'INVALID_REPLY' }));
+  }
+});
