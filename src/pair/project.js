@@ -1,0 +1,166 @@
+// A sibling owner marker intentionally contains only a workspace hash. This
+// private index is a locator. It cannot confer ownership or spending authority.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { check, digest } from '../core/anthropic.js';
+import { compareShortcut } from '../core/pairShortcut.js';
+import { exclusive, Journal, put, readSafe } from './journal.js';
+import { loadPlan, verifyText } from './plan.js';
+import { verifyEdition } from './inputs.js';
+import { checkOwner, unresolvedAttempts } from './ownership.js';
+
+const exists = (f) => !!fs.lstatSync(f, { throwIfNoEntry: false });
+const pointer = (home) => path.join(home, 'workspace.json');
+const binding = (doc) => ({ workspace: doc.plan.root, digest: doc.digest });
+
+function projectHome(dir, create, base = os.homedir()) {
+  let p = fs.realpathSync(base);
+  const parts = ['.local', 'share', 'photo-select', 'pairs-v2', digest(dir)];
+  const home = path.join(p, ...parts);
+  check(
+    !home.startsWith(dir + path.sep) && !dir.startsWith(home + path.sep) && dir !== home,
+    'Keep the project index outside the photographs.'
+  );
+  for (let parent = home; ; parent = path.dirname(parent)) {
+    check(!exists(path.join(parent, '.git')), 'Keep the project index outside Git.');
+    if (parent === path.dirname(parent)) break;
+  }
+  for (const part of parts) {
+    p = path.join(p, part);
+    if (create) fs.mkdirSync(p, { mode: 0o700, recursive: true });
+    if (!exists(p)) break;
+    const st = fs.lstatSync(p);
+    check(
+      st.isDirectory() &&
+        st.uid === process.getuid() &&
+        !(st.mode & (part === 'pairs-v2' || p === home ? 0o077 : 0o022)),
+      'Unsafe project index.'
+    );
+  }
+  return home;
+}
+
+// Also supports the one-time local migration of a v2 project in another
+// workspace, even while its writer is active. Never opens a provider.
+export async function rememberOwned(workspace, base) {
+  const doc = loadPlan(workspace);
+  const dir = doc.plan.inv.dir;
+  checkOwner(dir, doc);
+  const home = projectHome(dir, true, base);
+  await exclusive(home, () => {
+    checkOwner(dir, doc);
+    check(
+      doc.plan.root === path.join(home, 'pair') || !exists(path.join(home, 'pair')),
+      'Another paired workspace already exists here.'
+    );
+    put(pointer(home), binding(doc));
+  });
+}
+
+function fresh(dir) {
+  checkOwner(dir);
+  const prior =
+    /^(?:_level-\d+|_keep|_aside|NEEDS_REVIEW|\.batch|\.photo-select-people-v1|\.photo-materialization|minutes-.*\.json)$/i;
+  check(
+    !/^(_level-\d+|_keep|_aside)$/i.test(path.basename(dir)) &&
+      !fs.readdirSync(dir).some((f) => prior.test(f)),
+    'Prior selection detected. Locate its --workspace or review pair catch-up.'
+  );
+}
+
+async function inspect(doc) {
+  const { root, inv, generation } = doc.plan;
+  try {
+    return await exclusive(root, async () => {
+      await verifyEdition(inv);
+      const j = await Journal.open(root, doc.digest);
+      const owner = j.get('owner'),
+        launch = j.get('launch'),
+        accepted = j.get('acceptance');
+      const state = j.get('status')?.state;
+      if (!owner) {
+        check(
+          !launch && !state && !accepted && doc.plan.basis === 'fresh',
+          'Incomplete takeover. Inspect pair status.'
+        );
+        return { state: 'planned' };
+      }
+      checkOwner(inv.dir, doc);
+      check(
+        owner.id === doc.digest && owner.generation === generation,
+        'Different generation owns this folder.'
+      );
+      if (
+        unresolvedAttempts(j).length ||
+        Array.from(j.rows.values()).some((row) => row.luna?.held || row.meta?.held)
+      )
+        return {
+          state: 'HOLD',
+          next: 'Inspect pair status and reconcile outstanding requests before resuming.',
+        };
+      if (state === 'complete') return { state };
+      if (state && !['started', 'paused', 'pilot-complete'].includes(state))
+        return { state: 'HOLD', next: 'Inspect pair status before continuing.', reason: state };
+      if (!launch) return { state: accepted ? 'approved' : state === 'pilot-complete' ? 'review' : 'pilot' };
+      check(
+        launch.digest && launch.digest === accepted?.launchDigest && !!accepted.review !== !!accepted.owner,
+        'Check the launch approval.'
+      );
+      return { state: 'resume', launch: launch.digest, owner: !!accepted.owner };
+    });
+  } catch (e) {
+    if (!e.safe || !e.message.startsWith('Active writer.')) throw e;
+    return { state: 'active' };
+  }
+}
+
+export async function resolveProject(o, prepare, base) {
+  const home = projectHome(o.dir, !o.preflight, base);
+  async function resolve() {
+    const saved = exists(pointer(home)) ? readSafe(pointer(home)) : null;
+    check(
+      !exists(pointer(home)) || (typeof saved?.workspace === 'string' && path.isAbsolute(saved.workspace)),
+      'Invalid project index. Restore the workspace binding.'
+    );
+    const local = path.join(home, 'pair');
+    const root = saved ? saved.workspace : o.workspace || local;
+    check(root === local || !exists(local), 'Conflicting private workspaces.');
+    if (!exists(root)) {
+      check(
+        !saved && !o.workspace && !exists(pointer(home)),
+        'Missing workspace. Restore the original before continuing.'
+      );
+      fresh(o.dir);
+      if (o.preflight) return { state: 'fresh', workspace: root };
+      const plan = await prepare(home, root);
+      check(plan?.state === 'planned', 'Planning paused. Inspect the inputs.');
+      put(pointer(home), { workspace: root, digest: plan.digest });
+    }
+    const doc = loadPlan(root);
+    compareShortcut(o, doc);
+    verifyText(doc.plan);
+    readSafe(doc.plan.policyPath);
+    check(
+      fs.realpathSync(doc.plan.policyPath) === doc.plan.policyPath &&
+        digest(fs.readFileSync(doc.plan.policyPath)) === doc.plan.policyHash,
+      'Saved policy changed.'
+    );
+    const link = binding(doc);
+    if (exists(pointer(home)))
+      check(digest(readSafe(pointer(home))) === digest(link), 'Workspace binding changed.');
+    const status = await inspect(doc);
+    if (!o.preflight && !exists(pointer(home))) {
+      if (root !== local || status.state === 'active') checkOwner(o.dir, doc);
+      put(pointer(home), link);
+    }
+    return {
+      ...status,
+      ...link,
+      photos: doc.plan.inv.items.length,
+      policy: doc.plan.policy,
+      pilot: doc.plan.pilot.length,
+    };
+  }
+  return o.preflight ? resolve() : exclusive(home, resolve);
+}
