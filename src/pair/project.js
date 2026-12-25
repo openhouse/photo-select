@@ -2,6 +2,7 @@
 // private index is a locator. It cannot confer ownership or spending authority.
 import fs from 'node:fs';
 import os from 'node:os';
+import { setTimeout as wait } from 'node:timers/promises';
 import path from 'node:path';
 import { check, digest } from '../core/anthropic.js';
 import { compareShortcut } from '../core/pairShortcut.js';
@@ -69,7 +70,7 @@ function fresh(dir) {
   );
 }
 
-async function inspect(doc) {
+async function inspect(doc, recheck = true) {
   const { root, inv, generation } = doc.plan;
   try {
     return await exclusive(root, async () => {
@@ -113,6 +114,14 @@ async function inspect(doc) {
     });
   } catch (e) {
     if (!e.safe || !e.message.startsWith('Active writer.')) throw e;
+    // Completion can become durable just before the writer releases its lock.
+    // One read-only probe may confirm completion. A busy invocation can never
+    // turn into a takeover or a paid resume, even if the other job pauses.
+    if (recheck) {
+      await wait(120);
+      const latest = await inspect(doc, false);
+      if (latest.state === 'complete') return latest;
+    }
     return { state: 'active' };
   }
 }

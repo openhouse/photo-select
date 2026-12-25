@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { setTimeout as wait } from 'node:timers/promises';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -175,6 +176,13 @@ it.each([true, false])('resumes between readers without repeating a request (val
   // Four Level 1 groups, then the eight survivors in a single Level 2 group.
   expect(sent).toHaveLength(10);
   expect(new Set(sent.map((x) => JSON.stringify(x))).size).toBe(10);
+  // Reproduce the last lock outliving the final journal entry.
+  const { retry } = await exclusive(hold.workspace, async () => {
+    const retry = run();
+    await wait(35);
+    return { retry };
+  });
+  expect((await retry).state).toBe('complete');
   expect((await run()).state).toBe('complete');
   expect(sent).toHaveLength(10);
 });
