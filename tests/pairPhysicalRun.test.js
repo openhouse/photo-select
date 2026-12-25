@@ -171,3 +171,69 @@ test('a conflicting destination is preserved and never treated as a completed de
   expect(jpgs(root)).toHaveLength(3);
   expect(jpgs(root + '/_level-001')).toHaveLength(3);
 });
+
+async function authorizeHeld(workspace) {
+  const { Journal } = await import('../src/pair/journal.js');
+  const j = await Journal.open(workspace, loadPlan(workspace).digest);
+  const row = j.get('1-0');
+  const attempts = [row.meta.attempts.at(-1).hash];
+  j.set('recovery-upgrade', { attempts });
+  return { row, used: j.used, open: () => Journal.open(workspace, loadPlan(workspace).digest) };
+}
+
+test('recovers a complete ballot locally, replays readback and files the union without rebilling', async () => {
+  const { run, workspace, root, log } = await setup(5);
+  const result = await run((luna, files) => luna ? uniform(true, files, 'aside') :
+    reply(false, files, JSON.stringify({
+      minutes: [{ speaker: 'Not on roster', text: 'Take these.' }],
+      decisions: files.map(filename => ({filename,decision:'keep',reason:'Motion'})),
+    })));
+  expect(result.state).toBe('held');
+  expect((await run(() => { throw Error('Unexpected send'); })).state).toBe('held');
+  const { row, used, open } = await authorizeHeld(workspace);
+  for (let i=0; i<2; i++) {
+    const recovered = await run(() => { throw Error('Unexpected send'); });
+    expect(recovered.state).toBe('complete');
+    const j = await open();
+    expect(j.used).toEqual(used);
+    const { luna, meta } = j.get('1-0');
+    expect(luna).toEqual(row.luna);
+    expect(meta.attempts).toEqual(row.meta.attempts);
+    expect(meta.receipt.recovery).toBeTruthy();
+    const raw = JSON.parse(fs.readFileSync(workspace+'/level-001/replies/'+meta.receipt.hash+'.json'));
+    const {describeReply}=await import('../src/core/pairReadback.js');
+    expect(describeReply('meta',meta,raw,loadPlan(workspace).plan.policy)).toContain('Recovered');
+  }
+  expect(log).toHaveLength(2);
+  expect(jpgs(root+'/_keep')).toHaveLength(5);
+  expect(jpgs(root+'/_level-001')).toHaveLength(5);
+});
+test.each(['partial','missing','fails-again'])('one authorized replacement preserves other reader and debt, %s',async kind=>{
+  const {run,workspace,root,log}=await setup(5);
+  const first=await run((luna,files)=>{
+    if(luna)return uniform(true,files,'aside');
+    return kind==='missing'?new Response('',{status:504}):uniform(false,files.slice(1),'keep');
+  });
+  expect(first.state).toBe(kind==='missing'?'service':'held');
+  const {row,used,open}=await authorizeHeld(workspace);
+  const again=async()=>run((luna,files)=>{
+    expect(luna).toBe(false);
+    expect(files).toEqual(row.meta.wire.files);
+    return kind==='fails-again'?reply(false,files,'{'):uniform(false,files,'keep');
+  });
+  for(let i=0;i<2;i++){
+    const x=await again();
+    expect(x.state).toBe(kind==='fails-again'?'held':kind==='missing'?'settlement-required':'complete');
+    const j=await open();
+    const {meta,luna}=j.get('1-0');
+    expect(luna).toEqual(row.luna);
+    expect(meta.attempts[0]).toEqual(row.meta.attempts[0]);
+    expect(meta.wire).toEqual(row.meta.wire);
+    expect(meta.attempts).toHaveLength(2);
+    expect(meta.replacementFor).toBe(meta.attempts[0].hash);
+    expect(j.used.meta.requests).toBe(used.meta.requests+1);
+    expect(j.used.meta.micros).toBe(used.meta.micros+meta.attempts[1].micros);
+    expect(jpgs(root+'/_keep')).toHaveLength(kind==='fails-again'?0:5);
+  }
+  expect(log).toHaveLength(3);
+});

@@ -5,7 +5,7 @@ import os from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
 import path from 'node:path';
 import { check, digest } from '../core/anthropic.js';
-import { release, workerPolicy, serviceUpgrade, workingUpgrade } from './speakerUpgrade.js';
+import { release, workerPolicy, serviceUpgrade, workingUpgrade, recoveryUpgrade } from './speakerUpgrade.js';
 import { compareShortcut } from '../core/pairShortcut.js';
 import { exclusive, Journal, put, readSafe } from './journal.js';
 import { loadPlan, verifyText } from './plan.js';
@@ -77,11 +77,12 @@ async function inspect(doc, recheck = true) {
     return await exclusive(root, async () => {
       await verifyEdition(inv);
       const j = await Journal.open(root, doc.digest);
-      const physical = workingUpgrade(doc, j);
+      const pass = recoveryUpgrade(doc, j);
+      const physical = pass || workingUpgrade(doc, j);
       const service = !physical && serviceUpgrade(root, j);
       const upgrade = physical || service || j.get('speaker-upgrade');
       if (upgrade) {
-        const name = physical ? 'working' : service?.stoppedTip ? 'transport' : service ? 'service' : 'speaker';
+        const name = pass?.filenameAttempt ? 'filename' : pass ? 'recovery' : physical ? 'working' : service?.stoppedTip ? 'transport' : service ? 'service' : 'speaker';
         check(digest(upgrade) === digest(readSafe(path.join(root, name + '-upgrade.json'))) &&
           upgrade.workers===doc.plan.policy.sharedWorkers, 'Changed upgrade receipt.');
       }
@@ -106,13 +107,15 @@ async function inspect(doc, recheck = true) {
       // charges, incomplete pilots and level-wide stops need reconciliation.
       let heldGroups = 0;
       for (const row of j.rows.values()) if (row.luna?.held || row.meta?.held) heldGroups++;
-      if (unresolvedAttempts(j).length || (!launch && heldGroups))
+      const approved = new Set(pass?.attempts);
+      if (unresolvedAttempts(j).some(x => !approved.has(x.attempt)) || (!launch && heldGroups))
         return {
           state: 'HOLD',
           next: 'Inspect pair status and reconcile outstanding requests before resuming.',
         };
       if (state === 'complete') return { state };
-      if (state && !['started', 'paused', 'pilot-complete'].includes(state))
+      if (state && !['started', 'paused', 'pilot-complete'].includes(state) &&
+          !(pass && j.hash === digest([pass.stoppedTip, pass.filenameAttempt ? 'filename-upgrade' : 'recovery-upgrade', pass])))
         return { state: 'HOLD', next: 'Inspect pair status before continuing.', reason: state };
       if (!launch) return { state: accepted ? 'approved' : state === 'pilot-complete' ? 'review' : 'pilot' };
       check(
@@ -161,7 +164,9 @@ export async function resolveProject(o, prepare, base) {
     const service = path.join(root, 'service-upgrade.json');
     const transport = path.join(root, 'transport-upgrade.json');
     const working = path.join(root, 'working-upgrade.json');
-    const revision = exists(working) ? working : exists(transport) ? transport :
+    const recovery = path.join(root, 'recovery-upgrade.json');
+    const filename = path.join(root, 'filename-upgrade.json');
+    const revision = exists(filename) ? filename : exists(recovery) ? recovery : exists(working) ? working : exists(transport) ? transport :
       exists(service) ? service : path.join(root, 'speaker-upgrade.json');
     if (exists(revision)) doc.plan.policy = workerPolicy(doc.plan.policy, readSafe(revision), doc.digest, release());
     compareShortcut(o, doc);

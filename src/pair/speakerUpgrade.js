@@ -274,6 +274,10 @@ export function workingBinding(doc, output, create = false) {
 }
 
 export function workingUpgrade(doc, j, proposal, stoppedTip, output) {
+  return workingChain(doc, j, release(), proposal, stoppedTip, output);
+}
+
+function workingChain(doc, j, version, proposal, stoppedTip, output) {
   const { root } = doc.plan,
     installed = j.get('working-upgrade'),
     file = workingFile(root);
@@ -291,7 +295,7 @@ export function workingUpgrade(doc, j, proposal, stoppedTip, output) {
     'Expected the original transport handoff.'
   );
   const { plan, launch, workers } = prior;
-  const base = { plan, launch, workers, release: release() };
+  const base = { plan, launch, workers, release: version };
   const revision = {
     ...base,
     predecessor: digest(prior),
@@ -328,4 +332,156 @@ export function workingUpgrade(doc, j, proposal, stoppedTip, output) {
 export function installWorkingUpgrade(root, j, revision) {
   if (!j.get('working-upgrade')) j.set('working-upgrade', revision);
   put(workingFile(root), revision);
+}
+
+// A drained, explicitly authorized one-time recovery may use only the original
+// failed attempt IDs in this receipt. Replacement IDs and future failures are
+// deliberately absent. The working directory and all older releases stay pinned.
+const workingRelease = '11623e9e8c71dcf50e3de2a43e28ac00ee85b6941588b89d5aee614ced6b6ad8';
+const recoveryFile = root => path.join(root, 'recovery-upgrade.json');
+
+function heldAttempts(doc, j) {
+  const attempts = [];
+  let skipped = 0;
+  const file = hash => path.join(doc.plan.root, 'level-001', 'replies', hash + '.json');
+  for (const [key, row] of j.rows) {
+    if (!/^\d+-\d+$/.test(key)) continue;
+    for (const role of roles) {
+      const lane = row[role];
+      for (const a of lane?.attempts ?? []) check(a.event, 'Drain all requests before recovery.');
+      if (!lane?.held) continue;
+      const peer = row[role === 'luna' ? 'meta' : 'luna'];
+      const index = Number(key.slice(2));
+      const group = doc.plan.groups[index];
+      if (!key.startsWith('1-') || !group || group.imageHold || doc.plan.pilot.includes(index) ||
+          lane.adopted || lane.replacementFor || lane.attempts.length !== 1 ||
+          !['invalid', 'uncertain', 'HTTP_504'].includes(lane.held) || !peer?.receipt || peer.held) {
+        skipped++;
+        continue;
+      }
+      const a = lane.attempts[0], other = peer.attempts.at(-1);
+      check(!row.joined && !lane.receipt && lane.left === 0 && a.event === lane.held &&
+        a.hash === digest([doc.digest, key, role, lane.wire.requestHash, 0]) &&
+        lane.wire.role === role && !lane.wire.nativeReceipt &&
+        digest(lane.wire.filenameHashes) === digest(group.ids) &&
+        digest(lane.wire.files.map(digest)) === digest(group.ids) &&
+        digest(lane.wire.roster) === digest(group.roster), 'Changed held request.');
+      if (lane.held === 'invalid') {
+        const raw = readSafe(file(a.hash));
+        check(a.rawHash === digest(raw) && a.responseId === digest([role, raw.id]) &&
+          Number.isSafeInteger(a.micros) && a.micros > 0, 'Changed held response.');
+      } else check(!a.rawHash && !fs.lstatSync(file(a.hash), { throwIfNoEntry: false }),
+        'Reconcile a late response before recovery.');
+      const speakerPatch = other?.event === 'invalid' && peer.speakerRecovery?.length > 0;
+      check((speakerPatch || ['verified', 'retry_recovered'].includes(other?.event)) &&
+        /^[a-f0-9]{64}$/.test(other.hash) && peer.receipt.hash === other.hash &&
+        peer.receipt.rawHash === other.rawHash && peer.receipt.requestHash === peer.wire.requestHash &&
+        peer.wire.role === (role === 'luna' ? 'meta' : 'luna') &&
+        digest(peer.wire.filenameHashes) === digest(group.ids) &&
+        digest(peer.wire.roster) === digest(group.roster), 'Unverified peer receipt.');
+      const raw = readSafe(file(other.hash));
+      const answer = readWire(peer.wire, raw);
+      check(digest(raw) === other.rawHash && digest([peer.wire.role, raw.id]) === other.responseId &&
+        (!speakerPatch || (answer.speakerMatches?.length &&
+          digest(answer.speakerMatches) === digest(peer.speakerRecovery))) &&
+        digest(answer.decisions) === digest(peer.decisions) && answer.costMicros === other.micros,
+        'Changed peer ballot.');
+      attempts.push(a.hash);
+    }
+  }
+  return { attempts: attempts.sort(), skipped };
+}
+
+// Replaying an already paid reply never grants another dispatch. Pin the
+// complete prior recovery (including its review copy and original allow-list)
+// before binding exactly one replacement to the new local interpreter.
+const recoveryRelease = 'c2caf3d5cb1d55272b62f6f13a38eae69f797e37117b89b6408621eb0bf65e56';
+const filenameFile = root => path.join(root, 'filename-upgrade.json');
+
+export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filenameAttempt) {
+  const file = filenameFile(doc.plan.root);
+  const exists = fs.lstatSync(file, { throwIfNoEntry: false });
+  const installed = j.get('filename-upgrade');
+  if (!installed && filenameAttempt === undefined) {
+    check(!exists, 'Missing filename upgrade record.');
+    return recoveryChain(doc, j, release(), proposal, stoppedTip, reviewCopy);
+  }
+  check(!exists || installed, 'Orphaned filename receipt.');
+  check(reviewCopy === undefined && !!proposal === (filenameAttempt !== undefined),
+    'Use only the approved filename recovery mode.');
+  const prior = recoveryChain(doc, j, recoveryRelease);
+  check(prior, 'Expected the original held-response recovery.');
+  const { plan, launch, workers, working } = prior;
+  const revision = {
+    ...prior,
+    predecessor: digest(prior),
+    stoppedTip: proposal ? stoppedTip : installed.stoppedTip,
+    release: release(),
+    filenameAttempt: proposal ? filenameAttempt : installed.filenameAttempt,
+  };
+  check([revision.stoppedTip, revision.filenameAttempt].every(x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x)) &&
+    !prior.attempts.includes(revision.filenameAttempt) && (!installed || digest(installed) === digest(revision)),
+    'Changed filename upgrade or replacement attempt.');
+  if (exists) check(digest(readSafe(file)) === digest(revision), 'Changed filename receipt.');
+  else check(proposal, 'Missing filename receipt.');
+  if (proposal) {
+    const status = j.get('status'), schedule = j.get('schedule');
+    checkDestination(doc, working);
+    check(digest(proposal) === digest({ plan, launch, workers, release: revision.release }) &&
+      j.hash === (installed ? digest([stoppedTip, 'filename-upgrade', revision]) : stoppedTip) &&
+      status?.level === 1 && ['paused', 'service', 'held'].includes(status.state) &&
+      schedule?.level === 1 && roles.every(r => schedule.active?.[r] === 0),
+      'Pause and drain before approving filename recovery.');
+    for (const [key, row] of j.rows)
+      if (/^\d+-\d+$/.test(key))
+        for (const role of roles)
+          for (const a of row[role]?.attempts ?? []) check(a.event, 'Drain all requests before recovery.');
+  }
+  return revision;
+}
+
+function recoveryChain(doc, j, version, proposal, stoppedTip, reviewCopy) {
+  const file = recoveryFile(doc.plan.root);
+  const exists = fs.lstatSync(file, { throwIfNoEntry: false });
+  const installed = j.get('recovery-upgrade');
+  if (!proposal && !installed) {
+    check(!exists, 'Missing recovery upgrade record.');
+    return;
+  }
+  const prior = workingChain(doc, j, workingRelease);
+  check(prior, 'Expected a working folder upgrade.');
+  const { plan, launch, workers, working } = prior;
+  const base = { plan, launch, workers, release: version };
+  if (proposal) {
+    const status = j.get('status'), schedule = j.get('schedule');
+    checkDestination(doc, working);
+    check(digest(proposal) === digest(base) &&
+      j.hash === (installed ? digest([stoppedTip, 'recovery-upgrade', installed]) : stoppedTip) &&
+      status?.level === 1 && ['paused', 'service', 'held'].includes(status.state) &&
+      schedule?.level === 1 && roles.every(r => schedule.active?.[r] === 0),
+      'Pause and drain before approving one recovery pass.');
+  }
+  const { attempts, skipped } = proposal ? heldAttempts(doc, j) : installed;
+  const copy = proposal ? reviewCopy : installed.reviewCopy;
+  check(copy === undefined || (typeof copy === 'string' && /^[a-f0-9]{64}$/.test(copy)),
+    'Expected an exact review-copy digest.');
+  const revision = { ...base, predecessor: digest(prior), stoppedTip: proposal ? stoppedTip : installed.stoppedTip,
+    working, attempts, skipped, ...(copy && { reviewCopy: copy }) };
+  check(/^[a-f0-9]{64}$/.test(revision.stoppedTip) && Array.isArray(attempts) && attempts.length &&
+    attempts.every((a, i) => /^[a-f0-9]{64}$/.test(a) && (!i || a > attempts[i - 1])) &&
+    Number.isSafeInteger(skipped) && skipped >= 0 && (!installed || digest(installed) === digest(revision)),
+    'Missing or changed recovery attempt set.');
+  if (exists) check(digest(readSafe(file)) === digest(revision), 'Changed recovery receipt.');
+  else check(proposal, 'Missing recovery receipt.');
+  return revision;
+}
+
+export function installRecoveryUpgrade(root, j, revision) {
+  const filename = Object.hasOwn(revision, 'filenameAttempt');
+  const key = filename ? 'filename-upgrade' : 'recovery-upgrade';
+  const installed = j.get(key);
+  check(j.hash === (installed ? digest([revision.stoppedTip, key, revision]) : revision.stoppedTip) &&
+    (!installed || digest(installed) === digest(revision)), 'Stale upgrade receipt.');
+  if (!installed) j.set(key, revision);
+  put(filename ? filenameFile(root) : recoveryFile(root), revision);
 }

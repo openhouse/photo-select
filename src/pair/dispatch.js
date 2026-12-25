@@ -4,6 +4,7 @@ import { check, digest } from '../core/anthropic.js';
 import { isBillingLimitError } from '../core/providerErrors.js';
 import { CacheWindow, roles, reserve } from '../core/pairedPlan.js';
 import { transientFailure } from '../core/pairRecovery.js';
+import { recoveredReply, readReceipt } from '../core/pairReceipt.js';
 import { checkDispatch } from '../core/pairWire.js';
 import { put, readSafe } from './journal.js';
 import { readWire, sendWire, PAIR_PROFILE } from './wire.js';
@@ -58,24 +59,32 @@ function update(ctx, key, r, fn) {
   ctx.j.set(key, { ...row, [r]: state });
 }
 
+// A recovery upgrade pins the failed attempt, never the group alone. Its
+// successor has a new ordinal and can never match this grant on restart.
+export function targeted(ctx, s) {
+  return !!(s?.held && ctx.recoveryAttempts?.has(last(s)?.hash));
+}
+
 export function claim(ctx, key, group) {
   const old = ctx.j.get(key) ?? {};
   if (old.joined) return true;
   const prices = {};
   for (const r of roles) {
     if (r === 'luna' && group.proof) continue;
-    if (!old[r] || (old[r].held && last(old[r]).hash === ctx.replace))
+    if (!old[r] || targeted(ctx, old[r]) || (old[r].held && last(old[r]).hash === ctx.replace))
       prices[r] = PAIR_PROFILE[r].reserveMicros;
   }
   if (Object.keys(prices).length === 0) return true;
-  const slots = reserve(ctx.j.used, ctx.plan.policy.caps, prices, true);
+  const once = roles.some(r => targeted(ctx, old[r]));
+  const slots = reserve(ctx.j.used, ctx.plan.policy.caps, prices, !once);
   if (!slots) return false;
   const row = { ...old };
   for (const r of Object.keys(prices)) {
     const s = old[r];
     row[r] = { left: slots[r].requests, reserve: prices[r], attempts: s?.attempts ?? [] };
     if (s) {
-      row[r].replacementFor = ctx.replace;
+      check(s.reserve === prices[r], 'Prior charge reservation changed.');
+      row[r].replacementFor = last(s).hash;
       if (s.wire) row[r].wire = s.wire;
     }
   }
@@ -94,6 +103,10 @@ function record(ctx, key, r, raw) {
   } catch (e) {
     problem = e.code === 'PARSE' ? 'parse' : 'invalid';
     meter = e.meter;
+    if (problem === 'invalid' && ctx.recoveryAttempts?.has(s.replacementFor)) {
+      answer = recoveredReply(s.wire, raw);
+      if (answer) meter = answer;
+    }
   }
   const responseId = raw?.id ? digest([r, raw.id]) : null;
   const duplicate = responseId && ctx.responseIds.has(responseId);
@@ -125,6 +138,7 @@ function record(ctx, key, r, raw) {
     if (success) {
       x.decisions = answer.decisions;
       x.receipt = { hash: a.hash, rawHash: a.rawHash, requestHash: x.wire.requestHash };
+      if (answer.warning) x.receipt.recovery = answer.warning;
     } else if (retry) x.repair = true;
     else {
       x.held = problem;
@@ -175,7 +189,7 @@ export function reconcile(ctx, key) {
         check(digest(raw) === a.rawHash, 'Saved response changed.');
         check(!raw?.id || digest([r, raw.id]) === a.responseId, 'Changed response identity.');
         if (s.receipt?.hash === a.hash) {
-          const result = readWire(s.wire, raw);
+          const result = readReceipt(s.wire, raw, s.receipt);
           check(
             digest(result.decisions) === digest(s.decisions) && result.costMicros === a.micros,
             'Saved votes changed.'
@@ -188,6 +202,40 @@ export function reconcile(ctx, key) {
         else if (!s.adopted) fail(ctx, key, r, 'uncertain');
       }
     }
+  }
+}
+
+// Only after reconcile verified every stored reply. Keep the original
+// invalid event and meter intact. A local vote spends no new slot.
+export function recoverHeld(ctx, key, group) {
+  const row = ctx.j.get(key);
+  for (const r of roles) {
+    const s = row?.[r];
+    if (!targeted(ctx, s)) continue;
+    const a = last(s), w = s.wire;
+    const peer = row[r === 'luna' ? 'meta' : 'luna'];
+    check(!row.joined && peer?.receipt && !peer.held && !s.adopted && !s.receipt &&
+      !s.left && s.attempts.length === 1 && a.event === s.held &&
+      ['invalid', 'uncertain', 'HTTP_504'].includes(a.event) &&
+      w.role === r && digest(w.filenameHashes) === digest(group.ids) &&
+      digest(w.roster) === digest(group.roster) &&
+      (!group.hashes || group.hashes[roles.indexOf(r)] === w.requestHash) &&
+      a.hash === digest([ctx.id, key, r, w.requestHash, 0]), 'Unbound recovery attempt.');
+    if (s.held !== 'invalid') {
+      check(!a.rawHash && !a.responseId && !a.micros, 'Unexpected prior response.');
+      continue;
+    }
+    const raw = readSafe(fileFor(ctx, a.hash));
+    check(a.rawHash === digest(raw) && a.responseId === digest([r, raw.id]) && a.micros > 0,
+      'Invalid recovery evidence.');
+    const answer = recoveredReply(w, raw);
+    if (!answer) continue;
+    check(answer.costMicros === a.micros, 'Changed recovery cost.');
+    update(ctx, key, r, x => {
+      delete x.held;
+      x.decisions = answer.decisions;
+      x.receipt = { hash: a.hash, rawHash: a.rawHash, requestHash: w.requestHash, recovery: answer.warning };
+    });
   }
 }
 

@@ -162,8 +162,9 @@ function readPanel(msg, files, roster) {
   return { ...vote, minutes: value.minutes, speakerMatches };
 }
 
-export function readWire(wire, raw) {
-  const { role, files, roster, prefixTokens, cacheKey } = wire;
+// Strict reading and local ballot recovery must verify the same provider envelope.
+export function readEnvelope(wire, raw) {
+  const { role, prefixTokens, cacheKey } = wire;
   const s = profile(role);
   const luna = role === 'luna';
   check(typeof raw?.id === 'string' && raw.id.trim() && !raw.error, 'Missing response identity.');
@@ -211,6 +212,25 @@ export function readWire(wire, raw) {
             blocks[0]?.type === 'text' &&
             typeof blocks[0].text === 'string'));
     check(valid, 'Unexpected response blocks.');
+    return { meter, msg };
+  } catch (error) {
+    throw heldAnswer(error, meter);
+  }
+}
+
+function heldAnswer(error, meter) {
+  // Only a malformed *model answer* may use the pre-reserved parse repair.
+  return Object.assign(Error('Paired answer held.'), {
+    code: error instanceof SyntaxError ? 'PARSE' : 'INVALID_REPLY',
+    meter,
+  });
+}
+
+export function readWire(wire, raw) {
+  const { meter, msg } = readEnvelope(wire, raw);
+  const { files, roster } = wire;
+  const luna = wire.role === 'luna';
+  try {
     // Ordinary selection accepted free-text speaker fields. Only a bound
     // historical receipt can carry those labels forward, for dialogue review.
     const historical = wire.nativeReceipt;
@@ -236,10 +256,6 @@ export function readWire(wire, raw) {
     }
     return { ...meter, ...readPanel(msg, files, roster) };
   } catch (error) {
-    // Only a malformed *model answer* may use the pre-reserved parse repair.
-    throw Object.assign(Error('Paired answer held.'), {
-      code: error instanceof SyntaxError ? 'PARSE' : 'INVALID_REPLY',
-      meter,
-    });
+    throw heldAnswer(error, meter);
   }
 }

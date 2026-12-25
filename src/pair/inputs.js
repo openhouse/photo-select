@@ -414,7 +414,7 @@ export async function prepareItem(item, binding, failures) {
   if (binding) {
     requireInput(binding.pilotFirst && binding.basis === 'catch-up');
     const filed = materialized(binding.sourceDir, item.location, item.filename);
-    requireInput(hash((await readOnce(filed, item.filingStamp)).bytes) === item.hash, 'Filing differs from archive.');
+    requireInput(hash((await readOnce(filed, item.filingStamp)).bytes) === (item.originalHash ?? item.hash), 'Filing differs from archive.');
   }
   let prepared;
   try {

@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { check, digest } from '../src/core/anthropic.js';
 import { compact, describeReply, joint, progress, readerPhase } from '../src/core/pairReadback.js';
+import { resolveImageHold } from '../src/pair/imageHolds.js';
 import { readSafe } from '../src/pair/journal.js';
 
 function load(root) {
@@ -20,6 +21,7 @@ function load(root) {
 export function follow(root, { summary = false, color = false, pilot = false } = {}) {
   const { id, policy, tags } = load(root);
   const file = path.join(root, 'events.ndjson');
+  const holds = new Map();
   const state = { policy, rows: new Map(), imageHolds: 0 };
   let hash = id, bytes = 0, initial = true, lastTime = 0, identity;
   function render(key, row, old = {}) {
@@ -52,6 +54,7 @@ export function follow(root, { summary = false, color = false, pilot = false } =
         tip.bytes >= bytes,
       'Journal changed.',
     );
+    const heldBefore = state.imageHolds;
     const lines = [], previous = state.status, prior = state.schedule;
     if (bytes < tip.bytes) {
       const input = fs.createReadStream(file, { start: bytes, end: tip.bytes - 1 });
@@ -62,13 +65,19 @@ export function follow(root, { summary = false, color = false, pilot = false } =
         bytes += Buffer.byteLength(line) + 1;
         if (key === 'status') {
           if (state.status && row.level !== state.status.level) {
+            holds.clear();
             state.imageHolds = 0;
           }
           state.status = row;
         }
         if (key === 'schedule') state.schedule = row;
         if (key === 'launch') state.full = true;
-        if (/^(decode-part|group-check)-/.test(key)) for (const x of row.rows) if (x.hold) state.imageHolds += x.hold.ids.length;
+        if (/^(decode-part|group-check)-/.test(key)) for (const x of row.rows) if (x.hold) {
+          holds.set(x.index, x.hold);
+          state.imageHolds += x.hold.ids.length;
+        }
+        if (key === 'recovery-upgrade' && row.reviewCopy)
+          state.imageHolds -= resolveImageHold(root, id, row, holds).ids.length;
         if (!/^\d+-\d+$/.test(key)) continue;
         const old = state.rows.get(key);
         state.rows.set(key, compact(row));
@@ -82,7 +91,7 @@ export function follow(root, { summary = false, color = false, pilot = false } =
       return message;
     }
     // Show a recovery change even if neither reader has a new reply yet.
-    const transition = prior?.draining !== state.schedule?.draining ||
+    const transition = heldBefore !== state.imageHolds || prior?.draining !== state.schedule?.draining ||
       ['luna', 'meta'].some(r => readerPhase(prior, r) !== readerPhase(state.schedule, r));
     if (!initial && !transition && !lines.length && now - lastTime < 60000 && state.status === previous) return '';
     lastTime = now;

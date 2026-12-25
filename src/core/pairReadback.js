@@ -2,7 +2,7 @@
 import { stripVTControlCharacters } from 'node:util';
 import { check, digest } from './anthropic.js';
 import { credentialLike } from './githubBridge.js';
-import { readWire } from './pairWire.js';
+import { readReceipt } from './pairReceipt.js';
 
 const roles = ['luna', 'meta'];
 const count = (n) => n.toLocaleString('en-US');
@@ -30,7 +30,7 @@ export function describeReply(role, s, raw, policy, color = false, tags = new Ma
       digest([role, raw.id]) === a.responseId,
     'Changed reply.',
   );
-  const { minutes, decisions, costMicros, dialogueReview, speakerMatches = [] } = readWire(wire, raw);
+  const { minutes, decisions, costMicros, dialogueReview, warning, speakerMatches = [] } = readReceipt(wire, raw, receipt);
   check(costMicros === a.micros && digest(decisions) === digest(s.decisions), 'Changed votes.');
   const profile = policy.profile[role],
     base = policy.curators;
@@ -53,10 +53,11 @@ export function describeReply(role, s, raw, policy, color = false, tags = new Ma
     additions
       ? 'Additional curators from people tags · ' + (credits.join(' · ') || 'none')
       : 'Recorded roster · ' + list(wire.roster) + ' · additions uncertain',
+    ...(warning ? ['Recovered photographic decisions · ' + warning + ' · review original dialogue'] : []),
     ...(dialogueReview ? ['Historical speaker labels differ from the roster.'] : []),
     ...(matches.size ? ['Resolved speaker labels · ' + [...matches].join(' · ')] : []),
     '— Discussion —',
-    ...minutes.map((m) => '  • ' + highlight(clean(m.speaker), color) + ': ' + clean(m.text)),
+    ...minutes.map((m) => '  • ' + highlight(clean(m.speaker || '[unattributed]'), color) + ': ' + clean(m.text || '[missing text]')),
   ];
   const kept = decisions.filter((d) => d.decision === 'keep').length;
   lines.push('— Decisions — ' + kept + ' keep / ' + (decisions.length - kept) + ' aside');

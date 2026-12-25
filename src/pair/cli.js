@@ -25,7 +25,7 @@ photo-select pair plan --dir DIR --workspace NEW --basis fresh|adopt-luna
   [--luna-workers N] [--meta-workers N] [--luna-budget-usd USD] [--meta-budget-usd USD]
   [--luna-request-limit N] [--meta-request-limit N]
 photo-select pair status --workspace DIR
-photo-select pair upgrade --workspace DIR --approve PLAN_DIGEST --release RELEASE_DIGEST --workers N [--service-recovery | --transport-recovery --stopped-tip HASH | --working-root DIR --stopped-tip HASH] [--dry-run]
+photo-select pair upgrade --workspace DIR --approve PLAN_DIGEST --release RELEASE_DIGEST --workers N [--service-recovery | --transport-recovery --stopped-tip HASH | --working-root DIR --stopped-tip HASH | --recover-held --stopped-tip HASH [--review-copy SHA256] | --recover-filename ATTEMPT --stopped-tip HASH] [--dry-run]
 photo-select pair run|resume --workspace DIR --approve DIGEST --accept-private-inputs
   --accept-retention --allow-cold --allow-repair --confirm-editorial-review
   [--working-root ABSOLUTE_SIBLING] [--replace ATTEMPT (resume only)]
@@ -75,7 +75,7 @@ function options(cmd, args) {
       ],
       ['no-people', 'no-recurse'],
     ],
-    upgrade: [['workspace','approve','workers','release','stopped-tip','working-root'],['service-recovery','transport-recovery','dry-run']],
+    upgrade: [['workspace','approve','workers','release','stopped-tip','working-root','review-copy','recover-filename'],['service-recovery','transport-recovery','recover-held','dry-run']],
     status: [['workspace'], []],
     run: [['workspace', 'approve', 'skip-editorial-review', 'working-root'], consent],
     resume: [['workspace', 'approve', 'replace', 'skip-editorial-review', 'working-root', 'approve-intake', 'intake-people-file'], consent],
@@ -94,9 +94,13 @@ function options(cmd, args) {
   if (cmd === 'upgrade') check(values.approve && values.release && values.workers,
     'Specify the original plan, reviewed release and worker count.');
   if (cmd === 'upgrade') check(
-    !!(values['transport-recovery'] || values['working-root']) === !!values['stopped-tip'] &&
-    [values['service-recovery'], values['transport-recovery'], values['working-root']].filter(Boolean).length <= 1,
+    !!(values['transport-recovery'] || values['working-root'] || values['recover-held'] || values['recover-filename']) === !!values['stopped-tip'] &&
+    [values['service-recovery'], values['transport-recovery'], values['working-root'], values['recover-held'], values['recover-filename']].filter(Boolean).length <= 1,
     'Specify exactly one recovery and its stopped tip.');
+  if (values['recover-filename']) check(/^[a-f0-9]{64}$/.test(values['recover-filename']),
+    'Use --recover-filename with an exact attempt digest.');
+  if (values['review-copy']) check(values['recover-held'] && /^[a-f0-9]{64}$/.test(values['review-copy']),
+    'Use --review-copy SHA256 only with --recover-held.');
   if (values['approve-intake']) check(!values.replace && /^[a-f0-9]{64}$/.test(values['approve-intake']),
     'Use the exact intake digest separately from any replacement.');
   return values;

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { digest, check } from '../core/anthropic.js';
 import { joinVotes, makeGroups } from '../core/pairedPlan.js';
+import { resolveImageHold } from '../pair/imageHolds.js';
 import { readSafe } from '../pair/journal.js';
 
 const ids = items => items.map(x => x.id);
@@ -92,7 +93,8 @@ export function openReader(workspace) {
   const map = new Map(items.map(x=>[x.id,x]));
   check(map.size === items.length && new Set(items.map(x=>x.filename)).size === items.length,
     'Repeated source identity.');
-  const log = path.join(root,'events.ndjson'), cuts = new Map(), holds = new Set();
+  const log = path.join(root,'events.ndjson'), cuts = new Map(), holds = new Map();
+  let review;
   let state = 'waiting', hash = id, bytes = 0, identity, failed = false;
   async function read() {
     check(!failed, 'Reopen the reader after a failed or concurrent read.');
@@ -118,11 +120,21 @@ export function openReader(workspace) {
             }
             state = row.state;
           } else if (/^(decode-part|group-check)-/.test(key)) {
-            for (const entry of row.rows) if (entry.hold) holds.add(entry.index);
+            for (const entry of row.rows) if (entry.hold) holds.set(entry.index, entry.hold);
+          } else if (key === 'recovery-upgrade' && row.reviewCopy) {
+            review = resolveImageHold(root, id, row, holds);
+            check(map.get(review.id)?.hash === review.originalHash &&
+              digest(plan.groups[review.index].ids) === digest(review.ids), 'Changed review group.');
           } else if (/^\d+-\d+$/.test(key)) {
             const [level,index] = key.split('-').map(Number);
             check(cuts.has(level), 'Group precedes level.');
             check(level !== first || !holds.has(index), 'Paid decision for a held image group.');
+            if (level === first && index === review?.index) {
+              for (const [k, lane] of [row.luna, row.meta].entries()) {
+                if (lane?.wire) check(lane.wire.requestHash === review.hashes[k], 'Changed review request.');
+                if (lane?.receipt) check(lane.receipt.requestHash === review.hashes[k], 'Changed review receipt.');
+              }
+            }
             cuts.get(level).receive(index,row);
           }
         }

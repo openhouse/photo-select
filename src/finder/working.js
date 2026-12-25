@@ -1,6 +1,7 @@
-// RFC 0026. Independent physical copies. No source writes, no replacement.
+// RFC 0026. Independent physical copies. Never write to the source or overwrite a working file.
 import fs, { constants as C } from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
 import { check, digest } from '../core/anthropic.js';
 import { exclusive, folder, readSafe, put } from '../pair/journal.js';
@@ -157,6 +158,124 @@ function exact(dir, names) {
   check(!expected.size, 'Missing filed photographs.');
 }
 
+function syncFolder(dir) {
+  const fd = dirOpen(dir);
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// Private stage and receipts are published exclusively. A process death during
+// a write leaves only a uniquely named partial, never a partial working photo.
+async function publish(dir, target, data) {
+  const tmp = path.join(dir, '.partial-' + randomUUID());
+  fs.writeFileSync(tmp, data, { flag: 'wx', mode: 0o600, flush: true });
+  await renameExclusive(tmp, target);
+  syncFolder(dir);
+}
+
+// Called only under withWorkingRoot's writer lock. The immutable staging block
+// still describes the original. Record both file identities before either move.
+// A completed transaction follows its filing receipt into subsequent rounds.
+async function installReviewCopy(item, meta, layout, closed, guard) {
+  const { reviewCopy: copy, ...original } = item;
+  const file = original.path, source = path.dirname(file);
+  const frozen = stat(copy.path);
+  check(
+    /^[0-9a-f]{64}$/.test(copy.hash) && copy.hash !== item.hash &&
+      frozen?.isFile() && frozen.uid === BigInt(process.getuid()) && !(frozen.mode & 0o077n) &&
+      fs.realpathSync(copy.path) === copy.path && !copy.path.startsWith(source + path.sep),
+    'Unsafe frozen review copy.'
+  );
+  const frozenStamp = verified(copy.path, copy);
+  guard();
+  const metadata = dirIdentity(meta);
+  const root = folder(meta, 'review-copies'), dir = folder(root, item.id);
+  syncFolder(meta);
+  syncFolder(root);
+  const parked = path.join(dir, 'original.jpg'), stage = path.join(dir, 'candidate');
+  const ready = path.join(dir, 'ready.json'), active = path.join(dir, 'active.json');
+  const archive = path.join(source, leaf(layout.level), item.filename);
+  const identity = dirIdentity(dir);
+  const binding = digest({
+    layout, id: item.id, originalHash: item.hash, original: item.stamp,
+    backup: item.archiveStamp, copy, frozenStamp, metadata, dir: identity,
+  });
+  const validate = () => {
+    guard();
+    check(
+      dirIdentity(meta) === metadata && dirIdentity(dir) === identity &&
+        generation(archive) === item.archiveStamp && fs.realpathSync(copy.path) === copy.path &&
+        generation(copy.path) === frozenStamp,
+      'Review copy or archive changed.'
+    );
+  };
+  validate();
+  check(!closed || stat(active), 'Missing filed review copy receipt.');
+  if (!stat(ready)) {
+    check(!stat(parked) && !stat(active) && generation(file) === item.stamp, 'Unexpected working original.');
+    verified(file, item);
+    if (!stat(stage)) {
+      const fd = fs.openSync(copy.path, C.O_RDONLY | C.O_NOFOLLOW | C.O_NONBLOCK);
+      try {
+        check(stamp(fs.fstatSync(fd, { bigint: true })) === frozenStamp, 'Changed frozen file.');
+        const bytes = fs.readFileSync(fd);
+        check(digest(bytes) === copy.hash, 'Changed review copy.');
+        await publish(dir, stage, bytes);
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+    validate();
+    await publish(dir, ready, JSON.stringify({ binding, stage: verified(stage, copy) }));
+  }
+  const record = readSafe(ready);
+  check(record.binding === binding, 'Changed review copy binding.');
+  if (!stat(active)) {
+    validate();
+    if (!stat(parked)) {
+      check(generation(file) === item.stamp && generation(stage) === record.stage, 'Changed staged pair.');
+      await renameExclusive(file, parked);
+    }
+    validate();
+    const old = verified(parked, original);
+    check(sameCopy(item.stamp, old), 'Changed parked original.');
+    if (stat(stage)) {
+      check(generation(stage) === record.stage, 'Changed staged review copy.');
+      await renameExclusive(stage, file);
+    }
+    validate();
+    const current = verified(file, copy);
+    check(sameCopy(record.stage, current), 'Changed published review copy.');
+    syncFolder(source);
+    syncFolder(dir);
+    await publish(dir, active, JSON.stringify({ binding: digest(record), old, current }));
+  }
+  const receipt = readSafe(active);
+  check(
+    receipt.binding === digest(record) && sameCopy(record.stage, receipt.current) &&
+      sameCopy(item.stamp, receipt.old) && !stat(stage),
+    'Conflicting review copy receipt.'
+  );
+  if (stat(file)) check(generation(file) === receipt.current, 'Changed working review copy.');
+  else if (!closed) {
+    const filed = ['_keep', '_aside'].map(d => path.join(source, d, item.filename)).filter(f => stat(f));
+    check(filed.length === 1 && sameCopy(receipt.current, verified(filed[0], copy)),
+      'Missing or substituted review copy.');
+  } // A sealed parent replays its move receipt even after a child has moved the keeper.
+  const checkParked = () => {
+    validate();
+    check(generation(parked) === receipt.old, 'Parked original changed.');
+  };
+  checkParked();
+  return {
+    working: { ...original, hash: copy.hash, originalHash: item.hash, stamp: receipt.current },
+    checkParked,
+  };
+}
+
 // Before every request verify the physical copy, immutable backup and original
 // inventory separately. Reopening a completed parent does not recreate keepers
 // that have already moved through its child.
@@ -226,12 +345,22 @@ export async function workingLevel(ctx, source, base, extra, previousKeeps, clos
   } finally {
     fs.closeSync(archiveFd);
   }
+  const reviews = new Map();
+  for (const item of map.values()) {
+    if (!item.reviewCopy) continue;
+    check(first, 'Review copy belongs to the first working level.');
+    reserve(source, plan);
+    const { working, checkParked } = await installReviewCopy(item, meta, layout, closed, guard);
+    map.set(item.id, working);
+    reviews.set(item.id, checkParked);
+  }
   for (const item of extra.items) register(item, item.archiveStamp, item.stamp);
   function verify(ids) {
     guard();
     reserve(source, plan);
     for (const key of ids) {
       const x = map.get(key);
+      reviews.get(key)?.();
       check(
         x && generation(x.path) === x.stamp && generation(path.join(archive, x.filename)) === x.archiveStamp,
         'Working photograph or backup changed.'
@@ -297,6 +426,7 @@ export async function workingLevel(ctx, source, base, extra, previousKeeps, clos
     const expected = { keep: [], aside: [] };
     for (const [key, x] of map) {
       const { target, proof } = filed.get(key);
+      reviews.get(key)?.();
       check(generation(path.join(archive, x.filename)) === x.archiveStamp, 'Archive changed before close.');
       if (!descended || !kept.has(key))
         check(generation(target) === proof, 'Incomplete filing before close.');

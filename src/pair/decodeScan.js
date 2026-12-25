@@ -1,5 +1,7 @@
 // Local, post-pilot, Level 1 only. Preserve the original indices on both lanes.
 // The journal binds the exact verifier and checkpoint data to the original plan.
+import path from 'node:path';
+import { resolveImageHold } from './imageHolds.js';
 import { check, digest } from '../core/anthropic.js';
 import { bounded } from './inputs.js';
 import { positive, runtimeDigest } from './plan.js';
@@ -33,15 +35,19 @@ export function scanBinding(doc, j, cmd, o) {
 }
 
 export function scanSummary(j, photos) {
-  const imageHolds = [];
+  const holds = new Map();
   let checkedGroups = 0, checkedPhotos = 0;
   for (const [k, v] of j.rows) if (k.startsWith('decode-part-') || k.startsWith('group-check-')) {
     checkedGroups += v.rows.length;
     for (const row of v.rows) {
       checkedPhotos += row.images.length;
-      if (row.hold) imageHolds.push(row.hold);
+      if (row.hold) holds.set(row.index, row.hold);
     }
   }
+  const revision = j.get('recovery-upgrade');
+  if (revision?.reviewCopy)
+    resolveImageHold(path.dirname(j.file), j.get('decode-scan')?.plan, revision, holds);
+  const imageHolds = [...holds.values()];
   const heldPhotos = imageHolds.reduce((n, h) => n + h.ids.length, 0);
   return { checkedGroups, imageHolds, heldGroups: imageHolds.length, heldPhotos,
     ...(j.get('verification')?.mode === 'per-group' && {

@@ -11,10 +11,12 @@ import { checkOwner, claimOwner, releaseOwner, settleOwner, unresolvedAttempts }
 import { checkPlan, handoff, loadPlan, preview, buildGroup, verifyLuna, runtimeDigest, implementation, positive } from './plan.js';
 import { execute } from './runner.js';
 import { restoreChecks } from './groupCheck.js';
+import { restoreFilename } from './filename.js';
+import { restoreReviewCopy } from './reviewCopy.js';
 import { scanBinding, scanGroups, scanSummary } from './decodeScan.js';
 import {
   checkUpgrade, previousRuntime, speakerRepairs, serviceUpgrade, installServiceUpgrade,
-  workingBinding, workingUpgrade, installWorkingUpgrade,
+  workingBinding, workingUpgrade, installWorkingUpgrade, recoveryUpgrade, installRecoveryUpgrade,
 } from './speakerUpgrade.js';
 import { readWire } from './wire.js';
 
@@ -268,7 +270,7 @@ async function completeVerification(doc, j, env, o, scan, binding) {
     photos:inv.items.length, ...(scan && scanSummary(j, inv.items.length)) };
 }
 
-function restoreVerified(doc, j) {
+function restoreVerified(doc, j, reviewCopy = j.get('recovery-upgrade')?.reviewCopy) {
   const p = doc.plan, hash = j.get('verification')?.hash;
   const record = j.get('verification'), perGroup = record?.mode === 'per-group';
   const evidence = readSafe(path.join(p.root, perGroup ? 'per-group-verification.json' : 'full-verification.json'));
@@ -281,7 +283,7 @@ function restoreVerified(doc, j) {
   check(digest(evidence.scan ?? null) === digest(scan ?? null), 'Changed verification binding.');
   for (const h of evidence.holds ?? []) {
     const i = h.group - 1, g = p.groups[i];
-    check(scan && !g.hashes && !g.candidate && !g.imageHold && !j.get('1-' + i) &&
+    check(scan && !g.hashes && !g.candidate && !g.imageHold &&
       digest(g.ids) === digest(h.ids) && h.errors.length && h.errors.every(e => g.ids.includes(e.id)),
       'Invalid image hold.');
     g.imageHold = h;
@@ -298,6 +300,14 @@ function restoreVerified(doc, j) {
   }
   for (const [index, item] of p.inv.items.entries()) {
     if (evidence.images[index]) [item.preparedHash, item.preparedBytes] = evidence.images[index];
+  }
+  if (reviewCopy) {
+    check(perGroup, 'An approved review copy requires group verification.');
+    restoreReviewCopy(doc, j, reviewCopy);
+  }
+  for (const h of evidence.holds ?? []) {
+    const i = h.group - 1;
+    check(!p.groups[i].imageHold || !j.get('1-' + i), 'Invalid image hold.');
   }
   if (perGroup) restoreChecks(p, j);
   return hash;
@@ -318,10 +328,12 @@ async function operate(doc, j, cmd, o, env) {
   const proposed = cmd === 'upgrade' && { plan:o.approve, launch:j.get('launch')?.digest,
     workers:positive(o.workers, MAX_PAIR_WORKERS), release:o.release };
   const recovery = o['service-recovery'] || o['transport-recovery'];
-  const physical = workingUpgrade(doc, j, o['working-root'] && proposed, o['stopped-tip'], o['working-root']);
+  const heldPass = recoveryUpgrade(doc, j, (o['recover-held'] || o['recover-filename']) && proposed,
+    o['stopped-tip'], o['review-copy'], o['recover-filename']);
+  const physical = heldPass || workingUpgrade(doc, j, o['working-root'] && proposed, o['stopped-tip'], o['working-root']);
   const service = !physical && serviceUpgrade(p.root, j, recovery && proposed, o['stopped-tip']);
   if (service && proposed) check(recovery, 'Recovery already installed.');
-  if (physical && proposed) check(o['working-root'], 'Physical handoff already installed.');
+  if (physical && proposed) check(heldPass ? o['recover-held'] || o['recover-filename'] : o['working-root'], 'Physical handoff already installed.');
   const revision = physical || service || proposed || prior;
   const receiptFile = path.join(p.root,'speaker-upgrade.json');
   if (revision) {
@@ -367,15 +379,17 @@ async function operate(doc, j, cmd, o, env) {
   }
   if (cmd === 'upgrade') {
     const accepted=j.get('acceptance'), status=j.get('status');
-    check(status?.state===(service?.stoppedTip ? 'reconcile' : service ? 'service' : 'paused') && status.level===1 && !accepted.review &&
-      j.get('launch').verification===restoreVerified(doc,j) &&
+    check((heldPass || status?.state===(service?.stoppedTip ? 'reconcile' : service ? 'service' : 'paused')) && status.level===1 && !accepted.review &&
+      j.get('launch').verification===restoreVerified(doc,j,revision.reviewCopy) &&
       accepted.acceptedPerGroup===j.get('verification').hash &&
       accepted.launchDigest===ownerDigest(doc,j,digest([j.get('account').binding,'live']),
         accepted.owner,accepted.owner.reviewDigest,revision), 'Pause the approved live owner run first.');
+    if (revision.filenameAttempt) restoreFilename(doc, j, revision, false);
     if (physical || service) {
       if (!o['dry-run']) {
         validateOwnership();
-        if (physical) installWorkingUpgrade(p.root, j, revision);
+        if (heldPass) installRecoveryUpgrade(p.root, j, revision);
+        else if (physical) installWorkingUpgrade(p.root, j, revision);
         else installServiceUpgrade(p.root, j, revision);
       }
       return { state: o['dry-run'] ? 'upgrade-preview' : 'upgraded', ...revision };

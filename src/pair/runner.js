@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { check, digest } from '../core/anthropic.js';
+import { restoreFilename } from './filename.js';
 import { unresolvedAttempts } from './ownership.js';
 import { pilotCaps } from '../core/pairPolicy.js';
 import { makeGroups, joinVotes, nextLevel, roles } from '../core/pairedPlan.js';
@@ -317,6 +318,8 @@ export async function execute(doc, cmd, o, env, journal) {
     j,
     keys,
     replace: o.replace,
+    recoveryAttempts: new Set(env.workingRoot && !pilot && !o.replace
+      ? j.get('recovery-upgrade')?.attempts : []),
     recoverService: modern && !pilot && !o.replace,
     lanes: {},
     responseIds: new Set(),
@@ -338,7 +341,11 @@ export async function execute(doc, cmd, o, env, journal) {
   if (env.workingRoot) {
     check(modern && !pilot && policy.recurse,'Physical levels require a recursive paired launch.');
     const {withWorkingRoot} = await import('../finder/working.js');
-    return withWorkingRoot(ctx,()=>physicalRounds(ctx,doc,o,perGroup));
+    return withWorkingRoot(ctx, () => {
+      const rev = j.get('filename-upgrade');
+      if (rev) restoreFilename(doc, j, rev, true);
+      return physicalRounds(ctx, doc, o, perGroup);
+    });
   }
   let items = inv.items,
     previous = null;

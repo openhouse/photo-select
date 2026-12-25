@@ -7,6 +7,7 @@ import { open } from 'node:fs/promises';
 import { lock } from '../storage/native.js';
 import { held, isDigest } from '../core/peopleSnapshot.js';
 import { check, digest } from '../core/anthropic.js';
+import { verifiedFilenameReplacement } from './filename.js';
 import { put, readSafe } from './journal.js';
 
 function sourceRoot(dir) {
@@ -107,7 +108,8 @@ function receiptBinding(journal, { key, role, attempt, issue }) {
       lane.receipt &&
       lane.receipt.hash === last.hash &&
       last.hash !== attempt &&
-      ['verified', 'retry_recovered'].includes(last.event) &&
+      (['verified', 'retry_recovered'].includes(last.event) ||
+        (last.event === 'invalid' && verifiedFilenameReplacement(journal,{key,role,attempt}))) &&
       Number.isSafeInteger(last.micros) &&
       last.micros > 0,
     'Recover the original request and verify its replacement before settling.'

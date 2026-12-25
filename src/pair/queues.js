@@ -4,7 +4,7 @@ import { check } from '../core/anthropic.js';
 import { roles } from '../core/pairedPlan.js';
 import { allocation, adapt } from '../core/pairAllocation.js';
 import { cooldown } from '../core/pairRecovery.js';
-import { Lane, adopt, claim, dispatch, reconcile } from './dispatch.js';
+import { Lane, adopt, claim, dispatch, reconcile, recoverHeld, targeted } from './dispatch.js';
 import { fits } from '../core/pairPolicy.js';
 import { localPreparations } from './groupCheck.js';
 import { buildGroup } from './plan.js';
@@ -34,7 +34,8 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
   const active = zero(),
     backlog = zero(),
     verified = zero();
-  const funded = each(() => []),
+  const replacements = each(() => []),
+    funded = each(() => []),
     single = each(() => []),
     fresh = [];
   const joined = new Set();
@@ -70,8 +71,12 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     if (ctx.allowed && !ctx.allowed.has(i)) continue;
     eligible++;
     reconcile(ctx, key(i));
+    if (ctx.recoveryAttempts?.size) recoverHeld(ctx, key(i), g);
     await file(i);
     if (joined.has(i)) continue;
+    // The repair manifest pins both request hashes before this group is
+    // eligible. Fund both readers together, even during one-sided catch-up.
+    if (g.reviewCopy && !j.get(key(i))) claim(ctx, key(i), g);
     const row = j.get(key(i));
     if (!row) {
       if (g.proof) single.meta.push(i);
@@ -85,7 +90,9 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     for (const r of roles) {
       const s = row[r];
       if (s.receipt || s.adopted) continue;
-      if (s.held) {
+      if (targeted(ctx, s)) {
+        replacements[r].push(i);
+      } else if (s.held) {
         if (!ctx.replace || s.attempts.at(-1)?.hash !== ctx.replace) {
           held = true;
           continue;
@@ -93,14 +100,19 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
         single[r].push(i);
       } else {
         check(s.left > 0, 'Missing paired reservation.');
-        funded[r].push(i);
+        if (g.reviewCopy || ctx.recoveryAttempts?.has(s.replacementFor)) funded[r].unshift(i);
+        else funded[r].push(i);
       }
       backlog[r]++;
     }
   }
-  for (const list of [fresh, ...Object.values(funded), ...Object.values(single)]) list.reverse();
+  for (const list of [fresh, ...Object.values(replacements), ...Object.values(funded), ...Object.values(single)]) list.reverse();
 
   function take(r) {
+    // Admit previously held readers before claiming new groups. Never
+    // starve already funded work if the remaining cap cannot cover a retry.
+    const prior = replacements[r].at(-1);
+    if (prior !== undefined && claim(ctx, key(prior), groups[prior])) return replacements[r].pop();
     if (funded[r].length) return funded[r].pop();
     // A single-role claim is always cheaper than a new pair. If we cannot
     // admit it, the peer can still finish any previously funded work.
@@ -375,5 +387,5 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
   if (ctx.stop) return ctx.stop;
   const pause = Object.values(ctx.pauses)[0];
   if (pause) return pause;
-  if (joined.size !== eligible) return fresh.length || roles.some((r) => single[r].length) ? 'budget' : 'held';
+  if (joined.size !== eligible) return fresh.length || roles.some((r) => single[r].length || replacements[r].length) ? 'budget' : 'held';
 }
