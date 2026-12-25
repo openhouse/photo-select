@@ -1,6 +1,22 @@
+---
+id: photo-select-rfc-0025
+title: Start or resume paired selection from one command
+kind: research-inquiry
+status: draft
+stage: implemented
+rfc: "0025"
+visibility: public-safe
+sensitivity: low
+last_reviewed: 2026-12-25
+canonical_path: docs/rfcs/0025-one-command-selection.md
+relations: [{type: uses_method, target: photo-select-paired-command, href: ../specs/paired-command.md, context: Verify startup and resume.}, {type: related_to, target: photo-select-rfc-0024, href: 0024-luna-meta.md, context: Preserve existing approvals.}]
+---
+
 # RFC 0025 · Start or resume a paired selection from the usual command
 
-Proposed for the Photo Select CLI · 25 December 2026
+Implemented in the Photo Select CLI · 25 December 2026
+
+Read the [command and defaults](../specs/paired-command.md).
 
 ## One directory, one command
 

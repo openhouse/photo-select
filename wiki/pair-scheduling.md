@@ -8,12 +8,14 @@ sensitivity: low
 last_reviewed: 2026-12-24
 canonical_path: wiki/pair-scheduling.md
 summary: Check an interrupted level, reuse verified groups and compare independent schedules.
-relations: [{type: related_to, target: photo-select-rfc-0024, href: ../docs/rfcs/0024-luna-meta.md, context: Review the takeover.}, {type: uses_method, target: photo-select-multiround, href: multiround.md, context: Account for the first-cut asides.}, {type: related_to, target: photo-select-rfc-0021, href: ../docs/rfcs/0021-rolling-flex.md, context: Preserve Flex recovery and admission.}]
+relations: [{type: related_to, target: photo-select-rfc-0025, href: ../docs/rfcs/0025-one-command-selection.md, context: Start or resume a pair.}, {type: related_to, target: photo-select-rfc-0024, href: ../docs/rfcs/0024-luna-meta.md, context: Review the takeover.}, {type: uses_method, target: photo-select-multiround, href: multiround.md, context: Account for the first-cut asides.}, {type: related_to, target: photo-select-rfc-0021, href: ../docs/rfcs/0021-rolling-flex.md, context: Preserve Flex recovery and admission.}]
 ---
 
 # Can Meta catch up with Luna?
 
 [Revision 2](../docs/rfcs/0024-luna-meta.md) lets each reader finish independently. A new private policy selects this route. The [v1 group worker](../src/pair/runner.js) and [closed-level importer](../src/pair/adopt.js) remain available. For a running single-model project, start with a local observation. Only the stopped, locked project can establish reusable work.
+
+Use [the directory command](../docs/specs/paired-command.md) for a fresh or owned v2 project. [RFC 0025](../docs/rfcs/0025-one-command-selection.md) keeps the same queues and approvals.
 
 ## One photographer, two queues
 

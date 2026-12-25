@@ -54,3 +54,14 @@ For [per-group verification](../../docs/specs/luna-meta-v2.md#verify-remaining-g
 Run [the staged pilot cases](../../tests/pairPilotFirst.test.js) with `npm run evals:pair`. Check both a checkpoint hold and one discovered before dispatch. In the 51-photo fixture, expect 41 filed photos, no request for the ten held peers, no replay on resume and no Level 2. A changed filing must stop both readers. Run `npm run hillclimb` for the wider checks.
 
 Only on explicit owner direction for this exact per-group plan, use [direct owner authorization](../../docs/specs/luna-meta-v2.md#direct-owner-authorization-for-a-per-group-plan). Confirm `editorialReview: skipped` on readiness, an owner record without a review, and the same plan, paid pilot and caps. Keep the authorization separate from evidence of quality. Use the same plan digest after `--skip-editorial-review` on resume. Never infer a waiver from silence or an incomplete review.
+
+## Check the directory command
+
+Follow [RFC 0025](../../docs/rfcs/0025-one-command-selection.md) and the
+[paired command guide](../../docs/specs/paired-command.md). Use the original
+source and append `--preflight` to the command. Confirm both readers, shared
+workers, schedule and total cap. Leave an active writer alone. Require the
+original plan for an existing project and explicit pilot and review decisions
+for a new one. Never infer a waiver from a filename or a previous project.
+Run `npm test -- tests/pairShortcut*.test.js tests/pairFreshPeople.test.js tests/pairReadback.test.js tests/openaiLauncher.test.js --maxWorkers=2 --minWorkers=1`
+with synthetic inputs before a handoff.

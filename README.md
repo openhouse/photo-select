@@ -20,6 +20,11 @@ remote action.
 and the two held Mistral previews. Check which keys are present locally with
 `./photo-select-here.sh study credentials`. The study command remains isolated from production.
 
+[Start or resume the same two readers](docs/specs/paired-command.md) with
+`--second-model muse-ember-1.1 --second-reasoning-effort xhigh --selection union`
+alongside Luna Max. Add `--preflight` to inspect the route without spending.
+Existing single-model invocations keep their original behavior.
+
 [Pair Luna Max with Meta Xhigh](docs/specs/luna-meta-v2.md) on the same groups.
 Run `./photo-select-here.sh pair audit --dir "$SOURCE" --legacy` for a local
 observation. After a graceful handoff, use a private policy for v2. Each provider
