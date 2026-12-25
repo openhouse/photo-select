@@ -33,6 +33,7 @@ function pauseReader(ctx, role, cause) {
 export class Lane {
   waiting = [];
   failures = 0;
+  sending = 0;
   constructor(role, limit) {
     this.role = role;
     this.gate = new CacheWindow(role, true, limit);
@@ -44,8 +45,15 @@ export class Lane {
       await new Promise((resolve) => this.waiting.push(resolve));
     }
   }
-  finish(ctx, phase, result, interrupted = false) {
-    const ok = this.gate.leave(phase, result);
+  finish(ctx, phase, result, interrupted = false, isolated = false) {
+    // An isolated transport loss has no cache data. Release just this permit.
+    // Neither reopen a closed window nor alter the last proven phase.
+    if (isolated) {
+      check(interrupted && !result && (phase === 'reader' || phase === 'cold') &&
+        this.gate.active > 0, 'Invalid isolated transport.');
+      this.gate.active--;
+    }
+    const ok = isolated || this.gate.leave(phase, result);
     if (!interrupted) {
       if (!ok) pauseReader(ctx, this.role, 'cache');
       if (result) this.failures = 0;
@@ -181,13 +189,15 @@ export async function adopt(ctx, key, g, wire) {
   record(ctx, key, 'luna', raw);
 }
 
-function fail(ctx, key, r, why, transport, retryAt) {
+function fail(ctx, key, r, why, transport, disposition) {
   update(ctx, key, r, (x) => {
     x.left = 0;
     x.held = why;
     last(x).event = why;
     if (transport) last(x).transport = transport;
-    if (retryAt !== undefined) last(x).retryAt = retryAt;
+    if (ctx.routine) last(x).retryAt = disposition?.until ?? null;
+    if (disposition?.isolated) last(x).isolated = true;
+    if (disposition?.blockedUntil) last(x).blockedUntil = disposition.blockedUntil;
   });
 }
 
@@ -219,7 +229,7 @@ export function reconcile(ctx, key) {
       } else if (!a.event) {
         if (fs.existsSync(file)) record(ctx, key, r, readSafe(file));
         else if (!s.adopted) fail(ctx, key, r, 'uncertain', null,
-          ctx.routine ? (ctx.now ?? Date.now)() + 30000 : undefined);
+          ctx.routine ? { until: (ctx.now ?? Date.now)() + 30000 } : undefined);
       }
     }
   }
@@ -317,7 +327,7 @@ export async function dispatch(ctx, key, r, wire) {
     if (s.held || s.receipt || !s.left) return;
     const phase = await lane.enter(wire, ctx);
     if (!phase) return;
-    let result, interrupted = true;
+    let result, interrupted = true, isolated = false;
     try {
       await verifyEdition(
         ctx.plan.inv,
@@ -341,32 +351,40 @@ export async function dispatch(ctx, key, r, wire) {
         x.attempts.push({ hash, phase, repair: !!x.repair, time: Date.now() });
         delete x.repair;
       });
-      let raw, stage = 'preflight';
+      let raw, inflight, stage = 'preflight';
       const mark = ctx.onService ? value => { stage = value; } : null;
+      lane.sending++;
       try {
         raw = await sendWire(wire, {
           key: ctx.keys[r],
           fetcher: ctx.pauses ? (url, init) => checkedFetch(ctx.fetcher, url, init, mark) : ctx.fetcher,
         });
       } catch (e) {
-        let retryAt = null;
-        if (ctx.onService && transientFailure(e, stage)) retryAt = ctx.onService(r, e.retryAfter) ?? null;
+        let disposition;
+        if (ctx.onService && transientFailure(e, stage)) {
+          disposition = ctx.onService(r, e, phase);
+          isolated = !!disposition?.isolated;
+        }
         else if (ctx.pauses && (e.throttle || e.status === 408 || e.status >= 500 || !e.status)) {
           if (ctx.onService) ctx.stop = 'reconcile';
           else pauseReader(ctx, r, 'service');
         } else if (ctx.onService || [400, 401, 402, 403, 404, 413, 429].includes(e.status)) ctx.stop = 'service';
         fail(ctx, key, r, e.status ? 'HTTP_' + e.status : 'uncertain', mark && !e.status ? stage : null,
-          ctx.routine ? retryAt : undefined);
+          disposition);
         return;
+      } finally {
+        inflight = lane.sending--;
       }
       put(file, raw);
       result = record(ctx, key, r, raw);
       interrupted = false;
+      if (ctx.j.get(key)[r].receipt && !ctx.stop && !ctx.pauses?.[r] && phase !== 'seed')
+        ctx.onVerified?.(r, inflight);
     } catch (e) {
       ctx.stop = 'reconcile';
       throw e;
     } finally {
-      lane.finish(ctx, phase, result, interrupted && !!ctx.onService);
+      lane.finish(ctx, phase, result, interrupted && !!ctx.onService, isolated);
     }
   }
 }

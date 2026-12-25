@@ -3,7 +3,7 @@ import os from 'node:os';
 import { check } from '../core/anthropic.js';
 import { roles } from '../core/pairedPlan.js';
 import { allocation, adapt } from '../core/pairAllocation.js';
-import { cooldown } from '../core/pairRecovery.js';
+import { cooldown, ReaderHealth, retryWindow } from '../core/pairRecovery.js';
 import { Lane, adopt, claim, dispatch, reconcile, recoverHeld, targeted } from './dispatch.js';
 import { recoverReader } from './routine.js';
 import { fits } from '../core/pairPolicy.js';
@@ -43,22 +43,56 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
   let eligible = 0,
     held = false;
   ctx.pauses = {};
-  const recovery = {}, ramp = {};
+  const recovery = {}, health = each(() => new ReaderHealth());
+  const delayed = each(() => new Map());
   let changed = false;
-  if (ctx.recoverService) ctx.onService = (r, retryAfter) => {
-    if (ctx.pauses[r] && ctx.pauses[r] !== 'service') return;
-    ctx.pauses[r] = 'service';
-    recovery[r] = cooldown(recovery[r], now(), retryAfter);
-    changed = true;
-    return recovery[r].until;
-  };
-  // There may be no request left to wake the scheduler. Drain this lane
-  // before replacing its cache window, even when the deadline passed.
+  if (ctx.recoverService) {
+    ctx.onVerified = (r, inflight) => {
+      const h = health[r], prior = h.limit;
+      h.verified(now(), inflight, policy.workers[r]);
+      if (h.limit !== prior) {
+        delete recovery[r];
+        changed = true;
+      }
+    };
+    ctx.onService = (r, error, phase) => {
+      if (ctx.pauses[r] && ctx.pauses[r] !== 'service') return;
+      const time = now();
+      changed = true;
+      if (!ctx.pauses[r] && health[r].isolate(time, phase, error))
+        return { isolated: true, until: time + 30000 };
+      ctx.pauses[r] = 'service';
+      recovery[r] = cooldown(recovery[r], time, error.retryAfter);
+      return recovery[r];
+    };
+  }
+  // Only the failed group needs a timer after an isolated fault. The
+  // provider-wide timer still requires a drained lane and a fresh probe.
   function nextCheck() {
     if (ctx.stop || ctx.signal?.aborted) return Infinity;
-    return Math.min(...roles.map(r =>
-      recovery[r]?.phase === 'cooldown' && ctx.pauses[r] === 'service' && !active[r] && backlog[r]
-        ? recovery[r].until : Infinity));
+    let deadline = Infinity;
+    for (const r of roles) {
+      if (!ctx.pauses[r]) {
+        for (const due of delayed[r].values()) deadline = Math.min(deadline, due);
+      } else if (recovery[r]?.phase === 'cooldown' && !active[r] && backlog[r])
+        deadline = Math.min(deadline, recovery[r].until);
+    }
+    return deadline;
+  }
+  function retryDeadline(i, r) {
+    const { defer, pause, stop } = retryWindow(j.get(key(i))?.[r], now());
+    if (stop) {
+      ctx.pauses[r] = 'service';
+      recovery[r] = { phase: 'stopped', count: 1, until: null,
+        blockedUntil: Math.max(stop, recovery[r]?.blockedUntil ?? 0) };
+    }
+    if (defer) delayed[r].set(i, defer);
+    if (pause && !ctx.pauses[r]) {
+      ctx.pauses[r] = 'service';
+      recovery[r] = { phase: 'cooldown', count: 1, until: pause };
+    } else if (pause && recovery[r]?.phase === 'cooldown') {
+      recovery[r].until = Math.max(recovery[r].until, pause);
+    }
   }
   async function file(i) {
     if (!joined.has(i) && join(ctx, key(i), groups[i], i)) {
@@ -76,14 +110,7 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     if (ctx.recoveryAttempts?.size) recoverHeld(ctx, key(i), g);
     for (const r of roles) {
       recoverReader(ctx, key(i), g, r);
-      const lane = j.get(key(i))?.[r];
-      if (!lane?.routineFor || !lane.left) continue;
-      const a = lane.attempts[0];
-      const until = a.retryAt ?? (!a.rawHash ? a.time + 30000 : 0);
-      if (until > now()) {
-        ctx.pauses[r] = 'service';
-        recovery[r] = { phase: 'cooldown', count: 1, until: Math.max(recovery[r]?.until ?? 0, until) };
-      }
+      retryDeadline(i, r);
     }
     await file(i);
     if (joined.has(i)) continue;
@@ -113,11 +140,21 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
         single[r].push(i);
       } else {
         check(s.left > 0, 'Missing paired reservation.');
+        if (delayed[r].has(i)) {
+          backlog[r]++;
+          continue;
+        }
         if (g.reviewCopy || ctx.recoveryAttempts?.has(s.replacementFor)) funded[r].unshift(i);
         else funded[r].push(i);
       }
       backlog[r]++;
     }
+  }
+  // A restored deadline gates only future admissions. If no work could be
+  // funded for this reader, report the outstanding hold instead of an outage.
+  for (const r of roles) if (!backlog[r] && recovery[r]?.phase === 'cooldown') {
+    delete ctx.pauses[r];
+    delete recovery[r];
   }
   for (const list of [fresh, ...Object.values(replacements), ...Object.values(funded), ...Object.values(single)]) list.reverse();
 
@@ -207,21 +244,14 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     await dispatch(ctx, id, r, wires[r]);
     const s = j.get(id)[r];
     if (s.receipt) {
-      // Luna's seed is not proof of reuse. Bound repeated probe failures
-      // even if the intervening seeds succeed.
-      if (!ctx.pauses[r] && ramp[r] && (s.attempts.at(-1).phase === 'cold' ||
-          ctx.lanes[r].gate.phase === 'reader')) {
-        if (recovery[r]) {
-          delete recovery[r];
-          changed = true;
-        }
-        if (++ramp[r] >= policy.workers[r]) delete ramp[r];
-      }
       completed[r]++;
       verified[r]++;
       backlog[r]--;
     } else if (s.held) {
-      if (recoverReader(ctx, id, g, r)) funded[r].push(i);
+      if (recoverReader(ctx, id, g, r)) {
+        retryDeadline(i, r);
+        if (!delayed[r].has(i)) funded[r].push(i);
+      }
       else {
         held = true;
         backlog[r]--;
@@ -308,6 +338,8 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       etaSeconds,
       pauses: { ...ctx.pauses },
       recovery: { ...recovery },
+      recoveryLimit: each(r => health[r].limit ?? null),
+      deferred: each(r => delayed[r].size),
       draining: ctx.stop ?? null,
     });
   }
@@ -324,6 +356,10 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       }
     }
     for (const r of roles) {
+      for (const [i, due] of delayed[r]) if (due <= time) {
+        delayed[r].delete(i);
+        funded[r].push(i);
+      }
       const step = recovery[r];
       if (!step) continue;
       if (ctx.pauses[r] && ctx.pauses[r] !== 'service') {
@@ -333,11 +369,11 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
         ctx.lanes[r] = new Lane(r, policy.workers[r]);
         delete ctx.pauses[r];
         recovery[r] = { ...step, phase: 'probe' };
-        ramp[r] = 1;
+        health[r].probe();
         changed = true;
       }
     }
-    const demand = each((r) => (ctx.pauses[r] ? 0 : Math.min(backlog[r], ramp[r] ?? Infinity)));
+    const demand = each((r) => (ctx.pauses[r] ? 0 : Math.min(backlog[r] - delayed[r].size, health[r].limit ?? Infinity)));
     if (!cold && ctx.lanes.luna.gate.phase !== 'reader') demand.luna = Math.min(demand.luna, 1);
     const baseline = allocation(policy, demand, turn, !!stress);
     // A donor's in-flight work may outlive the slot transfer. Start the
@@ -347,7 +383,7 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       completed = zero();
     }
     const prev = state;
-    state = adapt(policy, stress || ramp.luna || ramp.meta ? null : state, { time, limits, completed, backlog: demand, baseline });
+    state = adapt(policy, stress || health.luna.limit || health.meta.limit ? null : state, { time, limits, completed, backlog: demand, baseline });
     if (prev?.time !== state.time) completed = zero();
     limits = state.limits;
     const shared = stress ? Math.max(1, Math.floor(policy.sharedWorkers / 2)) : policy.sharedWorkers;

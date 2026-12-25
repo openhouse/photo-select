@@ -19,13 +19,69 @@ export function transientFailure(error, stage) {
 }
 
 export function cooldown(previous, time, retryAfter) {
-  if (previous?.phase === 'stopped') return previous;
   const draining = previous?.phase === 'cooldown';
   const count = draining ? previous.count : (previous?.count ?? 0) + 1;
   const requested = !retryAfter ? 0 : /^\d+$/.test(retryAfter)
     ? time + Number(retryAfter) * 1000 : Date.parse(retryAfter) || 0;
-  if (count > delays.length || requested - time > 3600000)
-    return { phase: 'stopped', count, until: null };
+  if (previous?.phase === 'stopped' || count > delays.length || requested - time > 3600000) {
+    const blockedUntil = Math.max(previous?.blockedUntil ?? previous?.until ?? 0,
+      Number.isSafeInteger(requested) ? requested : 0);
+    return { phase: 'stopped', count: previous?.phase === 'stopped' ? previous.count : count,
+      until: null, ...(blockedUntil > time && { blockedUntil }) };
+  }
   return { phase: 'cooldown', count,
     until: Math.max(draining ? previous.until : 0, time + delays[count - 1], requested) };
+}
+
+// Per provider, per live queue. A successful cache seed alone is not a
+// successful read. Never count an adopted vote or a queued preparation here.
+export class ReaderHealth {
+  recent = [];
+  lastFault = -Infinity;
+  peak = 0;
+  peakAt = -Infinity;
+  limit;
+  wave = 0;
+
+  isolate(time, phase, error) {
+    const sparse = time - this.lastFault >= 60000;
+    this.lastFault = time;
+    const proven = this.recent.length === 2 && this.recent[1] <= time && time - this.recent[0] <= 300000;
+    this.recent = [];
+    return sparse && proven && this.limit !== 1 && (phase === 'reader' || phase === 'cold') &&
+      error.status !== 429 && !error.throttle && error.retryAfter == null;
+  }
+
+  probe() {
+    this.limit = 1;
+    this.recent = [];
+    this.wave = 0;
+  }
+
+  verified(time, inflight, ceiling = Infinity) {
+    if (time < this.peakAt || time - this.peakAt > 900000) this.peak = 0;
+    if (inflight >= this.peak) {
+      this.peak = inflight;
+      this.peakAt = time;
+    }
+    this.recent.push(time);
+    if (this.recent.length > 2) this.recent.shift();
+    if (!this.limit || ++this.wave < Math.min(8, this.limit)) return;
+    this.wave = 0;
+    this.limit = this.limit === 1 ? Math.max(2, Math.min(16, Math.floor(this.peak / 2))) : this.limit * 2;
+    if (this.limit >= ceiling) this.limit = undefined;
+  }
+}
+
+// Reader deadlines also apply when no successor was funded. An isolated
+// replacement only waits for its own timer and cannot delay other groups.
+export function retryWindow(slot, time) {
+  const a = slot?.attempts.at(-1);
+  if (!a) return {};
+  if (a.blockedUntil > time) return { stop: a.blockedUntil };
+  const pending = slot.routineFor && slot.left && slot.attempts.length === 1;
+  const until = a.retryAt ?? (pending && !a.rawHash ? a.time + 30000 : 0);
+  if (!(until > time)) return {};
+  if (!a.isolated) return { pause: until };
+  return pending ? { defer: until } : {};
 }
