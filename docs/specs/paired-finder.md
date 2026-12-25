@@ -7,7 +7,7 @@ visibility: public-safe
 sensitivity: low
 last_reviewed: 2026-12-25
 canonical_path: docs/specs/paired-finder.md
-relations: [{type: uses_method, target: photo-select-pair-finder, href: ../../wiki/pair-finder.md, context: Browse the paired selection.}]
+relations: [{type: uses_method, target: photo-select-paired-recovery, href: paired-recovery.md, context: Verify recovered decisions and original files.}, {type: uses_method, target: photo-select-pair-finder, href: ../../wiki/pair-finder.md, context: Browse the paired selection.}]
 ---
 
 # Inspect paired photographs on disk
@@ -45,6 +45,8 @@ TIP=$(node -e 'console.log(require(process.argv[1]).hash)' "$PAIR/tip.json")
 Check the path and predecessor. On approval, repeat the upgrade without `--dry-run`. Keep the original stopped tip in case an interrupted installation needs to be completed. Check the saved receipt before resuming with the **launch** digest and original consent options. To keep the discussion visible in a private terminal, place `--readback` immediately after `pair resume` and before `--workspace`. A stale tip, active send, replaced folder or incompatible release requires investigation. Never erase the journal to force a restart.
 
 ## Read the working folder
+
+For [recovered decisions](paired-recovery.md), check each warning in private readback. If an earlier handoff approved a review copy, the Level 1 backup retains the original bytes. The working file and subsequent cuts use the approved rendition under the same photo ID. Preserve the parked original and all receipts. A filed vote can still have an unsettled charge.
 
 - Before a new level starts, the incoming files are backed up in that directory’s numbered archive. Open `_level-001` for the full first cut, even when decisions are outstanding.
 - A direct photograph is still waiting, held or being filed. Inspect the workspace for the exact state. A new paid request is unnecessary for an already verified vote.

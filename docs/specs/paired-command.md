@@ -7,7 +7,7 @@ visibility: public-safe
 sensitivity: low
 last_reviewed: 2026-12-25
 canonical_path: docs/specs/paired-command.md
-relations: [{type: uses_method, target: photo-select-paired-finder, href: paired-finder.md, context: Check the two physical stopping conditions.}, {type: related_to, target: photo-select-rfc-0025, href: ../rfcs/0025-one-command-selection.md, context: Check the CLI contract.}, {type: uses_method, target: photo-select-pair-scheduling, href: ../../wiki/pair-scheduling.md, context: Follow the two queues.}]
+relations: [{type: uses_method, target: photo-select-paired-recovery, href: paired-recovery.md, context: Check the run-wide retry allowance.}, {type: uses_method, target: photo-select-paired-finder, href: paired-finder.md, context: Check the two physical stopping conditions.}, {type: related_to, target: photo-select-rfc-0025, href: ../rfcs/0025-one-command-selection.md, context: Check the CLI contract.}, {type: uses_method, target: photo-select-pair-scheduling, href: ../../wiki/pair-scheduling.md, context: Follow the two queues.}]
 ---
 
 # Start or resume two readers
@@ -79,10 +79,15 @@ let the active readers finish saving before restarting.
   more than both controls with at most $5 extra cost. See the
   [review contract](luna-meta-v2.md). The shortcut cannot issue a waiver.
 
-A metered response that failed validation stays on hold. On a graceful
-pause the other reader and unrelated groups can continue after restart.
-Those holds prevent level completion. An uncertain charge or a stopped
-level requires reconciliation before the shortcut will resume it.
+The full run [checks saved decisions locally](paired-recovery.md) before
+sending more work. If explicitly approved, add `--retry-limit N` for at
+most N additional routine requests across both readers and all levels.
+The allowance starts at zero. Use `--preflight` to compare
+`requestedRetryLimit` with any saved `retries` before proceeding. Confirm
+the allowance at full launch or on the first resume that requests one.
+A recorded limit survives restart even if you omit the option.
+Both attempts can incur charges. A valid vote with a
+dialogue warning can advance. An unresolved vote or charge blocks closure.
 
 For [physical cuts in Finder](paired-finder.md), use the working directory
 procedure. Its end condition is a complete level with all keeps or all
@@ -104,7 +109,7 @@ contains a locator bound to the plan. Fresh work lives under `pair/` there.
 For a v2 job created elsewhere, add `--workspace "$PAIR"` once to point
 to its existing workspace. Preflight alone never saves the locator.
 Existing plans retain their own limits and checks, including any explicitly
-recorded owner decision. The command cannot authorize a replacement or
+recorded owner decision. The command cannot target a specific replacement or
 take over a prior single-model project. Use the [handoff guide](luna-meta-v2.md)
 for a migration. Use `./photo-select-here.sh pair status --workspace "$PAIR"`
 to inspect a hold.

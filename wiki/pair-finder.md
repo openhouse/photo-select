@@ -8,7 +8,7 @@ sensitivity: low
 last_reviewed: 2026-12-25
 canonical_path: wiki/pair-finder.md
 summary: Find the pending photographs, the complete first cut and the photographs still advancing.
-relations: [{type: uses_method, target: photo-select-people-snapshot, href: people-snapshot.md, context: Verify the roster for new photographs.}, {type: related_to, target: photo-select-rfc-0026, href: ../docs/rfcs/0026-paired-finder.md, context: Read the design decision.}, {type: uses_method, target: photo-select-paired-finder, href: ../docs/specs/paired-finder.md, context: Check the folder rules.}, {type: uses_method, target: photo-select-pair-scheduling, href: pair-scheduling.md, context: Follow both readers.}, {type: uses_method, target: photo-select-apfs-clone-verification, href: apfs-clone-verification.md, context: Check file independence and storage sharing.}]
+relations: [{type: uses_method, target: photo-select-pair-recovery, href: pair-recovery.md, context: Check why a filed group may still block descent.}, {type: uses_method, target: photo-select-people-snapshot, href: people-snapshot.md, context: Verify the roster for new photographs.}, {type: related_to, target: photo-select-rfc-0026, href: ../docs/rfcs/0026-paired-finder.md, context: Read the design decision.}, {type: uses_method, target: photo-select-paired-finder, href: ../docs/specs/paired-finder.md, context: Check the folder rules.}, {type: uses_method, target: photo-select-pair-scheduling, href: pair-scheduling.md, context: Follow both readers.}, {type: uses_method, target: photo-select-apfs-clone-verification, href: apfs-clone-verification.md, context: Check file independence and storage sharing.}]
 ---
 
 # Which photographs will the next round see?
@@ -45,6 +45,8 @@ flowchart TD
     J --> A
     I -->|No| K[Finish]
 ```
+
+A [recovered decision](pair-recovery.md) can count even when the discussion needs review. A filed group may still have an unresolved charge. Check the journal before treating an empty active folder as a finished cut.
 
 ## What if another photograph arrives?
 

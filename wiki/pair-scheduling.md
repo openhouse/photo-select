@@ -8,7 +8,7 @@ sensitivity: low
 last_reviewed: 2026-12-25
 canonical_path: wiki/pair-scheduling.md
 summary: Check an interrupted level, reuse verified groups and compare independent schedules.
-relations: [{type: uses_method, target: photo-select-pair-finder, href: pair-finder.md, context: Follow a joint decision into a working directory.}, {type: related_to, target: photo-select-rfc-0025, href: ../docs/rfcs/0025-one-command-selection.md, context: Start or resume a pair.}, {type: related_to, target: photo-select-rfc-0024, href: ../docs/rfcs/0024-luna-meta.md, context: Review the takeover.}, {type: uses_method, target: photo-select-multiround, href: multiround.md, context: Account for the first-cut asides.}, {type: related_to, target: photo-select-rfc-0021, href: ../docs/rfcs/0021-rolling-flex.md, context: Preserve Flex recovery and admission.}]
+relations: [{type: uses_method, target: photo-select-pair-recovery, href: pair-recovery.md, context: Check when a reader can try again.}, {type: uses_method, target: photo-select-pair-finder, href: pair-finder.md, context: Follow a joint decision into a working directory.}, {type: related_to, target: photo-select-rfc-0025, href: ../docs/rfcs/0025-one-command-selection.md, context: Start or resume a pair.}, {type: related_to, target: photo-select-rfc-0024, href: ../docs/rfcs/0024-luna-meta.md, context: Review the takeover.}, {type: uses_method, target: photo-select-multiround, href: multiround.md, context: Account for the first-cut asides.}, {type: related_to, target: photo-select-rfc-0021, href: ../docs/rfcs/0021-rolling-flex.md, context: Preserve Flex recovery and admission.}]
 ---
 
 # Can Meta catch up with Luna?
@@ -48,6 +48,8 @@ flowchart TD
 The coordinator can save Luna’s twelfth reply while Meta has saved only one. Eleven groups still need Meta. Even one missing reply keeps the next level waiting. Preserve the [people edition](people-snapshot.md) and both sets of reasons.
 
 With a [paired working folder](pair-finder.md), those eleven groups remain directly in the active directory. Each group moves as soon as the two decisions are verified and recorded. Descent waits for the last outstanding group and a complete physical check.
+
+For a held group, [check the saved decision](pair-recovery.md) before budgeting a second reading. A recovery warning, a paid retry and a pending charge each describe a different part of the record.
 
 ## Which allocation actually helps?
 
