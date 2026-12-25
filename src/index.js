@@ -31,6 +31,16 @@ if (process.argv[2] === 'study') {
   process.exit(process.exitCode || 0);
 }
 
+if (process.argv.slice(2).some(arg => /^--(?:second-model|second-reasoning-effort|selection|schedule|workspace|people-file|review)(?:=|$)/.test(arg))) {
+  if (process.argv.includes('--help')) process.argv = [...process.argv.slice(0, 2), '--help'];
+  else {
+    const {shortcutCli} = await import('./pair/shortcut.js');
+    await shortcutCli(process.argv.slice(2));
+    await Promise.all([process.stdout, process.stderr].map(s => new Promise(resolve => s.write('', resolve))));
+    process.exit(process.exitCode || 0);
+  }
+}
+
 if (process.argv.some(arg => /^(?:--knowledge-(?:live|discover|research-only)|--github-all)(=|$)/.test(arg)) && !process.argv.includes('--help')) {
   const { reuseRepositoryEnvironment } = await import('./knowledgeRun.js');
   await reuseRepositoryEnvironment();
@@ -193,6 +203,14 @@ program
     "Force one verified rebuild of Photo Filter's people index",
     parseEnvFlag(process.env.PHOTO_SELECT_REFRESH_PEOPLE_INDEX, false)
   )
+  .addHelpText('after', `
+Paired selection · same command to start or resume
+  --dir DIR --model gpt-6-luna --reasoning-effort max
+  --second-model muse-ember-1.1 --second-reasoning-effort xhigh
+  --selection union --workers N --schedule auto --budget-usd USD
+  --curators CSV --context FILE [--verbose] [--preflight]
+  [--people-file FILE | --no-people] [--workspace EXISTING] [--review FILE]
+  See docs/specs/paired-command.md. Preflight does not start a job.`)
   .parse(process.argv);
 
 if (program.opts().copyPolicy) process.env.PHOTO_COPY_POLICY = program.opts().copyPolicy;

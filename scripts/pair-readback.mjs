@@ -17,7 +17,7 @@ function load(root) {
   return { id, policy: plan.policy, tags };
 }
 
-export function follow(root, { summary = false, color = false } = {}) {
+export function follow(root, { summary = false, color = false, pilot = false } = {}) {
   const { id, policy, tags } = load(root);
   const file = path.join(root, 'events.ndjson');
   const state = { policy, rows: new Map(), imageHolds: 0 };
@@ -75,7 +75,12 @@ export function follow(root, { summary = false, color = false } = {}) {
         if (!initial && !summary) lines.push(...render(key, row, old));
       }
     }
-    check(bytes === tip.bytes && hash === tip.hash && state.status, 'Incomplete checkpoint.');
+    check(bytes === tip.bytes && hash === tip.hash && (state.status || (pilot && !state.full && !state.rows.size)), 'Incomplete checkpoint.');
+    if (!state.status) {
+      const message = initial ? 'Waiting for the first pilot decisions.\n' : '';
+      initial = false;
+      return message;
+    }
     if (!initial && !lines.length && now - lastTime < 60000 && state.status === previous) return '';
     lastTime = now;
     initial = false;
@@ -100,7 +105,7 @@ export async function withReadback([cmd, flag, ...args], cli, out = process.stdo
   }
   let view, snapshot;
   try {
-    view = follow(fs.realpathSync(args[1]), { color: !process.env.NO_COLOR && process.env.TERM !== 'dumb' });
+    view = follow(fs.realpathSync(args[1]), { pilot: cmd === 'pilot', color: !process.env.NO_COLOR && process.env.TERM !== 'dumb' });
     snapshot = await view.poll();
   } catch {
     console.error('Readback could not verify the saved checkpoint. No job started.');

@@ -4,9 +4,17 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET_DIR="$(pwd)"
 
+paired=false
+for arg in "$@"; do
+  case "${arg%%=*}" in
+    --second-model|--second-reasoning-effort|--selection|--schedule|--workspace|--people-file|--review)
+      paired=true ;;
+  esac
+done
+
 # Route this opt-in feature to the configured worktree, preserving the caller cwd.
 for arg in "$@"; do
-  if [ "$arg" = "--github-all" ]; then
+  if [ "$arg" = "--github-all" ] && [ "$paired" = false ]; then
     checkout="$(git -C "$SCRIPT_DIR" config --local --get photoSelect.knowledgeCheckout 2>/dev/null || true)"
     if [ -n "$checkout" ] && [ "$checkout" != "$SCRIPT_DIR" ]; then
       if [ ! -f "$checkout/photo-select-here.sh" ]; then
@@ -67,6 +75,11 @@ fi
 if [ "${1:-}" = "study" ]; then
   cd "$TARGET_DIR"
   exec node "$SCRIPT_DIR/src/index.js" "$@"
+fi
+
+if [ "$paired" = true ]; then
+  export DOTENV_CONFIG_PATH="$SCRIPT_DIR/.env"
+  cd "$TARGET_DIR"
 fi
 
 dir_specified=false
