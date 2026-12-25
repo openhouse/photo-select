@@ -119,7 +119,7 @@
     "src/pair/legacyReceipts.js": "80045e2d5318a0f05eebbdfb9af073b80853518b243a9c4a5772c1b893f3b35e",
     "src/pair/ownership.js": "e036d93cda91e443a83e54cf103fcd825d03bb60547f682ef57cb29df9ee22b2",
     "src/pair/plan.js": "c36f6292df898728ededbea45802dd61d5d72b158587dc68b00acb8a3b19ffdd",
-    "src/pair/project.js": "bc6c208672df7e1f670e5693e82b2099fe0eb5bc94b5866dd7546b18e2d9b33b",
+    "src/pair/project.js": "20d28bb23c5e04e138b3eac3256d77d18ec8715d7e4a28de149a9f770294bf3d",
     "src/pair/queues.js": "901f259823cd55e370d92975b3a6b3e79583778b4b61552835927119235ad2eb",
     "src/pair/runner.js": "c71d089ca36d5cce2e64c523002ae7f7d9ddf680fa9937ce77a42285804f329f",
     "src/pair/shortcut.js": "4b67dfa2c474c2b3e47b5a0f5733de3da25625471698b1dc2e65c394c34e3e36",
