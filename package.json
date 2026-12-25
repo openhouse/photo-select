@@ -7,6 +7,7 @@
     "photo-select": "./src/index.js"
   },
   "scripts": {
+    "evals:finder": "vitest run tests/pairFinder.test.js tests/finderReader.test.js --maxWorkers=1 --minWorkers=1",
     "start": "photo-select",
     "knowledge": "node src/index.js --knowledge-live",
     "test": "vitest run",

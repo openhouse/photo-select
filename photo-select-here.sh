@@ -60,6 +60,12 @@ if [ -n "${PHOTO_SELECT_MAX_OLD_SPACE_MB:-}" ]; then
 fi
 
 
+if [ "${1:-}" = "pair" ] && [ "${2:-}" = "finder" ]; then
+  shift 2
+  cd "$TARGET_DIR"
+  exec node "$SCRIPT_DIR/scripts/pair-finder.mjs" "$@"
+fi
+
 if [ "${1:-}" = "pair" ] && [ "${2:-}" = "readback" ]; then
   shift 2
   cd "$TARGET_DIR"

@@ -5,10 +5,10 @@ kind: index
 status: maintained
 visibility: public-safe
 sensitivity: low
-last_reviewed: 2026-12-24
+last_reviewed: 2026-12-25
 canonical_path: wiki/index.md
 summary: Read proposals, methods and their bounded evidence without importing private curation records.
-relations: [{type: uses_method, target: photo-select-pair-scheduling, href: pair-scheduling.md, context: Compare scheduling policies.}, {type: uses_method, target: photo-select-people-snapshot, href: people-snapshot.md, context: Trace an export to the group roster.}, {type: uses_method, target: photo-select-multiround, href: multiround.md, context: Separate first-round evidence from later projections.}, {type: uses_method, target: photo-select-model-comparison, href: model-comparison.md, context: Compare matched photograph decisions and costs.}, {type: related_to, target: photo-select-rfc-0018, href: ../docs/rfcs/0018-anthropic-provider.md, context: Review the study and Claude proposal.}, {type: uses_method, target: photo-select-openai-batch, href: openai-batch.md, context: Check the local OpenAI Batch route.}, {type: uses_method, target: photo-select-hosted-open-weights, href: hosted-open-weights.md, context: Hosted-provider method.}, {type: uses_method, target: photo-select-xiaomi-batch, href: xiaomi-batch.md, context: Proposed asynchronous curation method.}, {type: uses_method, target: photo-select-apfs-clone-verification, href: apfs-clone-verification.md, context: Verify independent copies and storage sharing.}]
+relations: [{type: uses_method, target: photo-select-pair-finder, href: pair-finder.md, context: Browse completed pairs in Finder.}, {type: uses_method, target: photo-select-pair-scheduling, href: pair-scheduling.md, context: Compare scheduling policies.}, {type: uses_method, target: photo-select-people-snapshot, href: people-snapshot.md, context: Trace an export to the group roster.}, {type: uses_method, target: photo-select-multiround, href: multiround.md, context: Separate first-round evidence from later projections.}, {type: uses_method, target: photo-select-model-comparison, href: model-comparison.md, context: Compare matched photograph decisions and costs.}, {type: related_to, target: photo-select-rfc-0018, href: ../docs/rfcs/0018-anthropic-provider.md, context: Review the study and Claude proposal.}, {type: uses_method, target: photo-select-openai-batch, href: openai-batch.md, context: Check the local OpenAI Batch route.}, {type: uses_method, target: photo-select-hosted-open-weights, href: hosted-open-weights.md, context: Hosted-provider method.}, {type: uses_method, target: photo-select-xiaomi-batch, href: xiaomi-batch.md, context: Proposed asynchronous curation method.}, {type: uses_method, target: photo-select-apfs-clone-verification, href: apfs-clone-verification.md, context: Verify independent copies and storage sharing.}]
 ---
 
 # Photo Select Knowledge Wiki
@@ -18,6 +18,8 @@ relations: [{type: uses_method, target: photo-select-pair-scheduling, href: pair
 Start with [Which photographs did a model bring back?](model-comparison.md) for the 500-photo study and the 44-setting pilot. Use the [study guide](../docs/specs/anthropic-study.md) and [RFC 0018](../docs/rfcs/0018-anthropic-provider.md) when planning another comparison.
 
 For Luna Max and Meta Xhigh, [check whether an existing level can be reused](multiround.md#can-meta-join-an-existing-luna-run). Read the [v1 contract](../docs/specs/luna-meta.md) or [follow Meta catching up](pair-scheduling.md) under v2. Live paired acceptance and editorial review remain open.
+
+[Which photographs will the next round see?](pair-finder.md) follows a frame from a split decision into the Finder keep folder and the next cut.
 
 Follow [What survives the next cut?](multiround.md) from the 34 Meta additions to the [proposed blind trial](../docs/rfcs/0020-multiround-selection.md).
 
