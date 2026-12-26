@@ -7,6 +7,7 @@
     "photo-select": "./src/index.js"
   },
   "scripts": {
+    "evals:paired-capacity": "vitest run tests/pairRecoveryPolicy.test.js tests/pairQueues.test.js tests/pairRoutineUpgrade.test.js tests/pairAllocation.test.js tests/pairReadback.test.js tests/pairLaunch.test.js tests/pairPhysicalRun.test.js tests/pairJournal.test.js --maxWorkers=2 --minWorkers=1 --testTimeout=45000 --hookTimeout=45000",
     "evals:paired-throughput": "vitest run tests/pairRecoveryPolicy.test.js tests/pairQueues.test.js tests/pairRoutineUpgrade.test.js tests/pairAllocation.test.js tests/pairReadback.test.js tests/pairLaunch.test.js --maxWorkers=2 --minWorkers=1 --testTimeout=45000 --hookTimeout=45000",
     "evals:paired-recovery": "vitest run tests/pairLocalBallot.test.js tests/pairSalvage.test.js tests/pairFilename.test.js tests/pairRecoveredName.test.js tests/pairHeldUpgrade.test.js tests/pairRoutineUpgrade.test.js tests/pairQueues.test.js tests/pairLaunch.test.js tests/pairShortcut.test.js tests/pairShortcutOptions.test.js tests/pairOwnership.test.js tests/pairPhysicalRun.test.js tests/pairWorkingCopy.test.js tests/pairReadback.test.js tests/pairReviewCopy.test.js --maxWorkers=2 --minWorkers=1 --testTimeout=45000 --hookTimeout=45000",
     "evals:paired-folders": "vitest run tests/pairWorking.test.js tests/pairWorkingUpgrade.test.js tests/pairIntake.test.js tests/pairPhysicalRun.test.js tests/pairFinder.test.js tests/pairJournal.test.js --maxWorkers=2 --minWorkers=1 --testTimeout=30000",

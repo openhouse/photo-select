@@ -5,10 +5,10 @@ kind: method
 status: draft
 visibility: public-safe
 sensitivity: low
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-26
 canonical_path: wiki/pair-scheduling.md
 summary: Check an interrupted level, reuse verified groups and compare independent schedules.
-relations: [{type: uses_method, target: photo-select-paired-throughput, href: ../docs/specs/paired-throughput.md, context: Measure the recovery limit.}, {type: related_to, target: photo-select-rfc-0027, href: ../docs/rfcs/0027-paired-throughput.md, context: Check how isolated failures affect the queues.}, {type: uses_method, target: photo-select-pair-recovery, href: pair-recovery.md, context: Check when a reader can try again.}, {type: uses_method, target: photo-select-pair-finder, href: pair-finder.md, context: Follow a joint decision into a working directory.}, {type: related_to, target: photo-select-rfc-0025, href: ../docs/rfcs/0025-one-command-selection.md, context: Start or resume a pair.}, {type: related_to, target: photo-select-rfc-0024, href: ../docs/rfcs/0024-luna-meta.md, context: Review the takeover.}, {type: uses_method, target: photo-select-multiround, href: multiround.md, context: Account for the first-cut asides.}, {type: related_to, target: photo-select-rfc-0021, href: ../docs/rfcs/0021-rolling-flex.md, context: Preserve Flex recovery and admission.}]
+relations: [{type: uses_method, target: photo-select-paired-capacity, href: ../docs/specs/paired-capacity.md, context: Trace a funded group waiting for a second reader.}, {type: uses_method, target: photo-select-paired-throughput, href: ../docs/specs/paired-throughput.md, context: Measure the recovery limit.}, {type: related_to, target: photo-select-rfc-0027, href: ../docs/rfcs/0027-paired-throughput.md, context: Check how isolated failures affect the queues.}, {type: uses_method, target: photo-select-pair-recovery, href: pair-recovery.md, context: Check when a reader can try again.}, {type: uses_method, target: photo-select-pair-finder, href: pair-finder.md, context: Follow a joint decision into a working directory.}, {type: related_to, target: photo-select-rfc-0025, href: ../docs/rfcs/0025-one-command-selection.md, context: Start or resume a pair.}, {type: related_to, target: photo-select-rfc-0024, href: ../docs/rfcs/0024-luna-meta.md, context: Review the takeover.}, {type: uses_method, target: photo-select-multiround, href: multiround.md, context: Account for the first-cut asides.}, {type: related_to, target: photo-select-rfc-0021, href: ../docs/rfcs/0021-rolling-flex.md, context: Preserve Flex recovery and admission.}]
 ---
 
 # Can Meta catch up with Luna?
@@ -65,6 +65,12 @@ Measure two equal intervals on the same level with comparable group sizes and ca
 | Both replies arrived, little progress in Finder | Compare the later reply time with the move receipt. Track held groups separately. |
 
 Include downtime, billed attempts and open reservations. Check how many eligible groups a change actually filed before concluding it helped. [Offline cases](../tests/pairRecoveryPolicy.test.js) establish the policy’s behavior. Live comparisons require fresh measurements.
+
+## Which reader should go next?
+
+Imagine Meta has delivered four groups and Luna has yet to send any of them. With two shared workers on a full automatic run, four waiting groups reach the [advance limit](../docs/specs/paired-capacity.md#why-is-the-faster-reader-waiting). Opening another pair would reserve more work for Luna. The scheduler can give available slots to Luna as its cache and service checks allow. A Luna reply can now put a whole group into Finder. As the backlog falls, fresh pairs can enter again.
+
+When comparing two snapshots, check which group IDs already have one verified reply, which have funded but unsent requests and which require review. A worker preparing a group can occupy a slot before the provider sees a request. The verified counts alone cannot tell you which pictures are ready.
 
 ## Which allocation actually helps?
 

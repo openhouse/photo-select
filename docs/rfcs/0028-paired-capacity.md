@@ -3,7 +3,7 @@ id: photo-select-rfc-0028
 title: Keep paired work moving when Flex runs out of capacity
 kind: research-inquiry
 status: draft
-stage: proposed
+stage: implemented
 rfc: "0028"
 visibility: public-safe
 sensitivity: low

@@ -42,6 +42,12 @@ Read the [installed contract and policy example](../../docs/specs/luna-meta-v2.m
 2. Test isolation, throttling, a missed cache probe and a restart with a deferred retry using `npm run evals:paired-throughput`. An isolated timeout has no cache measurement. A confirmed miss still closes the affected window.
 3. For a pinned routine predecessor, [preview the stopped upgrade](../../docs/specs/paired-throughput.md#upgrade-a-stopped-owner-run). Match the plan digest for installation and the launch digest for resume. Preserve all reservations and the retry count. Verify one writer and fresh receipts before assessing speed.
 
+## Inspect capacity before resuming
+
+1. [Check the 429 reason and deadline](../../docs/specs/paired-capacity.md). Preserve unknown earlier responses as holds. Never switch tiers or reset a spent retry allowance. Check that eligible first requests can proceed after a temporary capacity pause.
+2. Separate metered estimates, unpriced attempts and unsent commitments. Check both spending and request ceilings. A large commitment alone cannot establish a billing failure.
+3. Run `npm run evals:paired-capacity`. For a pinned throughput predecessor, [preview the capacity upgrade](../../docs/specs/paired-capacity.md#upgrade-a-stopped-throughput-release) under the original locks. Verify the receipt and unchanged checkpoint before one authorized resume in the original idle tab.
+
 ## Prepare a v1 selection
 
 1. Use the existing launcher and Node version. Read `./photo-select-here.sh pair --help`. Check credential presence privately. Never put keys on the command line.

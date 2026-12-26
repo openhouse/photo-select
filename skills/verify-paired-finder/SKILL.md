@@ -21,6 +21,8 @@ Read [the specification](../../docs/specs/paired-finder.md). Use the actual chec
 
 Compare both readers’ verified photo counts with `filedPhotos` and the actual moves. For a completed group, measure the delay from the later saved reply to its move receipt. For unmatched groups, [inspect the missing reader](../../wiki/pair-scheduling.md#where-does-a-group-wait). Never move a waiting group by hand.
 
+Check [the advance limit](../../docs/specs/paired-capacity.md#why-is-the-faster-reader-waiting) when one reader runs ahead. Pick a group with one saved vote and a funded counterpart. Verify that the other reader finishes it without repeating the saved vote. Then match the joint decision to its move receipt and the actual destination. A pending commitment alone counts as neither a new call nor a filed photograph.
+
 ## Check a recovered group
 
 Follow [paired recovery](../../docs/specs/paired-recovery.md). Check warnings against the original reply and verify both receipts before counting a file. Preserve any approved review rendition, its parked predecessor and the Level 1 backup. Confirm later cuts use the reviewed bytes with the same ID. A missing or changed copy requires investigation. Never resend to fix a move. Verify settlement separately from the folder counts.

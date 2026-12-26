@@ -5,10 +5,10 @@ kind: method
 status: draft
 visibility: public-safe
 sensitivity: low
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-26
 canonical_path: wiki/pair-recovery.md
 summary: Follow a saved vote and a missing vote through a restart and a billing hold.
-relations: [{type: uses_method, target: photo-select-paired-throughput, href: ../docs/specs/paired-throughput.md, context: Trace an individual retry deadline.}, {type: uses_method, target: photo-select-paired-recovery, href: ../docs/specs/paired-recovery.md, context: Check the evidence and retry authority.}, {type: uses_method, target: photo-select-pair-scheduling, href: pair-scheduling.md, context: Follow the two queues.}, {type: uses_method, target: photo-select-pair-finder, href: pair-finder.md, context: Locate a pending photograph.}]
+relations: [{type: uses_method, target: photo-select-paired-capacity, href: ../docs/specs/paired-capacity.md, context: Check the reason for a rejected request.}, {type: uses_method, target: photo-select-paired-throughput, href: ../docs/specs/paired-throughput.md, context: Trace an individual retry deadline.}, {type: uses_method, target: photo-select-paired-recovery, href: ../docs/specs/paired-recovery.md, context: Check the evidence and retry authority.}, {type: uses_method, target: photo-select-pair-scheduling, href: pair-scheduling.md, context: Follow the two queues.}, {type: uses_method, target: photo-select-pair-finder, href: pair-finder.md, context: Locate a pending photograph.}]
 ---
 
 # Does this group need another reading?
@@ -26,6 +26,10 @@ With explicit [retry authority](../docs/specs/paired-recovery.md#decide-whether-
 ## Does a timeout stop the whole reader?
 
 Suppose Meta has just returned several good readings and one request times out. That group can wait on its own while others proceed. A burst of faults or a provider backoff can pause the whole reader. [Check the deadline and the recovery limit](../docs/specs/paired-throughput.md#decide-what-waits) before restarting. The retry counter carries across restarts.
+
+## What if the last retry was used?
+
+Imagine Luna returns HTTP 429 with an explicit `flex_unavailable` code while Meta has already answered. [Check the reason and deadline](../docs/specs/paired-capacity.md#what-did-the-provider-report). After the wait, an eligible first request for a different group can test service. The rejected group still needs a verified vote, and Meta’s earlier reply remains available. Leave the old request’s exposure in the journal. A restart grants no additional retries.
 
 ## Why can a filed group still block the next cut?
 

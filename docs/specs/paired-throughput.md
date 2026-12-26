@@ -5,9 +5,9 @@ kind: method
 status: draft
 visibility: public-safe
 sensitivity: low
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-26
 canonical_path: docs/specs/paired-throughput.md
-relations: [{type: related_to, target: photo-select-rfc-0027, href: ../rfcs/0027-paired-throughput.md, context: Review the recovery design.}, {type: uses_method, target: photo-select-paired-recovery, href: paired-recovery.md, context: Verify the existing retry allowance.}, {type: uses_method, target: photo-select-pair-scheduling, href: ../../wiki/pair-scheduling.md, context: Measure paired progress.}]
+relations: [{type: uses_method, target: photo-select-paired-capacity, href: paired-capacity.md, context: Preview a stopped throughput release upgrade.}, {type: related_to, target: photo-select-rfc-0027, href: ../rfcs/0027-paired-throughput.md, context: Review the recovery design.}, {type: uses_method, target: photo-select-paired-recovery, href: paired-recovery.md, context: Verify the existing retry allowance.}, {type: uses_method, target: photo-select-pair-scheduling, href: ../../wiki/pair-scheduling.md, context: Measure paired progress.}]
 ---
 
 # Verify paired throughput after transport faults
@@ -29,6 +29,8 @@ After a service pause, start with one check. Where caching applies, require a fr
 An authorized isolated retry waits at least 30 seconds. A provider delay over one hour stops automatic recovery. A manual resume before its recorded deadline must keep that reader stopped. A provider pause also applies to retries. Restore future deadlines from the journal, keep the original exposure and check again for a late reply before sending. [Recovery authority](paired-recovery.md#decide-whether-to-fund-a-missing-reading) still limits which group can repeat, how often, and at what cost.
 
 Inspect `pair status` for each reader. `schedule.deferred` counts groups waiting for their own deadlines. `schedule.recoveryLimit` shows the temporary cap during recovery. A null cap leaves allocation to the scheduler. Compare `schedule.limits` and `schedule.active` with actual sends in `readers`. A worker can be preparing a request.
+
+For temporary Flex unavailability, a large lead or a stopped project with a verified `throughput-upgrade.json`, [check capacity and advance reservations](paired-capacity.md).
 
 ## Upgrade a stopped owner run
 
