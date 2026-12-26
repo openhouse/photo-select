@@ -403,33 +403,37 @@ const filenameFile = root => path.join(root, 'filename-upgrade.json');
 const filenameRelease = '3afe0bf212e9171365f4560be4af47dfbb01be7f27da37bbff411d923d595130';
 const routineRelease = '5638511570a0d047a1617b2249d57900ce2b262d7f50de7ce35b32e59ce74676';
 
+const throughputRelease = '02c95c446bd99426b99a2905762da3d285797745b77156cc93a9c02b5c3440cb';
+
 export function recoveryKey(revision) {
+  if (revision.capacityRecovery) return 'capacity-upgrade';
   if (revision.throughputRecovery) return 'throughput-upgrade';
   if (revision.routineRecovery) return 'routine-upgrade';
   return Object.hasOwn(revision, 'filenameAttempt') ? 'filename-upgrade' : 'recovery-upgrade';
 }
 
-export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filenameAttempt, routine, throughput) {
-  const latest = !!(throughput || j.get('throughput-upgrade'));
-  if (!latest) check(!fs.lstatSync(path.join(doc.plan.root, 'throughput-upgrade.json'),
-    { throwIfNoEntry: false }), 'Missing throughput upgrade record.');
-  const installed = j.get('routine-upgrade');
-  if (latest) {
-    check(installed && !!proposal === !!throughput && !routine &&
-      reviewCopy === undefined && filenameAttempt === undefined, 'Expected the reviewed routine upgrade.');
-  } else if (!installed && !routine) {
-    check(!fs.lstatSync(path.join(doc.plan.root, 'routine-upgrade.json'),
-      { throwIfNoEntry: false }), 'Missing routine upgrade record.');
-    return filenameChain(doc, j, release(), proposal, stoppedTip, reviewCopy, filenameAttempt);
-  } else {
-    check(!!proposal === !!routine && reviewCopy === undefined && filenameAttempt === undefined,
-      'Use only the reviewed routine upgrade.');
-  }
+export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filenameAttempt, routine, throughput, capacity) {
+  // Only the last link can use the running release. Every earlier release must
+  // match its pinned version, journal entry and private receipt on disk.
+  const chain = [
+    ['routine', routine, routineRelease],
+    ['throughput', throughput, throughputRelease],
+    ['capacity', capacity],
+  ];
+  const last = chain.findLastIndex(([name, requested]) => requested || j.get(name + '-upgrade'));
+  for (const [name] of chain.slice(last + 1))
+    check(!fs.lstatSync(path.join(doc.plan.root, name + '-upgrade.json'), { throwIfNoEntry: false }),
+      'Missing ' + name + ' upgrade record.');
+  if (last < 0) return filenameChain(doc, j, release(), proposal, stoppedTip, reviewCopy, filenameAttempt);
+  check(!!proposal === !!chain[last][1] && reviewCopy === undefined && filenameAttempt === undefined,
+    'Use only the reviewed ' + chain[last][0] + ' upgrade.');
   check(j.get('filename-upgrade'), 'Expected the reviewed filename upgrade before routine recovery.');
-  const prior = filenameChain(doc, j, filenameRelease);
-  if (!latest) return linkedUpgrade(doc, j, 'routine', prior, release(), proposal, stoppedTip);
-  const predecessor = linkedUpgrade(doc, j, 'routine', prior, routineRelease);
-  return linkedUpgrade(doc, j, 'throughput', predecessor, release(), proposal, stoppedTip);
+  let prior = filenameChain(doc, j, filenameRelease);
+  for (const [name, requested, version] of chain.slice(0, last)) {
+    check(!requested && j.get(name + '-upgrade'), 'Expected the reviewed ' + name + ' upgrade.');
+    prior = linkedUpgrade(doc, j, name, prior, version);
+  }
+  return linkedUpgrade(doc, j, chain[last][0], prior, release(), proposal, stoppedTip);
 }
 
 // Historical links must be complete. Only the explicitly requested final link
@@ -454,7 +458,8 @@ function checkDrained(doc, j, proposal, revision, key, installed) {
   const { plan, launch, workers, release, stoppedTip, working } = revision;
   const status = j.get('status'), schedule = j.get('schedule');
   const stops = ['paused', 'service', 'held'];
-  if (key === 'routine-upgrade' || key === 'throughput-upgrade') stops.push('reconcile', 'settlement-required');
+  if (['routine-upgrade', 'throughput-upgrade', 'capacity-upgrade'].includes(key))
+    stops.push('reconcile', 'settlement-required');
   checkDestination(doc, working);
   check(digest(proposal) === digest({ plan, launch, workers, release }) &&
     j.hash === (installed ? digest([stoppedTip, key, revision]) : stoppedTip) &&

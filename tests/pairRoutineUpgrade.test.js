@@ -23,7 +23,8 @@ afterEach(() => {
   temp = undefined;
 });
 
-it.each(['--routine-recovery','--throughput-recovery'])('requires %s separately at a stopped tip', async (flag) => {
+const recoveryFlags = ['--routine-recovery', '--throughput-recovery', '--capacity-recovery'];
+it.each(recoveryFlags)('requires %s separately at a stopped tip', async (flag) => {
   const up = [
     'upgrade',
     '--workspace',
@@ -38,7 +39,7 @@ it.each(['--routine-recovery','--throughput-recovery'])('requires %s separately 
   ];
   await expect(main(up)).rejects.toThrow(/stopped tip/);
   for (const flags of [
-    [flag === '--throughput-recovery' ? '--routine-recovery' : '--throughput-recovery'],
+    ...recoveryFlags.filter(f => f !== flag).map(f => [f]),
     ['--recover-held'],
     ['--recover-filename', digest('attempt')],
     ['--service-recovery'],
@@ -333,6 +334,17 @@ it('installs directly only at the exact paused tip and never converts preview in
   await expect(propose(opened.hash, false)).rejects.toThrow();
 }, 15000);
 
+async function reserveRetry(doc, j) {
+  const inv = doc.plan.inv;
+  const { luna, meta } = await buildGroup(doc.plan.groups[2], new Map(inv.items.map(x => [x.id,x])), '', inv);
+  const hash = digest([doc.digest, '1-2', 'meta', meta.requestHash, 0]);
+  j.set('1-2', {
+    luna: { reserve: luna.reserveMicros, left: 1, attempts: [] },
+    meta: { reserve: meta.reserveMicros, wire: meta, left: 1, routineFor: hash, replacementFor: hash,
+      attempts: [{ hash, event: 'HTTP_504' }] },
+  });
+}
+
 it('binds throughput to the exact drained routine release and preserves spent retries through an interrupted install', async () => {
   const { j, root, doc, prior, propose } = await stopped();
   const preview = (tip = j.hash, dry = true, workers = '256') =>
@@ -351,14 +363,7 @@ it('binds throughput to the exact drained routine release and preserves spent re
   put(path.join(root, 'routine-upgrade.json'), routine);
   const policy = { limit: 12, launch: prior.launch, plan: doc.digest };
   j.set('retry-policy', policy);
-  const inv = doc.plan.inv;
-  const { luna, meta } = await buildGroup(doc.plan.groups[2], new Map(inv.items.map(x => [x.id,x])), '', inv);
-  const hash = digest([doc.digest, '1-2', 'meta', meta.requestHash, 0]);
-  j.set('1-2', {
-    luna: { reserve: luna.reserveMicros, left: 1, attempts: [] },
-    meta: { reserve: meta.reserveMicros, wire: meta, left: 1, routineFor: hash, replacementFor: hash,
-      attempts: [{ hash, event: 'HTTP_504' }] },
-  });
+  await reserveRetry(doc, j);
   j.set('schedule', { level: 1, active: { luna: 1, meta: 0 } });
   await expect(preview()).rejects.toThrow(/Pause and drain/);
   j.set('schedule', { level: 1, active: { luna: 0, meta: 0 } });
@@ -390,3 +395,59 @@ it('binds throughput to the exact drained routine release and preserves spent re
   fs.writeFileSync(receipt, JSON.stringify({ ...rev, predecessor: digest('wrong') }));
   expect(() => recoveryUpgrade(doc, opened)).toThrow(/receipt/);
 }, 15000);
+
+it('links capacity recovery to the stopped throughput release without reopening spent retries', async () => {
+  const { j, root, doc, prior, propose } = await stopped();
+  const upgrade = (tip = j.hash, dry = true) => propose(tip, dry, '256', release(), '--capacity-recovery');
+  const routine = {
+    ...prior, predecessor: digest(prior), stoppedTip: j.hash, routineRecovery: true,
+    release: '5638511570a0d047a1617b2249d57900ce2b262d7f50de7ce35b32e59ce74676',
+  };
+  j.set('routine-upgrade', routine);
+  put(path.join(root, 'routine-upgrade.json'), routine);
+  await expect(upgrade()).rejects.toThrow(/throughput/);
+  const throughput = {
+    ...routine, predecessor: digest(routine), stoppedTip: j.hash, throughputRecovery: true,
+    release: '02c95c446bd99426b99a2905762da3d285797745b77156cc93a9c02b5c3440cb',
+  };
+  const file = path.join(root, 'throughput-upgrade.json');
+  j.set('throughput-upgrade', throughput);
+  await expect(upgrade()).rejects.toThrow(/throughput receipt/);
+  put(file, throughput);
+  const changed = { ...throughput, release: digest('different code') };
+  j.set('throughput-upgrade', changed);
+  fs.writeFileSync(file, JSON.stringify(changed));
+  await expect(upgrade()).rejects.toThrow(/throughput/);
+  j.set('throughput-upgrade', throughput);
+  fs.writeFileSync(file, JSON.stringify(throughput));
+  j.set('retry-policy', { limit: 1, launch: prior.launch, plan: doc.digest });
+  await reserveRetry(doc, j);
+  j.set('status', { level: 1, state: 'service' });
+  j.set('schedule', { level: 1, active: { luna: 0, meta: 1 } });
+  await expect(upgrade()).rejects.toThrow(/Pause and drain/);
+  const stale = j.hash;
+  j.set('schedule', { level: 1, active: { luna: 0, meta: 0 } });
+  await expect(upgrade(stale)).rejects.toThrow(/Pause and drain/);
+  const tip = j.hash, receipt = path.join(root, 'capacity-upgrade.json');
+  const { state, ...revision } = await upgrade();
+  expect(state).toBe('upgrade-preview');
+  expect(revision).toEqual({ ...throughput, predecessor: digest(throughput), release: release(),
+    stoppedTip: tip, capacityRecovery: true });
+  expect(fs.existsSync(receipt)).toBe(false);
+  expect((await Journal.open(root, doc.digest)).hash).toBe(tip);
+  j.set('capacity-upgrade', revision);
+  expect(() => recoveryUpgrade(doc, j)).toThrow(/capacity receipt/);
+  for (let i = 0; i < 2; i++) expect((await upgrade(tip, false)).state).toBe('upgraded');
+  const opened = await Journal.open(root, doc.digest);
+  expect(opened.hash).toBe(digest([tip, 'capacity-upgrade', revision]));
+  expect(opened.used).toEqual(j.used);
+  expect(retryStatus(opened)).toEqual({ limit: 1, used: 1 });
+  expect(opened.get('acceptance')).toEqual(j.get('acceptance'));
+  expect(readSafe(file)).toEqual(throughput);
+  expect(readSafe(receipt)).toEqual(revision);
+  opened.set('status', { level: 1, state: 'started' });
+  expect(recoveryUpgrade(doc, opened)).toEqual(revision);
+  await expect(upgrade(tip, false)).rejects.toThrow();
+  fs.writeFileSync(receipt, JSON.stringify({ ...revision, predecessor: digest('wrong') }));
+  expect(() => recoveryUpgrade(doc, opened)).toThrow(/capacity receipt/);
+}, 20000);

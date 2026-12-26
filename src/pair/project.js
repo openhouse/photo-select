@@ -189,16 +189,9 @@ export async function resolveProject(o, prepare, base) {
       put(pointer(home), { workspace: root, digest: plan.digest });
     }
     const doc = loadPlan(root);
-    const service = path.join(root, 'service-upgrade.json');
-    const transport = path.join(root, 'transport-upgrade.json');
-    const working = path.join(root, 'working-upgrade.json');
-    const recovery = path.join(root, 'recovery-upgrade.json');
-    const filename = path.join(root, 'filename-upgrade.json');
-    const routine = path.join(root, 'routine-upgrade.json');
-    const throughput = path.join(root, 'throughput-upgrade.json');
-    const revision = exists(throughput) ? throughput : exists(routine) ? routine : exists(filename) ? filename : exists(recovery) ? recovery : exists(working) ? working : exists(transport) ? transport :
-      exists(service) ? service : path.join(root, 'speaker-upgrade.json');
-    if (exists(revision)) doc.plan.policy = workerPolicy(doc.plan.policy, readSafe(revision), doc.digest, release());
+    const revision = ['capacity', 'throughput', 'routine', 'filename', 'recovery', 'working', 'transport', 'service', 'speaker']
+      .map(name => path.join(root, name + '-upgrade.json')).find(exists);
+    if (revision) doc.plan.policy = workerPolicy(doc.plan.policy, readSafe(revision), doc.digest, release());
     compareShortcut(o, doc);
     verifyText(doc.plan);
     readSafe(doc.plan.policyPath);

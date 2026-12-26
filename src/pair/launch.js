@@ -333,9 +333,11 @@ async function operate(doc, j, cmd, o, env) {
   const proposed = cmd === 'upgrade' && { plan:o.approve, launch:j.get('launch')?.digest,
     workers:positive(o.workers, MAX_PAIR_WORKERS), release:o.release };
   const recovery = o['service-recovery'] || o['transport-recovery'];
-  const recover = o['recover-held'] || o['recover-filename'] || o['routine-recovery'] || o['throughput-recovery'];
+  const recover = o['recover-held'] || o['recover-filename'] || o['routine-recovery'] ||
+    o['throughput-recovery'] || o['capacity-recovery'];
   const heldPass = recoveryUpgrade(doc, j, recover && proposed,
-    o['stopped-tip'], o['review-copy'], o['recover-filename'], o['routine-recovery'], o['throughput-recovery']);
+    o['stopped-tip'], o['review-copy'], o['recover-filename'], o['routine-recovery'],
+    o['throughput-recovery'], o['capacity-recovery']);
   const physical = heldPass || workingUpgrade(doc, j, o['working-root'] && proposed, o['stopped-tip'], o['working-root']);
   const service = !physical && serviceUpgrade(p.root, j, recovery && proposed, o['stopped-tip']);
   if (service && proposed) check(recovery, 'Recovery already installed.');
