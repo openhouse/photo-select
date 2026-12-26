@@ -1,5 +1,5 @@
 import { reply } from './helpers/pairReply.js';
-import { it, expect, beforeEach, afterEach } from 'vitest';
+import { it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -382,12 +382,22 @@ it('preserves a later group that returned first when an earlier group reuses its
     const raw = await normal.json();
     raw.id = 'same-meta-id';
     if (JSON.parse(raw.choices[0].message.content).decisions.length === 10) await ready;
-    else setTimeout(finish, 20);
     return Response.json(raw);
   };
-  const result = await main(['run', ...approve], transport);
+  const result = await main(['run', ...approve], {
+    ...transport,
+    // Release the ten-photo response only after the other vote was saved.
+    progress: ({ filedGroups }) => { if (filedGroups === 1) finish(); },
+  });
   expect(result.holds[0].issue).toBe('duplicate');
   expect(result.filedGroups).toBe(1);
+  expect(fs.readdirSync(path.join(workspace, 'level-001', 'votes'))).toEqual(['1.json']);
+  // Probe the fixture's lock chain without replaying any operation. The real
+  // resume runs once and must still reject a concurrent writer.
+  const { exclusive } = await import('../src/pair/journal.js');
+  const { handoff, loadPlan } = await import('../src/pair/plan.js');
+  const { inv } = loadPlan(workspace).plan;
+  await vi.waitFor(() => exclusive(workspace, () => handoff(inv, async () => {})));
   transport.fetcher = t;
   const done = await main(['resume', ...approve, '--replace', result.holds[0].attempt], transport);
   expect(done.state).toBe('complete');
