@@ -1,4 +1,4 @@
-// src/tokenEstimate.js
+import { openAIProfile } from './core/openaiProfiles.js';
 
 const def = (name, fallback) => {
   const v = process.env[name];
@@ -13,6 +13,8 @@ const normalizeEffort = (effort) => String(effort || "low").toLowerCase();
 
 function modelLimits(model = "") {
   const id = String(model || "").toLowerCase();
+  const profile = openAIProfile(id);
+  if (profile) return { ...profile, matched: id };
   if (id.startsWith("gpt-5.4")) {
     return {
       contextWindow: def("PHOTO_SELECT_CONTEXT_WINDOW_GPT54", 1_000_000),
@@ -105,11 +107,14 @@ export function computeOutputBudget({
   const dynamicCount = Math.max(0, Number(dynamicCuratorCount ?? addedCuratorCount ?? (finalCount - baseCount)));
   const inputTokens = Math.max(0, Number(estimatedInputTokens) || 0);
   const limits = modelLimits(model);
-  const contextWindow = Number(modelContextWindow || process.env.PHOTO_SELECT_MODEL_CONTEXT_WINDOW || limits.contextWindow || 0);
+  const configuredWindow = Number(modelContextWindow || process.env.PHOTO_SELECT_MODEL_CONTEXT_WINDOW || limits.contextWindow || 0);
+  const contextWindow = limits.maxInput ? Math.min(configuredWindow, limits.contextWindow) : configuredWindow;
   const contextSafetyMargin = def("PHOTO_SELECT_CONTEXT_SAFETY_MARGIN", 8000);
 
   const visible = estimateVisibleTokens({ minutesMax, decisionsCount, verbosity });
-  const effortBaseReserve = effortBase(normalizedEffort);
+  // Max shares xhigh's sizing policy only. Keep the requested effort in requests and receipts.
+  const budgetEffort = normalizedEffort === "max" ? "xhigh" : normalizedEffort;
+  const effortBaseReserve = effortBase(budgetEffort);
   const contextComplexityReserve = Math.ceil(inputTokens * def("PHOTO_SELECT_CONTEXT_COMPLEXITY_RATIO", 0.10));
   const curatorReserve = Math.ceil(finalCount * def("PHOTO_SELECT_CURATOR_REASONING_TOKENS", 350));
   const dynamicCuratorReserve = Math.ceil(dynamicCount * def("PHOTO_SELECT_DYNAMIC_CURATOR_REASONING_TOKENS", 500));
@@ -120,10 +125,11 @@ export function computeOutputBudget({
 
   const preRetry = visible + effortBaseReserve + contextComplexityReserve + curatorReserve + dynamicCuratorReserve + imageReserve + promptCharReserve + margin;
   const computed = roundUp(preRetry * retryMultiplier);
-  const minUseful = minUsefulForEffort(normalizedEffort);
+  const minUseful = minUsefulForEffort(budgetEffort);
   const recommendedBeforeClamp = Math.max(computed, minUseful);
   const envHardCap = process.env.PHOTO_SELECT_MAX_OUTPUT_TOKENS_CAP;
-  const hardCap = def("PHOTO_SELECT_MAX_OUTPUT_TOKENS_CAP", envHardCap == null || envHardCap === "" ? limits.maxOutputTokens : Number(envHardCap));
+  const configuredCap = def("PHOTO_SELECT_MAX_OUTPUT_TOKENS_CAP", envHardCap == null || envHardCap === "" ? limits.maxOutputTokens : Number(envHardCap));
+  const hardCap = limits.maxInput ? Math.min(configuredCap, limits.maxOutputTokens) : configuredCap;
   const contextRemaining = contextWindow ? Math.max(0, contextWindow - inputTokens - contextSafetyMargin) : null;
   const effectiveHardCap = contextRemaining == null ? hardCap : Math.min(hardCap, contextRemaining);
   const maxOutputTokens = Math.max(0, Math.min(recommendedBeforeClamp, effectiveHardCap));
@@ -212,7 +218,7 @@ export function computeMaxOutputTokens({
     attempt: rest.attempt ?? 1,
   });
   const retryFloor = previousIncompleteTokens > 0 ? roundUp(previousIncompleteTokens * 1.75) : 0;
-  const repairFloor = isRepair ? (normalizeEffort(effort) === "xhigh" ? 32768 : 12288) : 0;
+  const repairFloor = isRepair ? (["xhigh", "max"].includes(normalizeEffort(effort)) ? 32768 : 12288) : 0;
   return Math.min(budget.hardCap, Math.max(budget.maxOutputTokens, retryFloor, repairFloor));
 }
 

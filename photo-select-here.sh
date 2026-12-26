@@ -4,9 +4,17 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET_DIR="$(pwd)"
 
+paired=false
+for arg in "$@"; do
+  case "${arg%%=*}" in
+    --second-model|--second-reasoning-effort|--selection|--schedule|--workspace|--people-file|--review)
+      paired=true ;;
+  esac
+done
+
 # Route this opt-in feature to the configured worktree, preserving the caller cwd.
 for arg in "$@"; do
-  if [ "$arg" = "--github-all" ]; then
+  if [ "$arg" = "--github-all" ] && [ "$paired" = false ]; then
     checkout="$(git -C "$SCRIPT_DIR" config --local --get photoSelect.knowledgeCheckout 2>/dev/null || true)"
     if [ -n "$checkout" ] && [ "$checkout" != "$SCRIPT_DIR" ]; then
       if [ ! -f "$checkout/photo-select-here.sh" ]; then
@@ -16,6 +24,14 @@ for arg in "$@"; do
       SCRIPT_DIR="$checkout"
     fi
     break
+  fi
+done
+
+# Report the same resolved checkout that would handle the request, without starting a run.
+for arg in "$@"; do
+  if [ "$arg" = "--print-checkout" ]; then
+    (cd "$SCRIPT_DIR" && pwd -P)
+    exit 0
   fi
 done
 
@@ -31,7 +47,7 @@ fi
 
 # Use Node version from .nvmrc if nvm is available
 if command -v nvm >/dev/null 2>&1; then
-  if ! nvm use "$SCRIPT_DIR" >/dev/null 2>&1; then
+  if ! nvm use "$(cat "$SCRIPT_DIR/.nvmrc")" >/dev/null 2>&1; then
     echo "nvm: Node $(cat "$SCRIPT_DIR/.nvmrc") not installed; using system node $(node --version)" >&2
   fi
 fi
@@ -43,6 +59,34 @@ if [ -n "${PHOTO_SELECT_MAX_OLD_SPACE_MB:-}" ]; then
   export NODE_OPTIONS="${NODE_OPTIONS:-} --max-old-space-size=${PHOTO_SELECT_MAX_OLD_SPACE_MB}"
 fi
 
+
+if [ "${1:-}" = "pair" ] && [ "${2:-}" = "finder" ]; then
+  shift 2
+  cd "$TARGET_DIR"
+  exec node "$SCRIPT_DIR/scripts/pair-finder.mjs" "$@"
+fi
+
+if [ "${1:-}" = "pair" ] && [ "${2:-}" = "readback" ]; then
+  shift 2
+  cd "$TARGET_DIR"
+  exec node "$SCRIPT_DIR/scripts/pair-readback.mjs" "$@"
+fi
+
+if [ "${1:-}" = "pair" ]; then
+  export DOTENV_CONFIG_PATH="$SCRIPT_DIR/.env"
+  cd "$TARGET_DIR"
+  exec node "$SCRIPT_DIR/src/index.js" "$@"
+fi
+
+if [ "${1:-}" = "study" ]; then
+  cd "$TARGET_DIR"
+  exec node "$SCRIPT_DIR/src/index.js" "$@"
+fi
+
+if [ "$paired" = true ]; then
+  export DOTENV_CONFIG_PATH="$SCRIPT_DIR/.env"
+  cd "$TARGET_DIR"
+fi
 
 dir_specified=false
 for arg in "$@"; do

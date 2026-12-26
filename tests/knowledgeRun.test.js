@@ -2,13 +2,26 @@ import { describe,it,expect,vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import sharp from 'sharp';
 vi.mock('../src/knowledgeGithub.js',async()=>({...await vi.importActual('../src/knowledgeGithub.js'),createGithubRequest:vi.fn(()=>{throw new Error('Real GitHub transport forbidden in this test');})}));
 import { createGithubRequest } from '../src/knowledgeGithub.js';
-import { preparePrivateRun, loadLiveProfile, startLiveKnowledge } from '../src/knowledgeRun.js';
+import { encodeCurationImage, preparePrivateRun, loadLiveProfile, startLiveKnowledge } from '../src/knowledgeRun.js';
 import { LiveKnowledgeProvider } from '../src/providers/knowledge.js';
 import { CURATORS, sha256 } from '../src/core/knowledgeLive.js';
 
 describe('private run setup',()=>{
+  it('reads the same oriented curation image from the keeper and its working copy',async()=>{
+    const root=await fs.mkdtemp(path.join(os.tmpdir(),'curation-image-'));
+    try {
+      const keeper=path.join(root,'keeper.jpg'), working=path.join(root,'working.jpg');
+      await sharp({create:{width:3200,height:800,channels:3,background:'#8a5310'}})
+        .jpeg().withMetadata({orientation:6}).toFile(keeper);
+      await fs.copyFile(keeper,working);
+      const encoded=await encodeCurationImage(working);
+      expect(encoded.equals(await encodeCurationImage(keeper))).toBe(true);
+      expect(await sharp(encoded).metadata()).toMatchObject({format:'jpeg',width:400,height:1600});
+    } finally {await fs.rm(root,{recursive:true,force:true});}
+  });
   it('copies inputs into a private run without moving or linking originals',async()=>{
     const root=await fs.mkdtemp(path.join(os.tmpdir(),'knowledge-run-')); const source=path.join(root,'source');
     await fs.mkdir(source); await fs.writeFile(path.join(source,'a.jpg'),'original');

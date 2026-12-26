@@ -1,0 +1,453 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, expect, it, vi } from 'vitest';
+import sharp from 'sharp';
+import { digest } from '../src/core/anthropic.js';
+import { readWire } from '../src/core/pairWire.js';
+import { DEFAULT_PROMPT_PATH } from '../src/templates.js';
+import { main } from '../src/pair/cli.js';
+import { retryStatus } from '../src/pair/routine.js';
+import { restoreFilename } from '../src/pair/filename.js';
+import { Journal, put, readSafe } from '../src/pair/journal.js';
+import { claimOwner, unresolvedAttempts } from '../src/pair/ownership.js';
+import { buildGroup, loadPlan } from '../src/pair/plan.js';
+import { previousRuntime, recoveryUpgrade, release, workingBinding } from '../src/pair/speakerUpgrade.js';
+import { reply } from './helpers/pairReply.js';
+
+let temp;
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  if (temp) fs.rmSync(temp, { recursive: true, force: true });
+  temp = undefined;
+});
+
+const recoveryFlags = ['--routine-recovery', '--throughput-recovery', '--capacity-recovery'];
+it.each(recoveryFlags)('requires %s separately at a stopped tip', async (flag) => {
+  const up = [
+    'upgrade',
+    '--workspace',
+    '/missing',
+    '--release',
+    'r',
+    '--approve',
+    'p',
+    '--workers',
+    '256',
+    flag,
+  ];
+  await expect(main(up)).rejects.toThrow(/stopped tip/);
+  for (const flags of [
+    ...recoveryFlags.filter(f => f !== flag).map(f => [f]),
+    ['--recover-held'],
+    ['--recover-filename', digest('attempt')],
+    ['--service-recovery'],
+    ['--working-root', 'dir'],
+  ])
+    await expect(main([...up, '--stopped-tip', digest('stop'), ...flags])).rejects.toThrow(/stopped tip/);
+});
+
+it('accepts only positive integers and keeps retry approval separate from individual replacements', async () => {
+  for (const command of ['run', 'resume']) {
+    for (const value of ['0', '1.5', '01', '1e3', '9007199254740992'])
+      await expect(main([command, '--workspace', '/missing', '--retry-limit', value])).rejects.toThrow(
+        /positive integer/
+      );
+  }
+  for (const cmd of ['upgrade', 'status', 'pilot', 'approve', 'plan'])
+    await expect(main([cmd, '--workspace', '/missing', '--retry-limit', '2'])).rejects.toThrow(
+      /Unknown option/
+    );
+  for (const flag of ['--replace', '--approve-intake', '--intake-people-file'])
+    await expect(
+      main(['resume', '--workspace', '/missing', '--retry-limit', '2', flag, digest('one')])
+    ).rejects.toThrow(/retry-limit/);
+  temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'v1-retry-')));
+  const plan = { version: 1, root: temp };
+  put(path.join(temp, 'plan.json'), { plan, digest: digest(plan) });
+  for (const cmd of ['run', 'resume'])
+    await expect(main([cmd, '--workspace', temp, '--retry-limit', '2'])).rejects.toThrow(/v2 run or resume/);
+});
+
+// Build a private, synthetic catch-up workspace with one previously paid filename recovery.
+async function stopped() {
+  temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'routine-upgrade-')));
+  vi.stubEnv('PHOTO_SELECT_PEOPLE_DIR', path.join(temp, 'people'));
+  vi.stubGlobal('fetch', () => {
+    throw Error('Unexpected network request');
+  });
+  const source = path.join(temp, 'source'),
+    root = path.join(temp, 'workspace'),
+    output = path.join(temp, 'working');
+  const archive = path.join(source, '_level-001'),
+    batch = path.join(archive, '.batch');
+  fs.mkdirSync(batch, { recursive: true });
+  fs.mkdirSync(output, { mode: 0o700 });
+  fs.mkdirSync(root, { mode: 0o700 });
+  const names = Array.from({ length: 40 }, (_, i) => 'test-' + i + '.jpg');
+  names[30] = '20261201T145234000000Z-IMG_0001.jpg';
+  const jpeg = await sharp({ create: { width: 10, height: 10, channels: 3, background: 'gray' } })
+    .jpeg()
+    .toBuffer();
+  const manifest = {};
+  for (const name of names) {
+    for (const d of [source, archive]) fs.writeFileSync(path.join(d, name), jpeg);
+    manifest[name] = { sha256: digest(jpeg), size: jpeg.length };
+  }
+  put(path.join(archive, '.manifest.json'), manifest);
+  fs.writeFileSync(path.join(archive, '.ok'), '');
+  const queue = names.map((f) => path.join(source, f));
+  const flex = digest(['gpt-6-luna', 'max', 'high', ['A'], '', fs.readFileSync(DEFAULT_PROMPT_PATH, 'utf8')]);
+  put(path.join(batch, 'queued-order-v1.json'), { flex, batchSize: 10, queue, orderHash: digest(queue) });
+  const policy = path.join(temp, 'policy.json'),
+    template = path.join(temp, 'template');
+  put(policy, {
+    version: 2,
+    rounds: 2,
+    pilotFirst: true,
+    accounts: { luna: 'local', meta: 'other' },
+    priorAccount: 'local',
+    budgetUsd: 10,
+    requestLimit: 32,
+    workers: { luna: 2, meta: 2, shared: 2 },
+    pilot: { groups: 3, budgetUsd: 2, requestLimit: 12 },
+    editorial: { minGain: 1, maxExtraUsd: 1, maxReviews: 50 },
+  });
+  await main([
+    'plan',
+    '--workspace',
+    template,
+    '--dir',
+    source,
+    '--basis',
+    'catch-up',
+    '--policy',
+    policy,
+    '--no-people',
+    '--curators',
+    'A',
+  ]);
+  const { plan } = loadPlan(template);
+  plan.root = root;
+  plan.runtime = '2544a189b10d8af0ba020dc96a5e8acc6da3b46c563b53a235caa48df5af13bb';
+  plan.policy.implementation = '63907baea536ea05ae07178ff225e0e9a72c3648a681cd7bc3399d5c4fdae11c';
+  const wires = await buildGroup(plan.groups[3], new Map(plan.inv.items.map((x) => [x.id, x])), '', plan.inv);
+  plan.groups[3].hashes = [wires.luna.requestHash, wires.meta.requestHash];
+  const id = digest(plan),
+    doc = { plan, digest: id },
+    j = await Journal.open(root, id, true);
+  put(path.join(root, 'plan.json'), doc);
+  claimOwner(doc);
+  const scan = {
+    plan: id,
+    from: plan.runtime,
+    to: 'bd9ea3530867f35befb7d08a70a0b03ce66c5b86c79d516ebda93c9b194fb0ac',
+  };
+  const evidence = {
+    mode: 'per-group',
+    plan: id,
+    scan,
+    hashes: plan.groups.map((g) => g.hashes),
+    images: plan.inv.items.map((x) => [x.preparedHash, x.preparedBytes]),
+  };
+  put(path.join(root, 'per-group-verification.json'), evidence);
+  const verification = digest(evidence),
+    binding = digest('account');
+  const owner = {
+    editorialReview: 'skipped',
+    plan: id,
+    reviewDigest: digest('review'),
+    verification,
+    priorRuntime: scan.to,
+    runtime: previousRuntime,
+    caps: plan.policy.caps,
+  };
+  const launch = digest(['owner-go-v1', digest([binding, 'live']), owner]);
+  j.set('owner', { id, generation: plan.generation });
+  j.set('account', { binding });
+  j.set('decode-scan', scan);
+  j.set('verification', { hash: verification, mode: 'per-group', scan });
+  j.set('acceptance', { owner, launchDigest: launch, acceptedPerGroup: verification });
+  j.set('launch', { digest: launch, verification });
+  const dir = path.join(root, 'level-001', 'replies');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const row = {};
+  for (const [role, wire] of Object.entries(wires)) {
+    const lane = (row[role] = { attempts: [], left: 0, reserve: wire.reserveMicros, wire });
+    const luna = role === 'luna',
+      { requestHash } = wire;
+    for (let i = 0; i < (luna ? 2 : 1); i++) {
+      const hash = digest([id, '1-3', role, requestHash, i]);
+      if (luna && !i) {
+        lane.attempts.push({ hash, event: 'uncertain' });
+        lane.replacementFor = hash;
+        continue;
+      }
+      const raw = await reply(
+        luna,
+        wire.files.map((f) => (luna ? f.replace('Z-IMG', '000Z-IMG') : f))
+      ).json();
+      const rawHash = digest(raw);
+      put(path.join(dir, hash + '.json'), raw);
+      const a = { hash, rawHash, responseId: digest([role, raw.id]) };
+      lane.attempts.push(a);
+      try {
+        const result = readWire(wire, raw);
+        lane.receipt = { hash, rawHash, requestHash };
+        lane.decisions = result.decisions;
+        a.micros = result.costMicros;
+        a.event = 'verified';
+      } catch (error) {
+        a.micros = error.meter.costMicros;
+        a.event = lane.held = 'invalid';
+      }
+    }
+  }
+  j.set('1-3', row);
+  const working = workingBinding(doc, output);
+  const revisions = {
+    speaker: '9e695b1f1ba63425265ea3f364731720a31229ec031cc2d735743615f3ab3f6b',
+    service: 'bd897abe01ebafa5ac2d858c3f393146a1b42c0a9246204d1bf210dabde89d26',
+    transport: '4f065d2b3c1d7b16f6e8485d7686ec6f1ea91a2de5189ae098ce9580ad287124',
+    working: '11623e9e8c71dcf50e3de2a43e28ac00ee85b6941588b89d5aee614ced6b6ad8',
+    recovery: 'c2caf3d5cb1d55272b62f6f13a38eae69f797e37117b89b6408621eb0bf65e56',
+    filename: '3afe0bf212e9171365f4560be4af47dfbb01be7f27da37bbff411d923d595130',
+  };
+  let prior;
+  for (const [k, version] of Object.entries(revisions)) {
+    const next = { plan: id, launch, workers: 256, release: version };
+    if (prior) next.predecessor = digest(prior);
+    if (!['speaker', 'service'].includes(k)) next.stoppedTip = j.hash;
+    if (['working', 'recovery', 'filename'].includes(k)) next.working = working;
+    if (['recovery', 'filename'].includes(k))
+      Object.assign(next, { attempts: [row.luna.replacementFor], skipped: 0 });
+    if (k === 'filename') next.filenameAttempt = row.luna.attempts[1].hash;
+    j.set(k + '-upgrade', next);
+    put(path.join(root, k + '-upgrade.json'), next);
+    prior = next;
+  }
+  restoreFilename(doc, j, prior, true);
+  j.set('schedule', { level: 1, active: { luna: 0, meta: 0 } });
+  j.set('status', { level: 1, state: 'settlement-required' });
+  const propose = (tip = j.hash, dry = true, workers = '256', version = release(), mode = '--routine-recovery') =>
+    main([
+      'upgrade',
+      '--workspace',
+      root,
+      '--approve',
+      id,
+      '--workers',
+      workers,
+      '--release',
+      version,
+      mode,
+      '--stopped-tip',
+      tip,
+      ...(dry ? ['--dry-run'] : []),
+    ]);
+  return { j, root, doc, prior, propose, dir };
+}
+
+it('checks a stopped predecessor locally and publishes one recoverable receipt without spending or changing approval', async () => {
+  const { j, root, doc, prior, propose } = await stopped();
+  const before = structuredClone(j.used),
+    tip = j.hash,
+    receipt = path.join(root, 'routine-upgrade.json');
+  expect(() => recoveryUpgrade(doc, j)).toThrow();
+  const { state, ...revision } = await propose();
+  expect(state).toBe('upgrade-preview');
+  expect(revision).toEqual({
+    ...prior,
+    release: release(),
+    predecessor: digest(prior),
+    stoppedTip: tip,
+    routineRecovery: true,
+  });
+  expect(fs.existsSync(receipt)).toBe(false);
+  expect((await Journal.open(root, doc.digest)).hash).toBe(tip);
+  j.set('routine-upgrade', revision); // interrupted before sidecar publication
+  expect(() => recoveryUpgrade(doc, j)).toThrow();
+  for (let i = 0; i < 2; i++) expect((await propose(tip, false)).state).toBe('upgraded');
+  const after = await Journal.open(root, doc.digest);
+  expect(after.hash).toBe(j.hash);
+  expect(after.used).toEqual(before);
+  expect(unresolvedAttempts(after)).toEqual([
+    { key: '1-3', role: 'luna', attempt: prior.attempts[0], issue: 'uncertain' },
+  ]);
+  expect(after.get('acceptance')).toEqual(j.get('acceptance'));
+  expect(after.get('filename-upgrade')).toEqual(prior);
+  expect(readSafe(receipt)).toEqual(revision);
+  after.set('status', { level: 1, state: 'started' });
+  expect(recoveryUpgrade(doc, after)).toEqual(revision);
+  await expect(propose(tip)).rejects.toThrow();
+  fs.writeFileSync(receipt, JSON.stringify({ ...revision, workers: 1 }));
+  expect(() => recoveryUpgrade(doc, after)).toThrow();
+}, 15000);
+
+it('blocks stale or active stops, unapproved changes, corrupted ballots and a different filename release', async () => {
+  const { j, root, propose, prior, dir } = await stopped();
+  const tip = j.hash;
+  await expect(propose(tip, true, '12')).rejects.toThrow();
+  await expect(propose(tip, true, '256', prior.release)).rejects.toThrow();
+  j.set('schedule', { level: 1, active: { luna: 0, meta: 1 } });
+  await expect(propose()).rejects.toThrow();
+  j.set('schedule', { level: 1, active: { luna: 0, meta: 0 } });
+  await expect(propose(tip)).rejects.toThrow();
+  const accepted = j.get('acceptance'),
+    changedCaps = structuredClone(accepted);
+  changedCaps.owner.caps.total.requests++;
+  j.set('acceptance', changedCaps);
+  await expect(propose()).rejects.toThrow(/authorization/);
+  j.set('acceptance', accepted);
+  const paid = j.get('1-3'),
+    active = structuredClone(paid);
+  delete active.meta.attempts[0].event;
+  j.set('1-3', active);
+  await expect(propose()).rejects.toThrow(/Drain all requests/);
+  j.set('1-3', paid);
+  const raw = path.join(dir, prior.filenameAttempt + '.json'),
+    saved = fs.readFileSync(raw);
+  fs.writeFileSync(raw, '{}');
+  await expect(propose()).rejects.toThrow(/filename response/);
+  fs.writeFileSync(raw, saved);
+  const changed = { ...prior, release: digest('unreviewed') };
+  j.set('filename-upgrade', changed);
+  fs.writeFileSync(path.join(root, 'filename-upgrade.json'), JSON.stringify(changed));
+  await expect(propose()).rejects.toThrow();
+  expect(fs.existsSync(path.join(root, 'routine-upgrade.json'))).toBe(false);
+}, 15000);
+
+it('installs directly only at the exact paused tip and never converts preview into a paid grant', async () => {
+  const { j, root, doc, propose } = await stopped();
+  j.set('status', { level: 1, state: 'paused' });
+  const tip = j.hash;
+  for (const cmd of ['run', 'resume'])
+    await expect(main([cmd, '--workspace', root, '--retry-limit', '33'])).rejects.toThrow(/request cap/);
+  expect((await Journal.open(root, doc.digest)).hash).toBe(tip);
+  const { state, ...revision } = await propose(tip, false);
+  expect(state).toBe('upgraded');
+  const opened = await Journal.open(root, doc.digest);
+  expect(opened.hash).toBe(digest([tip, 'routine-upgrade', revision]));
+  expect(recoveryUpgrade(doc, opened)).toEqual(revision);
+  expect(opened.used).toEqual(j.used);
+  await expect(propose(opened.hash, false)).rejects.toThrow();
+}, 15000);
+
+async function reserveRetry(doc, j) {
+  const inv = doc.plan.inv;
+  const { luna, meta } = await buildGroup(doc.plan.groups[2], new Map(inv.items.map(x => [x.id,x])), '', inv);
+  const hash = digest([doc.digest, '1-2', 'meta', meta.requestHash, 0]);
+  j.set('1-2', {
+    luna: { reserve: luna.reserveMicros, left: 1, attempts: [] },
+    meta: { reserve: meta.reserveMicros, wire: meta, left: 1, routineFor: hash, replacementFor: hash,
+      attempts: [{ hash, event: 'HTTP_504' }] },
+  });
+}
+
+it('binds throughput to the exact drained routine release and preserves spent retries through an interrupted install', async () => {
+  const { j, root, doc, prior, propose } = await stopped();
+  const preview = (tip = j.hash, dry = true, workers = '256') =>
+    propose(tip, dry, workers, release(), '--throughput-recovery');
+  await expect(preview()).rejects.toThrow(/routine/);
+  const routine = {
+    ...prior,
+    release: '5638511570a0d047a1617b2249d57900ce2b262d7f50de7ce35b32e59ce74676',
+    predecessor: digest(prior),
+    stoppedTip: j.hash,
+    routineRecovery: true,
+  };
+  const receipt = path.join(root, 'throughput-upgrade.json');
+  j.set('routine-upgrade', routine);
+  await expect(preview()).rejects.toThrow(/routine receipt/);
+  put(path.join(root, 'routine-upgrade.json'), routine);
+  const policy = { limit: 12, launch: prior.launch, plan: doc.digest };
+  j.set('retry-policy', policy);
+  await reserveRetry(doc, j);
+  j.set('schedule', { level: 1, active: { luna: 1, meta: 0 } });
+  await expect(preview()).rejects.toThrow(/Pause and drain/);
+  j.set('schedule', { level: 1, active: { luna: 0, meta: 0 } });
+  j.set('status', { level: 1, state: 'paused' });
+  const tip = j.hash;
+  await expect(preview(digest('stale'))).rejects.toThrow(/Pause and drain/);
+  await expect(preview(tip, true, '200')).rejects.toThrow(/Pause and drain/);
+  const { state, ...rev } = await preview();
+  expect(state).toBe('upgrade-preview');
+  expect(rev).toEqual({ ...routine, release: release(), predecessor: digest(routine),
+    stoppedTip: tip, throughputRecovery: true });
+  expect(fs.existsSync(receipt)).toBe(false);
+  expect((await Journal.open(root, doc.digest)).hash).toBe(tip);
+  j.set('throughput-upgrade', rev);
+  expect(() => recoveryUpgrade(doc, j)).toThrow(/receipt/);
+  for (let i = 0; i < 2; i++) expect((await preview(tip, false)).state).toBe('upgraded');
+  const opened = await Journal.open(root, doc.digest);
+  expect(opened.hash).toBe(digest([tip, 'throughput-upgrade', rev]));
+  expect(opened.used).toEqual(j.used);
+  expect(opened.get('retry-policy')).toEqual(policy);
+  expect(retryStatus(opened)).toEqual({ limit: 12, used: 1 });
+  expect(opened.get('acceptance')).toEqual(j.get('acceptance'));
+  expect(opened.get('routine-upgrade')).toEqual(routine);
+  expect(readSafe(receipt)).toEqual(rev);
+  opened.set('status', { level: 1, state: 'started' });
+  expect(recoveryUpgrade(doc, opened)).toEqual(rev);
+  await expect(preview(tip, false)).rejects.toThrow();
+  await expect(propose(tip, false)).rejects.toThrow();
+  fs.writeFileSync(receipt, JSON.stringify({ ...rev, predecessor: digest('wrong') }));
+  expect(() => recoveryUpgrade(doc, opened)).toThrow(/receipt/);
+}, 15000);
+
+it('links capacity recovery to the stopped throughput release without reopening spent retries', async () => {
+  const { j, root, doc, prior, propose } = await stopped();
+  const upgrade = (tip = j.hash, dry = true) => propose(tip, dry, '256', release(), '--capacity-recovery');
+  const routine = {
+    ...prior, predecessor: digest(prior), stoppedTip: j.hash, routineRecovery: true,
+    release: '5638511570a0d047a1617b2249d57900ce2b262d7f50de7ce35b32e59ce74676',
+  };
+  j.set('routine-upgrade', routine);
+  put(path.join(root, 'routine-upgrade.json'), routine);
+  await expect(upgrade()).rejects.toThrow(/throughput/);
+  const throughput = {
+    ...routine, predecessor: digest(routine), stoppedTip: j.hash, throughputRecovery: true,
+    release: '02c95c446bd99426b99a2905762da3d285797745b77156cc93a9c02b5c3440cb',
+  };
+  const file = path.join(root, 'throughput-upgrade.json');
+  j.set('throughput-upgrade', throughput);
+  await expect(upgrade()).rejects.toThrow(/throughput receipt/);
+  put(file, throughput);
+  const changed = { ...throughput, release: digest('different code') };
+  j.set('throughput-upgrade', changed);
+  fs.writeFileSync(file, JSON.stringify(changed));
+  await expect(upgrade()).rejects.toThrow(/throughput/);
+  j.set('throughput-upgrade', throughput);
+  fs.writeFileSync(file, JSON.stringify(throughput));
+  j.set('retry-policy', { limit: 1, launch: prior.launch, plan: doc.digest });
+  await reserveRetry(doc, j);
+  j.set('status', { level: 1, state: 'service' });
+  j.set('schedule', { level: 1, active: { luna: 0, meta: 1 } });
+  await expect(upgrade()).rejects.toThrow(/Pause and drain/);
+  const stale = j.hash;
+  j.set('schedule', { level: 1, active: { luna: 0, meta: 0 } });
+  await expect(upgrade(stale)).rejects.toThrow(/Pause and drain/);
+  const tip = j.hash, receipt = path.join(root, 'capacity-upgrade.json');
+  const { state, ...revision } = await upgrade();
+  expect(state).toBe('upgrade-preview');
+  expect(revision).toEqual({ ...throughput, predecessor: digest(throughput), release: release(),
+    stoppedTip: tip, capacityRecovery: true });
+  expect(fs.existsSync(receipt)).toBe(false);
+  expect((await Journal.open(root, doc.digest)).hash).toBe(tip);
+  j.set('capacity-upgrade', revision);
+  expect(() => recoveryUpgrade(doc, j)).toThrow(/capacity receipt/);
+  for (let i = 0; i < 2; i++) expect((await upgrade(tip, false)).state).toBe('upgraded');
+  const opened = await Journal.open(root, doc.digest);
+  expect(opened.hash).toBe(digest([tip, 'capacity-upgrade', revision]));
+  expect(opened.used).toEqual(j.used);
+  expect(retryStatus(opened)).toEqual({ limit: 1, used: 1 });
+  expect(opened.get('acceptance')).toEqual(j.get('acceptance'));
+  expect(readSafe(file)).toEqual(throughput);
+  expect(readSafe(receipt)).toEqual(revision);
+  opened.set('status', { level: 1, state: 'started' });
+  expect(recoveryUpgrade(doc, opened)).toEqual(revision);
+  await expect(upgrade(tip, false)).rejects.toThrow();
+  fs.writeFileSync(receipt, JSON.stringify({ ...revision, predecessor: digest('wrong') }));
+  expect(() => recoveryUpgrade(doc, opened)).toThrow(/capacity receipt/);
+}, 20000);

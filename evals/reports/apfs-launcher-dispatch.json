@@ -1,0 +1,40 @@
+{
+  "status": "pass",
+  "scope": "generated editable file in each effective checkout on the same APFS volume",
+  "bytesPerSource": 4194304,
+  "controls": {
+    "clonefile": "shared-clone",
+    "write-bytes": "full-copy",
+    "link": "hard-link"
+  },
+  "helpers": {
+    "launcher-ordinary": {
+      "reported": "cloned",
+      "observed": "shared-clone",
+      "independentFileIds": true,
+      "sourceHashPreserved": true,
+      "privateBytesBefore": 0,
+      "privateBytesAfterOneByteEdit": 16384,
+      "node": "v20.19.6"
+    },
+    "launcher-github-all": {
+      "reported": "cloned",
+      "observed": "shared-clone",
+      "independentFileIds": true,
+      "sourceHashPreserved": true,
+      "privateBytesBefore": 0,
+      "privateBytesAfterOneByteEdit": 16384,
+      "node": "v20.19.6"
+    },
+    "photo-filter": {
+      "reported": "cloned",
+      "observed": "shared-clone",
+      "independentFileIds": true,
+      "sourceHashPreserved": true,
+      "privateBytesBefore": 0,
+      "privateBytesAfterOneByteEdit": 16384,
+      "node": "v20.19.6"
+    }
+  },
+  "launcherSha256": "bab5d38b1a3e9fedf69f5c67f60fb9631201d712d6500ea6ddc8b336807fc9bb"
+}

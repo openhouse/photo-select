@@ -1,0 +1,24 @@
+{
+  "status": "pass",
+  "twoIndexedClones": true,
+  "keeperReadDatesPreserved": true,
+  "keeperQuarantineInherited": true,
+  "laterReadAdvancedOnlyAccessDate": true,
+  "incorrectEditionHeld": true,
+  "retryAfterAlbumReceipt": true,
+  "restartedExportReuses": [
+    1,
+    1
+  ],
+  "retryAfterRelease": true,
+  "siblingHashesPreservedAfterEdit": 2,
+  "targetPrivateBytesAfterEdit": 16384,
+  "sourceSha256": {
+    "backend/scripts/adopt-historical-clones.mjs": "5cee3ac5f08f1cc9d9938a487f6235e7c48a7b306896f23604e7de3d0753ee3d",
+    "backend/storage/materialize.js": "3f9bb6b757b9c4a12d865806a4882d49d820daa46f604f94bba68ad444d9ea5f",
+    "backend/storage/native.js": "8f796243579ebf960d133571fd7c28a95e67b701b16d787d535facbb84ccbb77",
+    "backend/controllers/api/export-all.js": "2d420b2f8883d4429e1fe675d95bfdd73dc0060f676c1f1c6de29eff20090cce",
+    "backend/utils/materialize-album-image.js": "e3cb83de0a53edca71565deb7b081a018c69b9fb6d033a514c0b89bee91e1cbd"
+  },
+  "probeSha256": "806005e6588d2c25affa734f1ec6aec2212d6629d1bd768a3f5444f4eda05bea"
+}

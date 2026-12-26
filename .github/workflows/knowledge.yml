@@ -16,6 +16,8 @@ jobs:
           node-version: 24.2.0
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - name: Check APFS observation rules with synthetic cases
+        run: python3 evals/apfs_materialization.py --self-test
       - run: npm run hillclimb
       - if: failure()
         run: 'echo "OBSERVATION: Verification failed. FEELING: concerned. NEED: contract integrity. REQUEST: Read the failed check and repair it before review."'

@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import { createReadStream } from "node:fs";
-import { appendFile, mkdir, writeFile, rm, stat } from "node:fs/promises";
+import { appendFile, mkdir, writeFile, rm, stat, rename } from "node:fs/promises";
 import readline from "node:readline";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 
 function nowIso() {
   return new Date().toISOString();
@@ -17,6 +18,7 @@ export class StageTracker {
     this.completed = new Set();
     this._buffer = [];
     this.counters = { cloned: 0, copied: 0, skipped: 0, updated: 0, failed: 0 };
+    this.historicalUnknown = 0;
     this.queued = 0;
     this.startedAt = null;
     this.updatedAt = null;
@@ -36,11 +38,12 @@ export class StageTracker {
     if (fs.existsSync(this.runFile)) {
       try {
         const data = JSON.parse(fs.readFileSync(this.runFile, "utf8"));
+        this.historicalUnknown = data.accountingVersion === 2 ? (data.historicalUnknown || 0) : (data.cloned || 0) + (data.copied || 0) + (data.updated || 0);
         this.counters = {
-          cloned: data.cloned || 0,
-          copied: data.copied || 0,
+          cloned: data.accountingVersion === 2 ? data.cloned || 0 : 0,
+          copied: data.accountingVersion === 2 ? data.copied || 0 : 0,
           skipped: data.skipped || 0,
-          updated: data.updated || 0,
+          updated: data.accountingVersion === 2 ? data.updated || 0 : 0,
           failed: data.failed || 0,
         };
         this.queued = data.queued || 0;
@@ -69,7 +72,7 @@ export class StageTracker {
     }
   }
 
-  recordCompletion({ src, dest, status, mode }) {
+  recordCompletion({ src, dest, status, mode, receipt }) {
     const rel = path.relative(this.root, dest);
     this.completed.add(rel);
     if (status === "refreshed") {
@@ -84,6 +87,7 @@ export class StageTracker {
       dest,
       mode: mode === "copy" ? "copied" : "cloned",
       status,
+      receipt,
     };
     this._buffer.push(JSON.stringify(rec) + "\n");
   }
@@ -111,6 +115,8 @@ export class StageTracker {
     if (!this.startedAt) this.startedAt = nowIso();
     this.updatedAt = nowIso();
     const payload = {
+      accountingVersion: 2,
+      historicalUnknown: this.historicalUnknown,
       queued: this.queued,
       cloned: this.counters.cloned,
       copied: this.counters.copied,
@@ -121,7 +127,9 @@ export class StageTracker {
       updatedAt: this.updatedAt,
     };
     await mkdir(this.root, { recursive: true });
-    await writeFile(this.runFile, JSON.stringify(payload, null, 2));
+    const temporary = this.runFile + "." + randomUUID() + ".tmp";
+    await writeFile(temporary, JSON.stringify(payload, null, 2));
+    await rename(temporary, this.runFile);
   }
 
   async markComplete() {
@@ -133,6 +141,7 @@ export class StageTracker {
     this.completed.clear();
     this._buffer.length = 0;
     this.counters = { cloned: 0, copied: 0, skipped: 0, updated: 0, failed: 0 };
+    this.historicalUnknown = 0;
     this.queued = 0;
     this.startedAt = null;
     this.updatedAt = null;

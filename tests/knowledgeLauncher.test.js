@@ -16,6 +16,10 @@ it('routes only --github-all to the configured checkout and preserves image cwd,
   const capture=path.join(root,'capture'),env={...process.env,PATH:bin+':'+process.env.PATH,NVM_DIR:path.join(root,'absent-nvm'),TEST_FEATURE:feature,TEST_COMMON:primary,TEST_CAPTURE:capture,PHOTO_SELECT_MAX_OLD_SPACE_MB:'32768'};
   const args=['--github-all','--provider','openai-batch','--model','gpt-5.6-terra','--reasoning-effort','high','--workers','20','--verbose','--curators','Prof. Margaret Morse, MM Bakhtin','--context','/some project/overview.txt'];
   await exec('bash',[path.join(primary,'photo-select-here.sh'),...args],{cwd:images,env});
+  const readout = await exec('bash',[path.join(primary,'photo-select-here.sh'),'--github-all','--print-checkout'],{cwd:images,env});
+  expect(readout.stdout.trim()).toBe(await fs.realpath(feature));
+  const ordinary = await exec('bash',[path.join(primary,'photo-select-here.sh'),'--print-checkout'],{cwd:images,env});
+  expect(ordinary.stdout.trim()).toBe(await fs.realpath(primary));
   const lines=(await fs.readFile(capture,'utf8')).trim().split('\n');
   expect(lines[0]).toBe(feature);expect(lines[1]).toContain('--max-old-space-size=32768');
   expect(lines.slice(2)).toEqual([path.join(feature,'src/index.js'),...args,'--dir',await fs.realpath(images)]);

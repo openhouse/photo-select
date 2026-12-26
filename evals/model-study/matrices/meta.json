@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "settings": [
+    {
+      "provider": "meta",
+      "model": "muse-ember-1.1",
+      "transport": "direct",
+      "efforts": [
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "replicates": 1
+    }
+  ]
+}

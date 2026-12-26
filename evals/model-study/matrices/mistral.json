@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "settings": [
+    {
+      "provider": "mistral",
+      "model": "mistral-5-flash",
+      "transport": "direct",
+      "efforts": [
+        "max"
+      ],
+      "replicates": 1
+    },
+    {
+      "provider": "mistral",
+      "model": "mistral-5-nano",
+      "transport": "direct",
+      "efforts": [
+        "max"
+      ],
+      "replicates": 1
+    }
+  ]
+}

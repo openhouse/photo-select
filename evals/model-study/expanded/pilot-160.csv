@@ -1,0 +1,45 @@
+arm,model,effort,route,hits,kept,usd,dialogue_holds
+M-low,Astra 6.3,low,batch,96,102,28.3455984000,0
+M-medium,Astra 6.3,medium,batch,97,104,33.5873832000,0
+M-high,Astra 6.3,high,batch,96,99,28.4904684000,0
+M,Astra 6.3,xhigh,batch,97,99,34.5717132000,0
+M-max,Astra 6.3,max,batch,105,105,33.7392684000,0
+K-low,Sol 6.2,low,batch,89,94,12.2251431000,0
+K-medium,Sol 6.2,medium,batch,91,98,7.0601814000,0
+K-high,Sol 6.2,high,batch,91,97,7.1580039000,0
+K,Sol 6.2,xhigh,batch,91,98,11.3275083000,0
+K-max,Sol 6.2,max,batch,91,95,6.7826466000,0
+L-none,Terra 6.1,none,batch,73,83,2.8623979500,0
+L-low,Terra 6.1,low,batch,75,84,3.5087410500,0
+L-medium,Terra 6.1,medium,batch,75,84,4.8319447500,0
+L-high,Terra 6.1,high,batch,77,87,1.6069605000,0
+L,Terra 6.1,xhigh,batch,83,90,3.7114323000,0
+L-max,Terra 6.1,max,batch,90,98,3.8061529500,0
+J-none,Luna 6,none,flex,81,100,0.3196687650,0
+J-low,Luna 6,low,flex,74,96,0.3238267650,0
+J-medium,Luna 6,medium,flex,78,93,0.3279536400,0
+J-high,Luna 6,high,flex,78,99,0.3385597650,0
+J,Luna 6,xhigh,flex,77,94,0.2882747700,0
+J-max,Luna 6,max,flex,87,103,0.4083802650,0
+N,MiMo Flash 2.6,default,direct,87,115,0.3529179976,0
+P,MiMo Pro 2.6,default,direct,81,107,0.7763927214,0
+H-low,Claude Haiku 5.5,low,batch,60,80,1.2830566000,2
+H-medium,Claude Haiku 5.5,medium,batch,61,79,0.8968843750,0
+H-high,Claude Haiku 5.5,high,batch,67,91,0.5332409000,1
+H-xhigh,Claude Haiku 5.5,xhigh,batch,78,106,0.6954684000,0
+H-max,Claude Haiku 5.5,max,batch,71,92,1.6631459000,1
+S-low,Claude Sonnet 5.6,low,batch,88,100,1.3753242000,0
+S-medium,Claude Sonnet 5.6,medium,batch,89,102,3.0441762500,0
+S-high,Claude Sonnet 5.6,high,batch,85,97,1.7320092000,0
+S-xhigh,Claude Sonnet 5.6,xhigh,batch,81,93,2.4126592000,0
+S-max,Claude Sonnet 5.6,max,batch,81,90,4.2362192000,0
+O-low,Claude Opus 5.6,low,batch,96,114,5.9525725000,0
+O-medium,Claude Opus 5.6,medium,batch,95,114,2.7454884000,0
+O-high,Claude Opus 5.6,high,batch,92,106,2.9282384000,0
+O-xhigh,Claude Opus 5.6,xhigh,batch,95,108,3.4675684000,0
+O-max,Claude Opus 5.6,max,batch,92,104,10.5664384000,0
+F-low,Claude Fable 5.2,low,batch,93,109,10.6634505000,0
+F-medium,Claude Fable 5.2,medium,batch,90,106,4.1542856000,0
+F-high,Claude Fable 5.2,high,batch,89,103,4.9708256000,0
+F-xhigh,Claude Fable 5.2,xhigh,batch,85,96,7.4573056000,0
+F-max,Claude Fable 5.2,max,batch,89,101,15.7148256000,0

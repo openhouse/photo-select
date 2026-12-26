@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { moveWorkingFile } from "./storage/materialize.js";
 import { SUPPORTED_EXTENSIONS } from "./config.js";
 
 /** Return full paths of images in `dir` (non‑recursive). */
@@ -28,7 +29,7 @@ export async function moveFiles(files, targetDir, notes = new Map()) {
   await Promise.all(
     files.map(async (file) => {
       const dest = path.join(targetDir, path.basename(file));
-      await fs.rename(file, dest);
+      await moveWorkingFile(file, dest, path.basename(targetDir));
       const note = notes.get(file);
       if (note) {
         const txt = dest.replace(/\.[^.]+$/, ".txt");

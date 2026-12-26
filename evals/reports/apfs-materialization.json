@@ -1,0 +1,89 @@
+{
+  "status": "pass",
+  "staging": "Finder duplicate",
+  "bytesPerSource": 4194304,
+  "syntheticAssets": 3,
+  "distinctFilesBeforeEdit": 46,
+  "verifiedSiblingHashesAfterEdit": 45,
+  "preEditPrivateBytesPerFile": 0,
+  "editedPrivateBytes": 16384,
+  "exportAllClonesPerAlbum": [
+    3,
+    3
+  ],
+  "exportAllReusedOnRepeat": 3,
+  "topN": {
+    "total": 23,
+    "cloned": 22,
+    "copied": 0,
+    "reused": 1,
+    "unknown": 0,
+    "missing": 0,
+    "failed": 0,
+    "skipped": 1,
+    "errors": 0,
+    "issues": []
+  },
+  "lazyImage": "pass",
+  "archiveSizes": [
+    3,
+    2
+  ],
+  "movedWorkingFiles": 3,
+  "localDecisionCallsAcrossTwoRuns": 2,
+  "changedRenditionHeld": 1,
+  "explicitRefreshFrozenSelections": "pass",
+  "inventoryRows": 8,
+  "crossVolume": {
+    "status": "pass",
+    "required": "EXDEV",
+    "outcome": "copied",
+    "reason": "EXDEV",
+    "logicalBytes": 4194304
+  },
+  "controls": {
+    "status": "pass",
+    "observations": {
+      "clonefile": {
+        "observed": "shared-clone",
+        "privateBytesBefore": 0,
+        "privateBytesAfter": 16384,
+        "sourceUnchanged": true
+      },
+      "write-bytes": {
+        "observed": "full-copy",
+        "privateBytesBefore": 4194304,
+        "privateBytesAfter": 4194304,
+        "sourceUnchanged": true
+      },
+      "link": {
+        "observed": "hard-link",
+        "privateBytesBefore": 4194304,
+        "privateBytesAfter": 4194304,
+        "sourceUnchanged": false
+      },
+      "photo-select": {
+        "observed": "shared-clone",
+        "privateBytesBefore": 0,
+        "privateBytesAfter": 16384,
+        "sourceUnchanged": true
+      },
+      "photo-filter": {
+        "observed": "shared-clone",
+        "privateBytesBefore": 0,
+        "privateBytesAfter": 16384,
+        "sourceUnchanged": true
+      }
+    }
+  },
+  "codeSha256": {
+    "photo-select": "de4d26d68d3bbb00c8dfb079c465533e8c9ab484e46a1a9529b790c2a56a4c3d",
+    "photo-filter": "8be612efdd9d325983ee1a3b3d49b989be18eed4f7bbadfd55e422cde86d758d"
+  },
+  "runtime": {
+    "node": "v20.19.6",
+    "libuv": "1.46.0",
+    "arch": "arm64",
+    "macOS": "15.7.2"
+  }
+}

@@ -1,11 +1,56 @@
 # photo‑select
 
-A command‑line workflow that **selects 10 random images, asks ChatGPT which to “keep” or “set aside,”
+Read the [Knowledge Wiki](wiki/index.md) and [RFC 0013](docs/rfcs/0013-hosted-open-weights.md)
+for the MiMo providers, their synthetic evals, and bounded live evidence.
+Broader editorial reliability and measured savings remain pending.
+
+[Compare recall, review workload and cost](wiki/model-comparison.md) across
+44 settings on 160 photographs and ten settings on 500 shared photographs.
+Run `npm run study:expanded -- --out ./expanded-results` to open the charts
+offline in `expanded-results/index.html`. The [historical study](evals/model-study/README.md)
+preserves the original 24 settings and independent repeats. See the
+[study and Anthropic operator guide](docs/specs/anthropic-study.md) before any
+remote action.
+
+[Which photographs survive a second opinion?](wiki/multiround.md) Compare
+[6,162 simulated schedules](docs/specs/multiround-study.md) offline.
+[RFC 0020](docs/rfcs/0020-multiround-selection.md) proposes a blind regrouping trial.
+
+[Plan the new provider comparison](docs/specs/frontier-study.md) for Meta, Google, DeepSeek
+and the two held Mistral previews. Check which keys are present locally with
+`./photo-select-here.sh study credentials`. The study command remains isolated from production.
+
+[Start or resume the same two readers](docs/specs/paired-command.md) with
+`--second-model muse-ember-1.1 --second-reasoning-effort xhigh --selection union`
+alongside Luna Max. Add `--preflight` to inspect the route without spending.
+Existing single-model invocations keep their original behavior.
+
+[Pair Luna Max with Meta Xhigh](docs/specs/luna-meta-v2.md) on the same groups.
+Run `./photo-select-here.sh pair audit --dir "$SOURCE" --legacy` for a local
+observation. After a graceful handoff, use a private policy for v2. Each provider
+can finish first. Both votes must verify before the next level. Receipts stay in
+a separate workspace. [Existing v1 plans](docs/specs/luna-meta.md) keep their
+original behavior. See the [operator guide](skills/verify-luna-meta/SKILL.md)
+for independent pilot, billing and editorial checks before a full launch.
+
+[Use the paired working folder](docs/specs/paired-finder.md) to watch the cut in Finder.
+Photographs awaiting decisions sit directly in the active folder.
+`_level-001` preserves every incoming photograph. As each group finishes,
+one keep vote moves a photograph to `_keep` and two aside votes move it
+to `_aside`. After a complete mixed cut, `_keep` itself becomes the next
+working folder. [Follow one photograph through two levels](wiki/pair-finder.md).
+
+A command‑line workflow that **selects up to 10 random images (four for DeepInfra), asks a vision model which to “keep” or “set aside,”
 moves the files accordingly, and then recurses until a directory is fully triaged.**
 
-You can run sessions in two “gears”:
+You can run sessions through these hosted providers:
 
+- **Anthropic (`anthropic`)** — preview local selection with `--preflight`. Choose direct Messages or Message Batches explicitly.
 - **Realtime (`openai`)** – submit a request and stream the reply immediately.
+- **Hosted open weights (`deepinfra`)** – submit a validated MiMo request with a
+  private journal and conservative holds when a request's outcome is uncertain.
+- **Xiaomi direct (`xiaomi`)** – use MiMo V2.6 Pro with up to ten images per
+  request, JSON object mode and the same local reply checks and private journal.
 - **Batch (`openai-batch`)** – enqueue the session as a single JSONL line for the OpenAI Batch API,
   then collect the minutes/decisions once the job completes (typically inside the 24‑hour window).
   Batch offers separate rate limits and lower per-token pricing than realtime calls.
@@ -15,7 +60,10 @@ You can run sessions in two “gears”:
 ## Requirements
 
 - Node 20+
-- An OpenAI API key (via `OPENAI_API_KEY` or the `--api-key` flag)
+- Git for the DeepInfra and Xiaomi providers' private receipt journals.
+- A credential for the selected hosted provider: `OPENAI_API_KEY` for OpenAI,
+  `DEEPINFRA_API_KEY` for DeepInfra, or `MIMO_API_KEY` for Xiaomi.
+  `--api-key` is OpenAI-only.
   ```bash
   export OPENAI_API_KEY="sk‑..."
   ```
@@ -58,7 +106,7 @@ Invoke the CLI from the project directory using `npx`:
 ```bash
 npx photo-select \
   [--dir /path/to/images] \
-  [--provider openai|openai-batch|ollama] \
+  [--provider openai|openai-batch|ollama|deepinfra|xiaomi] \
   [--model qwen2.5vl:32b] \
   [--api-key sk-...] \
   [--context /path/to/context.txt]
@@ -77,11 +125,135 @@ npx photo-select --provider openai-batch --model gpt-5 [other flags]
 photo-select --provider ollama --model qwen2.5vl:32b [other flags]
 ```
 
+### MiMo V2.6 Pro on DeepInfra
+
+With `DEEPINFRA_API_KEY` already set in your shell, run:
+
+```bash
+node src/index.js --provider deepinfra \
+  --model XiaomiMiMo/MiMo-V2.6-Pro \
+  --reasoning-effort auto --workers 1 \
+  --dir "/path/to/copied-photos" --no-recurse
+```
+
+This submits photographs to DeepInfra and may incur charges. The adapter uses
+the official HTTPS endpoint, strict JSON Schema, local validation and one JSON
+repair. `auto` preserves the provider's default reasoning behavior; explicit
+effort settings are rejected until MiMo support is verified. DeepInfra does not
+support this project's `--github-all` or `--knowledge-*` modes. The adapter has
+synthetic tests and a [six-photo live pilot](evals/reports/deepinfra-real-photo-pilot-2026-10-26.json).
+DeepInfra accepts at most four images per request; the CLI splits larger sets
+into complete batches. The pilot completed with one contract repair and exposed
+unsupported narrative claims and broken notebook links. Review its output before
+using selections. Comparative cost savings remain unmeasured.
+
+The private journal persists across runs. For photos on a macOS external volume,
+it defaults to `<volume>/.photo-select/hosted/source-<hash>`; otherwise it uses
+`~/.photo-select/hosted/source-<hash>`. The hash identifies the canonical source
+directory path. Set `PHOTO_SELECT_HOSTED_BASE` to choose a private base directory
+outside any Git checkout. The CLI prints the journal's location. Each terminal
+receipt commits response JSON and the updated notebook together in its private
+Git repository.
+
+Resume by rerunning against the same source directory and settings. Held or
+incomplete requests stop for review; completed receipts are reused without a new
+submission. Partial file moves require reconciliation with the private receipt.
+DeepInfra currently requires one worker and fixed concurrency. Adaptive workers,
+`--retry-needs-review`, and explicit verbosity settings are unsupported.
+
+### MiMo V2.6 Pro directly from Xiaomi
+
+Set `MIMO_API_KEY` in your shell or repository `.env`. Keep `CURATORS` set to
+your existing comma-separated list of 17 names, without changing their spelling.
+From your image directory, run:
+
+```bash
+"/path/to/photo-select/photo-select-here.sh" --provider xiaomi --model mimo-v2.6-pro \
+  --batch-size 10 --workers 1 --reasoning-effort auto \
+  --curators "$CURATORS" --field-notes --target-level-size 10
+```
+
+The launcher loads the repository `.env` while retaining your current directory
+as the photo source. `--dir "/path/to/photos"` selects another directory.
+An installed `photo-select` command also works when `MIMO_API_KEY` is exported
+in your shell. Add your existing `--context` and `--prompt` flags
+when you use them. `--batch-size 10` controls images per request independently
+of workers. `--target-level-size 10` retains its existing meaning: finish each
+level and continue refinement until a completed level has at most ten photos.
+Repeated photo tags can append additional fictional curator lenses to a batch.
+
+This provider submits photographs to `https://api.xiaomimimo.com/v1` using only
+`MIMO_API_KEY`. It uses `json_object` with local validation and one repair;
+server-side JSON Schema enforcement is not requested. It supports `auto`
+reasoning and the normal image/field-note workflow. GitHub tools, knowledge modes,
+automatic `--retry-needs-review` and explicit verbosity are unsupported.
+The journal and conservative resume holds described above apply, with separate
+provider identity. The earlier [private-harness pilot](evals/reports/xiaomi-direct-compatibility-pilot-2026-10-26.json)
+remains historical compatibility evidence; it is not a live test of this CLI
+implementation. See the [Xiaomi runtime profile](evals/xiaomi-open-weights.json).
+A separate v2 [normal-launcher test](evals/reports/xiaomi-cli-real-photo-pilot-2026-10-26.json)
+completed ten-photo triage and field notes with all 17 supplied names: two valid
+replies without repair, eight keeps and two asides. Working-copy moves, notebook
+links and the private audit commit were verified. An earlier candidate was held
+after two invalid replies; its receipt is preserved. This bounded test used a
+short test brief and one nonrecursive level; broader editorial acceptance remains
+pending.
+
+For parallel selection with an adaptive ceiling of 50 workers, omit `--field-notes`:
+
+```bash
+"/path/to/photo-select/photo-select-here.sh" --provider xiaomi --model mimo-v2.6-pro \
+  --batch-size 10 --workers 50 --adaptive-workers --adaptive-min-workers 1 \
+  --reasoning-effort auto --curators "$CURATORS" --target-level-size 10
+```
+
+Adaptive mode starts at the selected minimum and grows after two consecutive
+valid replies, up to `--workers`. Omit `--adaptive-workers` for a fixed ceiling.
+Worker bounds are 1–50. One shared admission pool covers every request, including
+repairs and Act II. These are local limits; actual Xiaomi account capacity at
+50 simultaneous requests has not been verified. Rate-limit, billing and ambiguous
+transport failures hold the run without automatic resubmission. Fatal holds stop
+queued requests while active requests finish preserving their receipts.
+
+With `--field-notes`, whole batch sessions run serially to preserve cumulative
+notebook updates. The CLI logs this constraint even when you request more workers.
+The earlier one-worker live test does not establish parallel reliability or
+capacity; parallel behavior is checked with substituted transport in local tests.
+
+A [bounded capacity test](evals/reports/xiaomi-parallel-capacity-pilot-2026-10-26.json)
+verified two overlapping hosted requests with ten images each and no repair.
+A separate adaptive run grew its target from one to two and recovered two
+contract repairs. These runs reused ten inspected derivatives as 20 and 40
+working copies, with 17 exact curator names and a short test brief. They do not
+verify a hosted quota of fifty or editorial reliability.
+
 Run `photo-select --help` to see all options.
 
-The OpenAI providers both generate multimodal, structured responses; the batch
-transport simply defers collection until the job completes. Use `photo-select
-batch watch` to poll for finished jobs and apply their minutes/decisions.
+### Local OpenAI Batch and GPT-6.3 Astra
+
+The checkout launcher uses the local source. Append `--preflight` for a read-only
+estimate before committing a large collection.
+
+```sh
+./photo-select-here.sh --dir "/path/to/working copies" --provider openai-batch \
+  --model gpt-6.3-astra --reasoning-effort xhigh --workers 20 --verbose \
+  --context "/path/to/context.md" --curators "First reader, Second reader" --preflight
+```
+
+Removing `--preflight` starts paid work and moves working files. The preview
+estimates only shared prefix costs on the initial level. See [RFC 0016](docs/rfcs/0016-openai-model-upgrade.md)
+and the [operator guide](wiki/openai-batch.md). This applies to local context,
+without `--github-all`. Astra 6.3 and the 6.2 Astra and Sol models use queued
+Batch Responses. Cacheable groups on eligible older models can use Flex.
+The running command polls for results. On interruption keep the private
+`.batch` directory. A cache miss or uncertain submission can halt progress.
+Run `npm run evals:openai-upgrade` for the offline regression suite.
+
+For a local `gpt-6.2-sol` trial, add `--sol-paired-probe --preflight` to see
+the risk of three prefix writes. With the opt-in flag, two real photo groups
+can test reuse together after the seed. Both must pass independently. Each
+can incur a full write. See the [Sol checks](wiki/openai-batch.md#sol-paired-probe).
+The default check still uses one request.
 
 The Ollama provider uses the official `ollama` JavaScript library. Images are
 sent by file path so no base64 encoding step is required.
@@ -149,25 +321,27 @@ through to the script unchanged.
 | ---------- | ---------------------------- | ----------------------------------------------- |
 | `--dir`    | current directory            | Source directory containing images              |
 | `--prompt` | `prompts/default_prompt.txt` | Path to a custom prompt file                    |
-| `--provider` | `openai` | `openai`, `openai-batch`, or `ollama` |
-| `--model`  | *(auto)* | Model id for the chosen provider. Defaults to `gpt-4o` or `qwen2.5vl:32b`. |
+| `--provider` | `openai` | `openai`, `openai-batch`, `ollama`, `deepinfra`, or `xiaomi` |
+| `--model`  | *(auto)* | Model id for the provider. DeepInfra defaults to `XiaomiMiMo/MiMo-V2.6-Pro`; Xiaomi to `mimo-v2.6-pro`. |
+| `--batch-size` | provider default | Images per request, independent of workers. Xiaomi accepts 1–10; DeepInfra accepts 1–4. |
 | `--api-key` | *(unset)*                  | OpenAI API key. Overrides `$OPENAI_API_KEY`. |
 | `--ollama-base-url` | `http://localhost:11434` | Ollama host URL |
 | `--curators` | *(unset)* | Comma-separated list of curator names used in the group transcript |
 | `--context` | *(unset)* | Text file with exhibition context for the curators |
 | `--verbosity` | `high` | Verbosity for GPT-5 models (`low`, `medium`, `high`) |
-| `--reasoning-effort` | `high` | Reasoning effort for GPT-5 models (`minimal`, `low`, `medium`, `high`, `auto`) |
+| `--reasoning-effort` | provider default | OpenAI reasoning effort; DeepInfra and Xiaomi currently accept `auto` only. |
 | `--no-recurse` | `false` | Process only the given directory without descending into `_keep` |
 | `--target-level-size` | *(unset)* | Continue recursive refinement until a completed `_level-*` contains at most this many source photos |
 | `--retry-needs-review` | `false` | Automatically retry held `NEEDS_REVIEW` files without restarting the CLI |
 | `--needs-review-retries` | `2` | Maximum automatic repair passes per `_level-*` when retries are enabled |
-| `--refresh-people-index` | `false` | Force one atomic rebuild of Photo Filter's people index before the level prefetch |
+| `--refresh-people-index` | `false` | Rebuild Photo Filter’s index before the first selection snapshot |
+| `--people-policy <path>` | unset | Apply exact exclusions or aliases from an owner-only JSON file |
 | `--parallel` | *(deprecated)* | Maps to `--workers` and prints a warning |
 | `--field-notes` | `false` | Enable notebook updates via field-notes workflow |
 | `--verbose` | `false` | Print extra logs |
 | `--save-io` | `false` | Save prompts and responses for debugging |
-| `--update [bool]` | `true` | Reuse archived files when unchanged; `false` forces re-clone |
-| `--force-rebuild` | `false` | Ignore the archive manifest and rebuild every file |
+| `--update [bool]` | `true` | Verify the archive and reuse unchanged files. `false` requests a refresh |
+| `--force-rebuild` | `false` | Request an explicit refresh while preserving displaced versions and checking receipts |
 | `--stage-concurrency` | *(unset)* | Override filesystem staging concurrency (`PHOTO_SELECT_STAGE_CONCURRENCY` / `PHOTO_SELECT_FS_CONCURRENCY`) |
 | `--workers` | *(unset)* | Max number of concurrent sessions. For batch, this caps in-flight jobs per level |
 | `--batch-check-interval` | `60s` | Poll cadence for `photo-select batch watch` |
@@ -198,15 +372,31 @@ available RAM.
 
 #### Resume semantics
 
-Interrupted runs resume quickly. Each `_level-*` archive keeps an append-only manifest
-(`.ps-manifest.jsonl` plus a snapshot `.manifest.json`), a staging log (`.staged.jsonl`),
-and a heartbeat file (`.run.json`). After all files finish cloning, a `.ok` sentinel is
-written. On restart, `photo-select` skips any level that already has `.ok`, and for
-other levels it skips individual files whose size/mtime match the manifest. Use
-`--update false` to disable this cache (re-cloning every file) or `--force-rebuild`
-to ignore existing manifests. Filesystem concurrency defaults to 12 (from
-`PHOTO_SELECT_FS_CONCURRENCY`); override it with `PHOTO_SELECT_STAGE_CONCURRENCY`
-or the `--stage-concurrency` flag when staging needs to be throttled.
+On restart Photo Select checks every eligible working file against its level
+archive before curation. A previous `.ok`, matching filenames or matching dates
+alone cannot authorize reuse. For local Flex selections, an unresolved earlier
+request can stop the run **before** archive staging. Reconcile tickets before
+switching versions. Keep one selection process in charge of moving files.
+
+On macOS, eligible APFS pairs can reuse verified hashes while the file identities
+and write generations still match. Each affected group gets fresh SHA-256 reads
+of both copies before processing. Set `PHOTO_SELECT_FULL_VERIFY=1` to read all
+bytes at startup, including when you suspect disk trouble. See the
+[verification contract](docs/specs/apfs-clone-materialization.md#restarting-a-selection).
+
+Older levels lack generation evidence. To prepare it ahead of a planned restart,
+run this optional command from the checkout. Supply the archive directory.
+It reads the remaining pairs and writes only private cache keys outside the
+selection. It can cause substantial disk traffic. It never contacts a provider,
+moves files, clears requests or launches the selection.
+
+```sh
+node scripts/prepare-archive-resume.mjs "/path/to/project/_level-001"
+```
+
+Use the same absolute paths at restart. Archive concurrency defaults to 12.
+Override it with `--stage-concurrency`, `PHOTO_SELECT_STAGE_CONCURRENCY` or
+`PHOTO_SELECT_FS_CONCURRENCY`.
 
 Recursive runs settle every photo in the current level before deciding what happens
 next. If the completed level is unanimous—every photo is in `_keep`, or every photo
@@ -366,9 +556,13 @@ on startup.
 
 ### People metadata (optional)
 
-Set `PHOTO_FILTER_API_BASE` to the base URL of your [photo‑filter](https://github.com/openhouse/photo-filter) service to include face‑tag data in the prompt. The CLI assumes the service is available at `http://localhost:3000` when the variable is unset and logs a warning if requests fail. Before each level, supported servers bulk-resolve the filenames from one content-addressed `photos.json` snapshot and prime the existing per-filename cache. Older servers fall back to `/api/photos/by-filename/<filename>/persons`. In either case the prompt receives the same JSON blob, such as `{ "filename": "DSCF1234.jpg", "people": ["Alice", "Bob"] }` before the image itself. If duplicate album exports for one semantic photograph disagree, the bulk index keeps the deterministic union of their known people labels rather than whichever album happened to be scanned first.
+The selection CLI verifies names through [Photo Filter](https://github.com/openhouse/photo-filter) before paid work. Set `PHOTO_FILTER_API_BASE` for a service other than `http://localhost:3000`. A compatible bulk endpoint is required. Transient outages wait and reconnect. Unresolved or ambiguous photos hold the selection for review. A verified empty list is valid.
 
-Pass `--refresh-people-index` (or set `PHOTO_SELECT_REFRESH_PEOPLE_INDEX=1`) when the derived index may be stale. This forces one atomic rebuild from the active `photos.json` files. The returned corpus hash proves the index matches those files; it cannot prove the files match the current Apple Photos library, so upstream source freshness remains reported separately as `unknown`. Pass `--disable-photo-filter` (or set `PHOTO_SELECT_DISABLE_PEOPLE=1`) to skip people lookups for a single job.
+The first pass reads up to 500 names at a time. Later levels and restarts reuse one private edition under `~/.local/share/photo-select/people-v1` or `PHOTO_SELECT_PEOPLE_DIR`. Back it up along with the selection’s `.photo-select-people-v1` marker. Store it outside the photograph tree and Git. Preserve the original path, lookup mode and policy on restart.
+
+Use `--refresh-people-index` only when creating a selection. An index rebuild verifies the exported metadata and any reviewed corrections. Later Apple Photos edits require an upstream refresh. Decide on `--disable-photo-filter` before starting. That choice also stays fixed. By default descriptive tags can enter a prompt. For a new selection, an optional private `--people-policy` file can contain `{"exclude":["Tentative label"],"aliases":{"Earlier spelling":"Reviewed spelling"}}`.
+
+Run `npm run people:review -- "/path/to/selection"` to assess the effects of later name changes without changing decisions or calling a model. Run `npm run performance:flex -- "/path/to/selection/_level-001" --minutes 60` to measure overlap among completed tickets and check their current placement. Older tickets can lack cache proof. Run the [operator checks](skills/verify-people-snapshot/SKILL.md) before changing concurrency. See the [selection and review design](wiki/people-snapshot.md).
 
 Example:
 
@@ -523,7 +717,7 @@ through that API, so no extra flags are needed.
    By default, if every photo at a level is kept or every photo is set aside, recursion
    stops early. With `--target-level-size N`, unanimous keep above `N` continues until
    a completed level contains at most `N` source photos; unanimous aside still stops.
-7. On the first pass of each level a `_level-XXX` folder is created next to `_keep` and `_aside` containing a snapshot of the images originally present. If any files fail to copy after three retries (common on network drives), their paths are recorded in `failed-archives.txt` inside that folder.
+7. On the first pass of each level a `_level-XXX` folder is created next to `_keep` and `_aside` containing a snapshot of the images originally present. If staging fails, Photo Select records the affected paths in `failed-archives.txt` inside that folder and holds the level before curation.
 8. Stop when a directory has zero unclassified images.
 
 ### Billing interruptions

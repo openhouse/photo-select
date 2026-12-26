@@ -2,6 +2,7 @@ import path from "node:path";
 import { appendFile, readFile, writeFile, mkdir, stat, rename, rm } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { currentPeopleSession } from './selectionPeople.js';
 import { batchStore } from "./batchContext.js";
 import crypto from "node:crypto";
 import { ensureArchiveLevel } from "./archive/ensureArchiveLevel.js";
@@ -9,12 +10,15 @@ import { listImages, pickRandom, moveFiles } from "./imageSelector.js";
 import { parseReply, getPeople, prefetchPeople } from "./chatClient.js";
 import { buildPrompt } from "./templates.js";
 import FieldNotesWriter from "./fieldNotesWriter.js";
-import { MultiBar, Presets } from "cli-progress";
+import { terminalProgress } from "./terminalProgress.js";
 import { sanitizePeople } from "./lib/people.js";
 import { finalizeCurators } from "./core/finalizeCurators.js";
 import { evaluateLevelOutcome } from "./core/evaluateLevelOutcome.js";
 import { reconcileDecisionFilenames } from "./core/reconcileDecisionFilenames.js";
 import { planNeedsReviewRetry } from "./core/planNeedsReviewRetry.js";
+import { CURATORS } from "./core/knowledgeLive.js";
+import { credentialLike } from "./core/githubBridge.js";
+import { DEEPINFRA_MAX_IMAGES } from "./core/deepinfra.js";
 import {
   createBillingLimitError,
   isBillingLimitError,
@@ -326,6 +330,7 @@ export async function findShallowestLevelWithEligibleImages(rootDir, options = {
       console.log(`${"  ".repeat(depth)}📊  level ${level}: ${state.eligibleImages.length} eligible image(s), ${state.needsReviewImages.length} NEEDS_REVIEW held`);
       return { dir: current, depth, level, state };
     }
+    await options.provider?.assertFlexDrained?.(path.join(current,'_level-'+String(level).padStart(3,'0')));
     if (state.needsReviewImages.length > 0) {
       console.warn(`${"  ".repeat(depth)}⚠️  level ${level}: 0 eligible image(s), ${state.needsReviewImages.length} held for NEEDS_REVIEW in ${current}`);
       if (!allowDescendWithNeedsReview) {
@@ -559,6 +564,19 @@ export async function resolveResumeLevel(startDir) {
 * @param {number} [options.depth=0]         Internal recursion depth (for logging)
 */
 export async function triageDirectory(options) {
+  if (options.recurse===false && options.provider?.withLevelLock) {
+    const level=path.join(options.dir, '_level-'+String((options.depth ?? 0)+1).padStart(3,'0'));
+    return options.provider.withLevelLock(level,options.model,()=>triageLevel(options));
+  }
+  return triageLevel(options);
+}
+
+function stopForHolds(count) {
+  throw Object.assign(Error(count+' photos held for prior requests. Reconcile before continuing.'),
+    {code:'FLEX_HELD',blockedCount:count});
+}
+
+async function triageLevel(options) {
   let {
     dir,
     promptPath,
@@ -571,6 +589,7 @@ export async function triageDirectory(options) {
     verbose = false,
     saveIo = false,
     workers = 1,
+    batchSize: requestedBatchSize,
     verbosity,
     reasoningEffort,
     depth = 0,
@@ -592,6 +611,31 @@ export async function triageDirectory(options) {
     const m = await import('./providers/openai.js');
     provider = new m.default();
   }
+  const queued = provider.queuedBatch?.(model);
+  const holdFile = process.env.PHOTO_SELECT_PRIOR_HOLD;
+  const holdDigest = process.env.PHOTO_SELECT_PRIOR_HOLD_SHA256;
+  if ((holdFile || holdDigest) && (!holdFile || !holdDigest || !provider.readPriorHold || queued ||
+      recurse || depth || _cascadeLevel || fieldNotes || retryNeedsReview || forceRebuild || !update)) {
+    throw Error("Prior hold requires single-level Flex with --no-recurse, normal archive checks and no review retries.");
+  }
+  const hosted = provider.hostedCuration || (provider.name === 'deepinfra' ? {
+    provider: 'deepinfra', maxImages: DEEPINFRA_MAX_IMAGES, credentialEnv: 'DEEPINFRA_API_KEY', label: 'DeepInfra',
+  } : null);
+  if (requestedBatchSize !== undefined && (!Number.isInteger(requestedBatchSize) || requestedBatchSize < 1 || requestedBatchSize > BATCH_CAP)) {
+    throw new Error('--batch-size must be a positive integer at most 10.');
+  }
+  if (requestedBatchSize !== undefined && hosted && requestedBatchSize > hosted.maxImages) {
+    throw new Error(`${hosted.label} accepts at most ${hosted.maxImages} images per request.`);
+  }
+  const batchSize = requestedBatchSize ?? (hosted?.provider === 'xiaomi' ? hosted.maxImages : hosted ? Math.min(BATCH_SIZE, hosted.maxImages) : BATCH_SIZE);
+  const freezeInputs = hosted?.freezeInputs || hosted?.provider === 'xiaomi';
+  const hostedCredential = freezeInputs ? process.env[hosted.credentialEnv]?.trim() : hosted ? process.env[hosted.credentialEnv] : undefined;
+  const hostedHoldCode = hosted?.provider === 'anthropic' ? 'ANTHROPIC_HELD' : hosted?.provider === 'xiaomi' ? 'XIAOMI_HELD' : 'DEEPINFRA_HELD';
+  if (hosted?.provider === 'xiaomi' && (!Number.isInteger(workers) || workers < 1 || workers > 50)) throw new Error('Xiaomi workers must be between 1 and 50.');
+  if (provider.preventAutomaticResubmit && retryNeedsReview) {
+    throw new Error('Hosted receipts require plain resume; omit --retry-needs-review.');
+  }
+  if (hosted && curators.length === 0) curators = [...CURATORS];
   if (provider.knowledge) {
     curators = [...provider.curators];
     if (!provider.preservePrompt) promptPath = provider.promptPath;
@@ -612,10 +656,13 @@ export async function triageDirectory(options) {
   let notesWriter;
 
   function isPromptCacheSafetyError(err) {
-    return err?.code === "PROMPT_CACHE_PROBE_MISS";
+    return err?.code?.startsWith?.("PROMPT_CACHE_");
   }
 
-  let dynamicWorkers = workers;
+  let dynamicWorkers = freezeInputs && fieldNotes ? 1 : workers;
+  if (freezeInputs && fieldNotes && workers > 1) {
+    console.log(`${indent}📝  Notebook sessions are serialized to preserve every update; requested worker ceiling=${workers}.`);
+  }
   let consecutiveGatewayErrors = 0;
   function isGatewayError(e) {
     const s = e?.status || e?.code;
@@ -663,7 +710,7 @@ export async function triageDirectory(options) {
     }
   }
 
-  if (fieldNotes && depth === 0) {
+  if (fieldNotes && depth === 0 && !hosted) {
     await ensureGitRepo(gitRoot);
   }
 
@@ -671,6 +718,9 @@ export async function triageDirectory(options) {
 
   // Archive original images at this level
   const levelDir = path.join(dir, `_level-${String(depth + 1).padStart(3, '0')}`);
+  const priorHold = await provider.readPriorHold?.(levelDir,holdFile,holdDigest);
+  if (priorHold && (queued || retryNeedsReview || fieldNotes || !update || forceRebuild))
+    throw Error('Prior hold requires the original Flex run without review retries or rebuild.');
   const billingPausePath = path.join(levelDir, ".batch", "billing-pause.json");
   const billingLedgerPath = path.join(levelDir, ".batch", "jobs.ndjson");
   const appendBillingLedger = async (entry) => {
@@ -693,7 +743,7 @@ export async function triageDirectory(options) {
       level: depth + 1,
       source: dir,
       remainingImages,
-      remainingBatches: Math.ceil(remainingImages / BATCH_SIZE),
+      remainingBatches: Math.ceil(remainingImages / batchSize),
       cause: providerErrorSummary(err),
     };
     await mkdir(path.dirname(billingPausePath), { recursive: true });
@@ -774,6 +824,14 @@ export async function triageDirectory(options) {
       heldCount: retryableHeldImages.length,
     });
     let images = activeImages;
+    if (priorHold?.names.size) {
+      const present = new Set(state.allImages.map(f=>path.basename(f)));
+      if ([...priorHold.names].some(n=>!present.has(n))) throw Error('Missing prior hold image.');
+      images = images.filter(f=>!priorHold.names.has(path.basename(f)));
+      const message = priorHold.names.size + " photos held for prior requests";
+      if (!images.length) stopForHolds(priorHold.names.size);
+      console.warn(message + ". Only unclaimed images will be processed.");
+    }
     if (retryPlan.shouldRetry) {
       needsReviewRetriesUsed = retryPlan.retriesUsed;
       await writeNeedsReviewRetryState(needsReviewRetryStatePath, {
@@ -816,9 +874,17 @@ export async function triageDirectory(options) {
       break;
     }
 
+    const preflight = !queued && await provider.preflightFlex?.({levelDir,queue:images,model,contextPath,fieldNotes,retryNeedsReview,priorHold});
+    const interrupted=preflight?.interrupted;
+    const staged=interrupted?.size ? images.filter(f=>!interrupted.has(f)) : images;
+    const heldCount=(priorHold?.names.size || 0)+(interrupted?.size || 0);
+    if (interrupted?.size) {
+      console.warn(interrupted.size+' photos in interrupted Flex groups. Leaving those groups in place.');
+      if (!staged.length) stopForHolds(heldCount);
+    }
     const archiveResult = await ensureArchiveLevel({
       levelDir,
-      files: images,
+      files: staged,
       update,
       forceRebuild,
       stageConcurrency,
@@ -830,10 +896,22 @@ export async function triageDirectory(options) {
       console.warn(
         `${indent}⚠️  ${archiveResult.failed.length} file(s) failed to archive; see ${listPath}`
       );
+      throw Object.assign(new Error('Archive incomplete. Working files held before model submission or sorting.'), {code: 'ARCHIVE_HELD'});
     }
 
     const peopleStart = Date.now();
-    const peopleResult = provider.knowledge && !provider.supportsPeopleMetadata ? { mode: "disabled" } : await prefetchPeople(images, {
+    const people = currentPeopleSession();
+    if (people && !people.disabled) {
+      const inMemory=Boolean(people.snapshot);
+      const kept=await listImages(path.join(dir,'_keep')).catch(e=>{if(e.code!=='ENOENT') throw e;return [];});
+      const snapshot=await people.prepare(staged,archiveResult,e=>{
+        if(e.stage==='waiting') console.warn('people-snapshot: waiting for Photo Filter ('+e.reason+'), next check in '+Math.ceil(e.delayMs/1000)+'s');
+        if(verbose && e.stage==='reading' && e.count%10000===0) console.log('people-snapshot: '+e.count+'/'+e.total);
+      },kept);
+      console.log('people-snapshot: '+(snapshot.reused || inMemory ? 'reused' : 'verified')+
+        ' photos='+snapshot.count+' edition='+snapshot.digest.slice(0,12)+' source_freshness=unknown');
+    }
+    const peopleResult = people || provider.knowledge && !provider.supportsPeopleMetadata ? { mode: "disabled" } : await prefetchPeople(staged, {
       force: refreshPeopleIndex,
     });
     if (verbose && peopleResult.mode === "bulk") {
@@ -846,33 +924,76 @@ export async function triageDirectory(options) {
       );
     }
 
-    console.log(`${indent}📊  ${images.length} unclassified image(s) found`);
-    const queue = pickRandom(images, images.length);
+    console.log(`${indent}📊  ${staged.length} unclassified image(s) found`);
+    let queue = pickRandom(images, images.length);
+    if (queued) queue = await provider.resumeOrder(levelDir, queue, batchSize);
+    const rolling = !queued && await provider.startFlex?.({levelDir,queue,batchSize,model,workers,
+      contextPath,promptPath,curators,reasoningEffort,verbosity,fieldNotes,retryNeedsReview,priorHold});
+    if (heldCount && (!rolling || rolling.length!==staged.length || rolling.some(f=>interrupted?.has(f))))
+      throw Error('Prior hold or interrupted groups changed before submission.');
+    if (rolling) queue = rolling;
+    let remainingCount = queue.length;
+    let filedCount = 0;
+    const readyAt = Date.now();
+    if (verbose) console.log('pipeline: metadata_ms='+(readyAt-peopleStart)+' ready_groups='+Math.ceil(queue.length/batchSize));
+    let hostedPlanKey;
+    let hostedPlanBinding;
+    if (provider.journal?.workflowSnapshot) {
+      const archiveImages = (await listImages(levelDir)).sort();
+      const corpus = await Promise.all(archiveImages.map(async file => ({
+        filename: path.basename(file), sha256: crypto.createHash('sha256').update(await readFile(file)).digest('hex'),
+      })));
+      const binding = { levelDir, corpus, model, verbosity, reasoningEffort, fieldNotes, curators,
+        ...(hosted ? { batchSize } : {}),
+        ...(freezeInputs ? { provider: hosted.provider, capabilityProfile: hosted.profile } : {}),
+        identityPolicy: process.env.PHOTO_SELECT_IDENTITY_POLICY || 'passthrough',
+        prompt: await readFile(promptPath, 'utf8'), context: contextPath ? await readFile(contextPath, 'utf8') : '',
+        code: provider.journal.identity };
+      const bindingText = JSON.stringify(binding), key = hostedCredential;
+      if (credentialLike(binding) || (key && bindingText.includes(key))) {
+        throw Object.assign(new Error('Credential-like workflow input held before private persistence.'), { code: hostedHoldCode });
+      }
+      hostedPlanKey = crypto.createHash('sha256').update(bindingText).digest('hex');
+      const batches = [];
+      for (let i = 0; i < queue.length; i += batchSize) batches.push(queue.slice(i, i + batchSize));
+      const plan = await provider.journal.workflowSnapshot(`plan-${hostedPlanKey}`, { batches, binding });
+      if (freezeInputs) hostedPlanBinding = plan.binding;
+      const eligible = new Set(images);
+      const pending = plan.batches.filter(batch => batch.some(file => eligible.has(file)));
+      if (pending.some(batch => batch.some(file => !eligible.has(file)))) {
+        throw Object.assign(new Error('A hosted batch was partially moved; reconcile its completed receipt before resuming.'), { code: 'HOSTED_PARTIAL_MOVE' });
+      }
+      queue = pending.flat();
+    }
     console.log(
       `${indent}⏳  Processing ${queue.length} image(s) with ${dynamicWorkers} worker(s)…`
     );
 
-    const multibar = new MultiBar(
-        {
-          clearOnComplete: false,
-          hideCursor: true,
-          format: `${indent}{prefix} |{bar}| {stage}`,
-        },
-        Presets.shades_classic
-      );
+    const multibar = terminalProgress({workers:dynamicWorkers,indent});
+    if (rolling) options.onFlexWindow?.(provider.window);
       try {
         const stageMap = { encoding: 1, request: 2, waiting: 3, stream: 3, done: 4 };
         const getBar = (idx) =>
           multibar.create(4, 0, { prefix: `Batch ${idx}`, stage: "queued" });
         const log = (msg) => {
+          if (hosted?.provider === 'anthropic') return;
           const text = String(msg).endsWith("\n") ? String(msg) : `${String(msg)}\n`;
-          multibar.log(text);
           if (process.env.NODE_ENV === "test") console.log(text.trimEnd());
+          else multibar.log(text);
         };
         let batchIdx = 0;
+        let heldByReaders = 0;
         let abortProcessing = false;
-        const nextBatch = () =>
-          !abortProcessing && queue.length ? queue.splice(0, BATCH_SIZE) : null;
+        // Preserve the provider's order. Shift no pending rows as each worker
+        // claims a group. Keep any retry tail local to this dispatcher.
+        const pending = queue.slice();
+        let cursor = 0;
+        const nextBatch = () => {
+          if (abortProcessing || (rolling && provider.window.failure) || cursor >= pending.length) return null;
+          const group = pending.slice(cursor, cursor + batchSize);
+          cursor += group.length;
+          return group;
+        };
 
         async function workerFn() {
           while (true) {
@@ -882,6 +1003,7 @@ export async function triageDirectory(options) {
             const bar = getBar(idx);
             await batchStore.run({ batch: idx }, async () => {
               try {
+                await archiveResult.verifyGroup?.(batch);
                 const batchStart = Date.now();
                 const maxStreak =
                   batch.length <= SMALL ? MAX_SMALL : MAX_LARGE;
@@ -937,6 +1059,22 @@ export async function triageDirectory(options) {
                 let finalCurators = curators;
                 let added = [];
                 let photos = [];
+                let preparedRequest;
+                let fieldNotesText;
+                let frozenInputs;
+                const verifyInputs = async () => {
+                  if (!freezeInputs) return;
+                  try {
+                    if (!frozenInputs || frozenInputs.expectedSourceHashes.length !== batch.length) throw new Error('Missing frozen source hashes.');
+                    const actual = await Promise.all(batch.map(async file => ({ filename: path.basename(file), sha256: crypto.createHash('sha256').update(await readFile(file)).digest('hex') })));
+                    if (actual.some((entry, index) => entry.filename !== frozenInputs.expectedSourceHashes[index].filename || entry.sha256 !== frozenInputs.expectedSourceHashes[index].sha256)) throw new Error('Image changed.');
+                    const currentContext = contextPath ? await readFile(contextPath, 'utf8') : '';
+                    const currentTemplate = await readFile(promptPath, 'utf8');
+                    if (crypto.createHash('sha256').update(currentContext).digest('hex') !== frozenInputs.contextSha256 || crypto.createHash('sha256').update(currentTemplate).digest('hex') !== frozenInputs.templateSha256) throw new Error('Context or template changed.');
+                  } catch {
+                    throw Object.assign(new Error('Frozen Xiaomi image, context or template inputs changed; review the completed receipt before resuming.'), { code: hostedHoldCode });
+                  }
+                };
                 const prepareFirstRequest = async () => {
                   const names = batch.map((file) => path.basename(file));
                   const peopleLists = await Promise.all(
@@ -946,9 +1084,36 @@ export async function triageDirectory(options) {
                     file: name,
                     people: sanitizePeople(peopleLists[i]),
                   }));
+                  if(hosted?.freezeInputs) for(const p of photos) p.people=[...new Set(p.people)];
                   const finalized = finalizeCurators(curators, photos);
-                  finalCurators = finalized.finalCurators;
-                  added = finalized.added;
+                  let inputBinding;
+                  if (freezeInputs) {
+                    const contextText = hostedPlanBinding?.context ?? (contextPath ? await readFile(contextPath, 'utf8') : '');
+                    const templateText = hostedPlanBinding?.prompt ?? await readFile(promptPath, 'utf8');
+                    const expectedSourceHashes = await Promise.all(batch.map(async file => {
+                      const filename = path.basename(file), archived = hostedPlanBinding?.corpus.find(entry => entry.filename === filename);
+                      if (hostedPlanBinding && !archived) throw Object.assign(new Error('Xiaomi source is absent from the frozen archive.'), { code: hostedHoldCode });
+                      return { filename, sha256: archived?.sha256 ?? crypto.createHash('sha256').update(await readFile(file)).digest('hex') };
+                    }));
+                    inputBinding = { expectedSourceHashes, contextText, contextSha256: crypto.createHash('sha256').update(contextText).digest('hex'), templateSha256: crypto.createHash('sha256').update(templateText).digest('hex') };
+                  }
+                  const initial = { photos, finalCurators: finalized.finalCurators, added: finalized.added,
+                    fieldNotesText: hosted && fieldNotes ? await notesWriter.read() : undefined,
+                    ...(inputBinding ? { inputBinding } : {}) };
+                  if (hosted && (credentialLike(initial) || (hostedCredential && JSON.stringify(initial).includes(hostedCredential)))) {
+                    throw Object.assign(new Error('Credential-like batch input held before private persistence.'), { code: hostedHoldCode });
+                  }
+                  const batchKey = crypto.createHash('sha256').update(JSON.stringify({ hostedPlanKey, names })).digest('hex');
+                  const frozen = provider.journal?.workflowSnapshot
+                    ? await provider.journal.workflowSnapshot(`batch-${batchKey}`, initial) : initial;
+                  if (hosted && (credentialLike(frozen) || (hostedCredential && JSON.stringify(frozen).includes(hostedCredential)))) {
+                    throw Object.assign(new Error('Credential-like saved workflow input held before submission.'), { code: hostedHoldCode });
+                  }
+                  photos = frozen.photos;
+                  finalCurators = frozen.finalCurators;
+                  added = frozen.added;
+                  fieldNotesText = frozen.fieldNotesText;
+                  if (freezeInputs) { frozenInputs = frozen.inputBinding; await verifyInputs(); }
                   if (added.length) {
                     log(
                       `👥  Batch ${idx} additional curators from tags: ${added.join(', ')}`
@@ -957,13 +1122,16 @@ export async function triageDirectory(options) {
                   const first = await buildPrompt(promptPath, {
                     curators: finalCurators,
                     contextPath,
-                    contextText: provider.preservePrompt ? provider.brief : undefined,
+                    contextText: queued || rolling ? provider.contextText : provider.preservePrompt ? provider.brief : freezeInputs ? frozenInputs.contextText : undefined,
                     images: batch,
-                    hasFieldNotes: false,
+                    hasFieldNotes: hosted && fieldNotes,
+                    fieldNotes: fieldNotesText,
                     isSecondPass: false,
                   });
+                  await people?.record?.({level:depth+1,photos,base:curators,roster:finalCurators,
+                    model,effort:reasoningEffort,prompt:first.prompt});
                   await saveText('prompt', attemptNum, first.prompt);
-                  return {
+                  preparedRequest = {
                     prompt: first.prompt,
                     promptCachePrefix: first.promptCachePrefix,
                     images: batch,
@@ -980,7 +1148,10 @@ export async function triageDirectory(options) {
                       bar.update(stageMap[stage] || 0, { stage });
                     },
                     stream: true,
+                    ...(hosted ? { expectFieldNotesDiff: Boolean(fieldNotes), fieldNotesText } : {}),
+                    ...(freezeInputs ? { expectedSourceHashes: frozenInputs.expectedSourceHashes, verifyInputs } : {}),
                   };
+                  return preparedRequest;
                 };
                 const firstResult = provider.supportsDeferredPreparation
                   ? await runSession({ model, prepare: prepareFirstRequest })
@@ -999,6 +1170,9 @@ export async function triageDirectory(options) {
                   meta
                 ));
                 if (keep.length + aside.length === 0) {
+                  if (rolling || provider.preventAutomaticResubmit) {
+                    throw Object.assign(new Error('Hosted response has no valid file decisions; receipt held without another submission.'), { code: 'INVALID_DECISIONS' });
+                  }
                   attempts++;
                   if (attempts <= maxStreak) {
                     const repair = [
@@ -1060,8 +1234,30 @@ export async function triageDirectory(options) {
                   keep,
                   aside,
                   batch,
-                  requireComplete: Boolean(firstResult?.json),
+                  requireComplete: queued || Boolean(rolling) || Boolean(firstResult?.json),
                 });
+                if (hosted && fieldNotes) {
+                  const triageJson = firstResult.json || extractJsonBlock(reply);
+                  if (typeof triageJson?.field_notes_diff === 'string' && triageJson.field_notes_diff.trim()) {
+                    await verifyInputs();
+                    const second = await buildPrompt(promptPath, {
+                      curators: finalCurators, contextPath, images: batch,
+                      ...(freezeInputs ? { contextText: frozenInputs.contextText } : {}),
+                      hasFieldNotes: true, fieldNotes: fieldNotesText, isSecondPass: true,
+                    });
+                    const notesResult = await runSession({ ...preparedRequest, prompt: second.prompt,
+                      promptCachePrefix: second.promptCachePrefix,
+                      expectFieldNotesDiff: false, expectFieldNotesMd: true,
+                      fieldNotesDiff: triageJson.field_notes_diff, fieldNotesText });
+                    const notesJson = notesResult.json || extractJsonBlock(notesResult.raw);
+                    if (typeof notesJson?.field_notes_md !== 'string') {
+                      throw Object.assign(new Error('Act II did not return field_notes_md.'), { code: 'INVALID_FIELD_NOTES' });
+                    }
+                    await verifyInputs();
+                    await notesWriter.writeFull(notesJson.field_notes_md);
+                  }
+                }
+                await verifyInputs();
                 const ms = Date.now() - batchStart;
                 bar.update(4, { stage: "done" });
                 bar.stop();
@@ -1119,6 +1315,7 @@ export async function triageDirectory(options) {
                 }
                 const keepDir = path.join(dir, "_keep");
                 const asideDir = path.join(dir, "_aside");
+                await verifyInputs();
                 await Promise.all([
                   moveFiles(keep, keepDir, notes),
                   moveFiles(aside, asideDir, notes),
@@ -1128,7 +1325,7 @@ export async function triageDirectory(options) {
                   log(`${indent}▶️  Billing pause cleared after successful progress.`);
                 }
                   if (unclassified.length && keep.length + aside.length > 0) {
-                    queue.push(...unclassified);
+                    pending.push(...unclassified);
                   }
                 log(
                   `📂  Moved: ${keep.length} keep → ${keepDir}, ${aside.length} aside → ${asideDir}`
@@ -1137,8 +1334,14 @@ export async function triageDirectory(options) {
                 if (keep.length + aside.length > 0) {
                   completedBatches++;
                   const elapsedSec = (Date.now() - levelStart) / 1000;
-                  const remainingNow = (await listLevelState(dir, { retryNeedsReview: false })).eligibleImages.length;
-                  const remainingBatchesNow = Math.ceil(remainingNow / BATCH_SIZE);
+                  remainingCount -= keep.length + aside.length;
+                  filedCount += keep.length+aside.length;
+                  if(verbose) log('pipeline: filed='+filedCount+
+                    ' filed_per_hour='+Math.round(3600000*filedCount/Math.max(1,Date.now()-levelStart))+
+                    ' queued_groups='+Math.ceil((pending.length-cursor)/batchSize)+
+                    (rolling?' active='+provider.window.active+' target='+provider.window.control.targetConcurrency:''));
+
+                  const remainingBatchesNow = Math.ceil(remainingCount / batchSize);
                   const tps = completedBatches / elapsedSec;
                   const etaSec = tps > 0 ? Math.ceil(remainingBatchesNow / tps) : Infinity;
                   log(
@@ -1146,7 +1349,16 @@ export async function triageDirectory(options) {
                   );
                 }
               } catch (err) {
-                if (provider.knowledge) { abortProcessing = true; queue.length = 0; throw err; }
+                if (rolling && provider.window.isReaderHold?.(err)) {
+                  heldByReaders += batch.length;
+                  bar.update(4, { stage: "held" });
+                  bar.stop();
+                  multibar.remove(bar);
+                  log(`${indent}⚠️  Batch ${idx} held (${err.message}). Leaving ${batch.length} photos in place without retry.`);
+                  return;
+                }
+                if (rolling) provider.window.stop(err);
+                if (err.code==='PEOPLE_SNAPSHOT_HELD' || err.code==='ARCHIVE_HELD' || rolling || queued || provider.knowledge || provider.preventAutomaticResubmit) { abortProcessing = true; cursor = pending.length; if (hosted?.provider === 'xiaomi') provider.requestController?.stop(err); throw err; }
                 if (isGatewayError(err)) noteGatewayError();
                 bar.update(4, { stage: "error" });
                 bar.stop();
@@ -1179,16 +1391,16 @@ export async function triageDirectory(options) {
                 if (isPromptCacheSafetyError(err)) {
                   const alreadyAborting = abortProcessing;
                   abortProcessing = true;
-                  queue.length = 0;
+                  cursor = pending.length;
                   if (!alreadyAborting) {
-                    log(`${indent}🛑  Prompt-cache probe missed; stopping remaining batches to prevent uncached fanout.`);
+                    log(`${indent}🛑  Prompt-cache verification failed. Stopping remaining batches to prevent uncached fanout.`);
                   }
                   throw err;
                 }
                 if (isBillingLimitError(err)) {
                   if (!abortProcessing) {
                     abortProcessing = true;
-                    queue.length = 0;
+                    cursor = pending.length;
                   }
                   throw err;
                 }
@@ -1202,12 +1414,14 @@ export async function triageDirectory(options) {
           () => workerFn()
         );
         const outcomes = await Promise.allSettled(pool);
-        const failure = outcomes.find((outcome) => outcome.status === "rejected");
+        const failure = (hosted?.provider === 'xiaomi' && outcomes.find(outcome => outcome.status === 'rejected' && (outcome.reason?.code === 'BILLING_LIMIT' || isBillingLimitError(outcome.reason)))) ||
+          outcomes.find(o=>o.status==='rejected' && o.reason?.code!=='FLEX_PAUSED');
+        if (!failure && rolling && provider.window.failure) throw provider.window.failure;
         if (failure) {
-          if (!isBillingLimitError(failure.reason)) throw failure.reason;
+          if (failure.reason?.code !== "BILLING_LIMIT" && !isBillingLimitError(failure.reason)) throw failure.reason;
           const pause = await writeBillingPause(failure.reason);
           log(
-            `${indent}⏸️  OpenAI API credits exhausted; paused level ${pause.level} with ${pause.remainingImages} image(s) remaining.`
+            `${indent}⏸️  ${hosted?.label || "OpenAI"} API credits exhausted; paused level ${pause.level} with ${pause.remainingImages} image(s) remaining.`
           );
           log(`${indent}   Add credits, then rerun the same command to resume.`);
           throw createBillingLimitError(failure.reason, {
@@ -1216,14 +1430,18 @@ export async function triageDirectory(options) {
             remainingBatches: pause.remainingBatches,
           });
         }
+        if (heldByReaders) stopForHolds(heldCount + heldByReaders);
       } finally {
+        if (rolling) options.onFlexWindow?.(undefined);
         multibar.stop();
       }
       const nextState = await listLevelState(dir, { retryNeedsReview: false });
       const remaining = nextState.eligibleImages.filter(
-        (file) => !retrySuppressedNames.has(path.basename(file))
+        (file) => !retrySuppressedNames.has(path.basename(file)) &&
+          !priorHold?.names.has(path.basename(file)) && !interrupted?.has(file)
       ).length;
-      const remainingBatches = Math.ceil(remaining / BATCH_SIZE);
+      if (!remaining && heldCount) stopForHolds(heldCount);
+      const remainingBatches = Math.ceil(remaining / batchSize);
       console.log(`${indent}🔎  level drain check: level=${depth + 1} source=${dir} eligible=${remaining}`);
       if (remaining > 0) console.log(`${indent}🔁  level still has eligible files; repeating level=${depth + 1}`);
       if (completedBatches) {
@@ -1287,6 +1505,7 @@ export async function triageDirectory(options) {
         verbose,
         saveIo,
         workers,
+        batchSize: requestedBatchSize,
         verbosity,
         reasoningEffort,
         depth: depth + 1,
