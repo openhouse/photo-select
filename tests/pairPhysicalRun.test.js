@@ -19,7 +19,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   fs.rmSync(base, { recursive: true, force: true });
 });
-async function setup(count = 13) {
+async function setup(count = 13, clock = {}) {
   base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pair-physical-')));
   vi.stubEnv('PHOTO_SELECT_PEOPLE_DIR', path.join(base, 'people'));
   const dir = folder(base, 'source'),
@@ -57,6 +57,7 @@ async function setup(count = 13) {
       schedule: 'auto',
     });
     const env = {
+      ...clock,
       workingRoot,
       key: 'test',
       validateOwnership: () => {},
@@ -212,7 +213,17 @@ test('recovers a complete ballot locally, replays readback and files the union w
   expect(jpgs(root+'/_level-001')).toHaveLength(5);
 });
 test.each(['partial','missing','fails-again'])('one authorized replacement preserves other reader and debt, %s',async kind=>{
-  const {run,workspace,root,log}=await setup(5);
+  // Restart against the real journal, advancing only the service cooldown clock.
+  const waits = [];
+  let now = Date.now();
+  const {run,workspace,root,log}=await setup(5, {
+    now: () => now,
+    setTimer: (wake, delay) => setTimeout(() => {
+      waits.push(delay);
+      now += delay;
+      wake();
+    }, 0),
+  });
   const first=await run((luna,files)=>{
     if(luna)return uniform(true,files,'aside');
     return kind==='missing'?new Response('',{status:504}):uniform(false,files.slice(1),'keep');
@@ -238,5 +249,6 @@ test.each(['partial','missing','fails-again'])('one authorized replacement prese
     expect(j.used.meta.micros).toBe(used.meta.micros+meta.attempts[1].micros);
     expect(jpgs(root+'/_keep')).toHaveLength(kind==='fails-again'?0:5);
   }
+  expect(waits).toEqual(kind === 'missing' ? [30000] : []);
   expect(log).toHaveLength(3);
 });
