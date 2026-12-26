@@ -39,6 +39,12 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     funded = each(() => []),
     single = each(() => []),
     fresh = [];
+  // A fresh admission also promises work to the other reader. Count that
+  // promise during per-group preparation, before the atomic double claim.
+  const advanceLimit = ctx.recoverService && policy.schedule === 'auto' ? 2 * policy.sharedWorkers : null;
+  const staged = zero();
+  const waiting = r => funded[r].length + staged[r];
+  const canAdvance = r => advanceLimit === null || waiting(peer(r)) < advanceLimit;
   const joined = new Set();
   let eligible = 0,
     held = false;
@@ -62,7 +68,8 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       if (!ctx.pauses[r] && health[r].isolate(time, phase, error))
         return { isolated: true, until: time + 30000 };
       ctx.pauses[r] = 'service';
-      recovery[r] = cooldown(recovery[r], time, error.retryAfter);
+      recovery[r] = cooldown(recovery[r], time, error.retryAfter, error.retryAfterMs,
+        error.reason === 'flex_unavailable' ? Math.random() : undefined);
       return recovery[r];
     };
   }
@@ -158,6 +165,18 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
   }
   for (const list of [fresh, ...Object.values(replacements), ...Object.values(funded), ...Object.values(single)]) list.reverse();
 
+  // Stable partition of restored reservations. Prefer groups that can
+  // reach Finder now. A saved vote on either side is never submitted again.
+  if (advanceLimit !== null) for (const r of roles) {
+    const ready = i => Number(!!j.get(key(i))[peer(r)]?.receipt);
+    funded[r].sort((a, b) => ready(a) - ready(b));
+  }
+
+  function enqueuePeer(r, i) {
+    if (advanceLimit === null) funded[peer(r)].push(i);
+    else funded[peer(r)].unshift(i);
+  }
+
   function take(r) {
     // Admit previously held readers before claiming new groups. Never
     // starve already funded work if the remaining cap cannot cover a retry.
@@ -167,13 +186,14 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     // A single-role claim is always cheaper than a new pair. If we cannot
     // admit it, the peer can still finish any previously funded work.
     const list = single[r].length ? single[r] : fresh;
+    if (list === fresh && !canAdvance(r)) return;
     const i = list.at(-1);
     // Give one worker sole ownership of preparation. Fund neither reader until both hashes are durable.
     if (ctx.perGroup && i !== undefined && !j.get(key(i)))
       return fits(groups[i], policy, policy.caps, j.used) ? list.pop() : undefined;
     if (i === undefined || !claim(ctx, key(i), groups[i])) return;
     list.pop();
-    if (list === fresh) funded[peer(r)].push(i);
+    if (list === fresh) enqueuePeer(r, i);
     return i;
   }
 
@@ -213,7 +233,14 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     const first = ctx.perGroup && !j.get(id);
     const urgent = recovery[r]?.phase === 'probe' ||
       (r === 'luna' && !cold && ctx.lanes.luna.gate.phase !== 'reader');
-    const wires = await prepare(i, urgent);
+    const companion = first && !g.proof;
+    if (companion) staged[peer(r)]++;
+    let wires;
+    try {
+      wires = await prepare(i, urgent);
+    } finally {
+      if (companion) staged[peer(r)]--;
+    }
     if (ctx.perGroup && (ctx.stop || ctx.signal?.aborted)) return;
     if (first && g.imageHold) {
       eligible--;
@@ -236,7 +263,7 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
         // A lagging peer can rebuild against the saved hashes after bounded eviction.
         if (recent.size >= 6) recent.delete(recent.keys().next().value);
         recent.set(i, wires);
-        funded[peer(r)].push(i);
+        enqueuePeer(r, i);
         wake?.();
       }
     }
@@ -340,6 +367,8 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       recovery: { ...recovery },
       recoveryLimit: each(r => health[r].limit ?? null),
       deferred: each(r => delayed[r].size),
+      advanceLimit,
+      waiting: each(waiting),
       draining: ctx.stop ?? null,
     });
   }
@@ -365,6 +394,12 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       if (ctx.pauses[r] && ctx.pauses[r] !== 'service') {
         delete recovery[r];
         changed = true;
+      } else if (step.phase === 'cooldown' && !active[r] && !backlog[r] &&
+                 ctx.routine?.limit && ctx.routine.used === ctx.routine.limit) {
+        // Exhausted the shared allowance. The attempt still records its deadline.
+        delete ctx.pauses[r];
+        delete recovery[r];
+        changed = true;
       } else if (step.phase === 'cooldown' && !active[r] && backlog[r] && time >= step.until) {
         ctx.lanes[r] = new Lane(r, policy.workers[r]);
         delete ctx.pauses[r];
@@ -374,6 +409,12 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       }
     }
     const demand = each((r) => (ctx.pauses[r] ? 0 : Math.min(backlog[r] - delayed[r].size, health[r].limit ?? Infinity)));
+    // Lend capacity to the reader that can close existing pairs. A cap on
+    // first claims must never block a funded peer, a single or a replacement.
+    for (const r of roles) if (!canAdvance(r)) {
+      const existing = active[r] + replacements[r].length + funded[r].length + single[r].length;
+      demand[r] = Math.min(demand[r], existing);
+    }
     if (!cold && ctx.lanes.luna.gate.phase !== 'reader') demand.luna = Math.min(demand.luna, 1);
     const baseline = allocation(policy, demand, turn, !!stress);
     // A donor's in-flight work may outlive the slot transfer. Start the

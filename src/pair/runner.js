@@ -95,6 +95,7 @@ export async function status(doc, j) {
           role: r,
           attempt: a.hash,
           issue: s.held ?? 'in-flight-or-uncertain',
+          ...(a?.reason && { reason: a.reason }),
           ...(s.suggestion ? { repair: s.suggestion } : {}),
         });
     }
@@ -105,14 +106,19 @@ export async function status(doc, j) {
       const v = readers[r];
       v.queued = groups - (scan?.heldGroups ?? 0) - v.verified - v.held - v.active;
       v.queuedPhotos = eligible - v.verifiedPhotos - v.heldPhotos - v.activePhotos;
-      let billed = 0;
+      let billed = 0, unsentMicros = 0, unsentRequests = 0;
       for (const [k, row] of j.rows)
         if (/^\d+-\d+$/.test(k) && row[r] && !row[r].adopted) {
+          unsentMicros += row[r].left * row[r].reserve;
+          unsentRequests += row[r].left;
           for (const a of row[r].attempts) billed += a.micros ?? 0;
         }
       const ceiling = plan.policy.caps[r];
       reservations[r] = {
         billedMicros: billed,
+        unsentMicros,
+        unsentRequests,
+        unpricedMicros: j.used[r].micros - billed - unsentMicros,
         pendingMicros: j.used[r].micros - billed,
         remainingMicros: ceiling.micros - j.used[r].micros,
         remainingRequests: ceiling.requests - j.used[r].requests,

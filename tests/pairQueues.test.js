@@ -733,3 +733,140 @@ it('preserves a long provider stop across a manual restart without funding a suc
   expect(count('meta')).toBe(3);
   expect(ctx.routine.used).toBe(0);
 });
+
+// Full automatic runs keep both readers independent without committing the
+// entire project to the faster reader while the other is waiting on a seed.
+it.each(['luna','meta'])('bounds %s reservations while its peer is stalled, then resumes both', async fast=>{
+  const {ctx,count,run,joined} = await fixture({photos:80});
+  recover(ctx);
+  const slow = fast === 'meta' ? 'luna' : 'meta';
+  let release;
+  const gate = new Promise(resolve => {release=resolve;});
+  ctx.intercept = r => r===slow ? gate : null;
+  const work = run();
+  try {
+    await vi.waitFor(()=>expect(count(fast)).toBeGreaterThanOrEqual(4), {timeout:5000});
+    await new Promise(resolve=>setTimeout(resolve,100));
+    expect(count(slow)).toBe(1);
+    expect(count(fast)).toBeLessThanOrEqual(5); // one active plus four waiting
+    expect(ctx.j.get('1-5')).toBeUndefined();
+  } finally {
+    release();
+    await work;
+  }
+  expect(joined.size).toBe(8);
+  expect(count('meta')).toBe(8);
+  expect(count('luna')).toBe(8);
+  expect(ctx.j.get('schedule')).toMatchObject({advanceLimit:4,waiting:{luna:0,meta:0}});
+});
+
+it('prefers a verified peer to an older held peer and preserves previously funded work', async()=>{
+  const {ctx,run,calls,joined}=await fixture({photos:30,sharedWorkers:1});
+  const {claim}=await import('../src/pair/dispatch.js');
+  const {buildGroup}=await import('../src/pair/plan.js');
+  const {dispatch}=await import('../src/pair/dispatch.js');
+  ctx.pauses={};
+  ctx.intercept=()=>new Response('',{status:504});
+  for(const [i,g] of ctx.plan.groups.entries()){
+    expect(claim(ctx,'1-'+i,g)).toBe(true);
+    const wires=await buildGroup(g,ctx.map,ctx.text);
+    await dispatch(ctx,'1-'+i,'meta',wires.meta);
+    ctx.intercept=null;
+    ctx.pauses={};
+    ctx.lanes.meta=new Lane('meta',1);
+  }
+  const metaFiles=calls.map(c=>c.files);
+  recover(ctx);
+  expect(await run()).toBe('held');
+  expect(calls.filter(c=>c.role==='luna').map(c=>c.files)).toEqual([metaFiles[1],metaFiles[2],metaFiles[0]]);
+  expect(joined.size).toBe(2);
+  expect(ctx.j.get('1-0').meta.attempts).toHaveLength(1);
+});
+
+it('waits for Flex capacity then uses fresh groups after exhausting the retry allowance',async()=>{
+  const {ctx,run,calls,count,joined}=await fixture({sharedWorkers:1});
+  const waits=routine(ctx,100);
+  ctx.routine.used=100;
+  ctx.intercept=r=>r==='luna'&&count(r)===1 ?
+    Response.json({error:{code:'flex_unavailable',message:'do not persist this text'}},
+      {status:429,headers:{'retry-after-ms':'45123','Retry-After':'75'}}) : null;
+  expect(await run()).toBe('held');
+  expect(waits).toEqual([45123]);
+  expect(ctx.routine.used).toBe(100);
+  expect(count('luna')).toBe(4);
+  expect(new Set(calls.filter(c=>c.role==='luna').flatMap(c=>c.files)).size).toBe(34);
+  expect(joined.size).toBe(3);
+  const lane=ctx.j.get('1-0').luna;
+  expect(lane.attempts[0]).toMatchObject({event:'HTTP_429',reason:'flex_unavailable'});
+  expect(JSON.stringify(lane)).not.toContain('do not persist this text');
+});
+
+it('keeps a confirmed Flex refusal bounded by the existing grant and both caps',async()=>{
+  const {ctx,run,count,joined}=await fixture({photos:10});
+  const waits=routine(ctx);
+  ctx.intercept=r=>r==='luna'&&count(r)===1 ?
+    Response.json({error:{code:'flex_unavailable'}},{status:429}) : null;
+  expect(await run()).toBeUndefined();
+  expect(waits[0]).toBeGreaterThanOrEqual(30000);
+  expect(waits[0]).toBeLessThanOrEqual(37500);
+  expect([joined.size,count('luna'),count('meta'),ctx.routine.used]).toEqual([1,2,1,1]);
+  expect(ctx.j.used.luna.requests).toBe(2);
+});
+
+it.each([['meta','flex_unavailable',{},'unknown_429'],['luna','flex_unavailable',{'x-should-retry':'false'},'retry_veto'],
+  ['luna','credit_balance_exhausted',{},'billing'],['luna','unknown-secret',{},'unknown_429']])(
+  'keeps %s %s %o closed without saving opaque provider fields',async(role,code,headers,reason)=>{
+    const {ctx,run,count}=await fixture();
+    const waits=routine(ctx);
+    ctx.intercept=r=>r===role?Response.json({error:{code}},{status:429,headers}):null;
+    expect(await run()).toBe('service');
+    expect(count(role)).toBe(1);
+    expect(ctx.routine.used).toBe(0);
+    expect(waits).toEqual([]);
+    const a=ctx.j.get('1-0')[role].attempts[0];
+    expect(a.reason).toBe(reason);
+    expect(JSON.stringify(a)).not.toContain('unknown-secret');
+  });
+
+it('resumes above the advance limit using paid peers first, then admits fresh pairs',async()=>{
+  const {ctx,run,count,calls,joined}=await fixture({per:2,sharedWorkers:2,photos:80,budget:8});
+  const {claim,dispatch}=await import('../src/pair/dispatch.js');
+  const {buildGroup}=await import('../src/pair/plan.js');
+  ctx.pauses={};
+  for(const [i,g] of ctx.plan.groups.slice(0,6).entries()){
+    expect(claim(ctx,'1-'+i,g)).toBe(true);
+    const wires=await buildGroup(g,ctx.map,ctx.text);
+    await dispatch(ctx,'1-'+i,'meta',wires.meta);
+  }
+  const already=calls.flatMap(c=>c.files);
+  // Late intake already has its hashes. Use per-group preparation on resume.
+  for(const g of ctx.plan.groups)g.late=true;
+  ctx.perGroup=true;
+  ctx.j=await Journal.open(ctx.plan.root,ctx.id);
+  recover(ctx);
+  let release;
+  const gate = new Promise(resolve=>{release=resolve;});
+  ctx.intercept=r=>r==='luna'?gate:null;
+  const work=run();
+  try {
+    await vi.waitFor(()=>expect(count('luna')).toBeGreaterThan(0),{timeout:5000});
+    expect(count('meta')).toBe(6);
+    expect(ctx.j.get('1-6')).toBeUndefined();
+  } finally {
+    release();
+    await work;
+  }
+  expect(joined.size).toBe(8);
+  expect([count('luna'),count('meta')]).toEqual([8,8]);
+  expect(calls.slice(6).filter(c=>c.role==='meta').flatMap(c=>c.files).some(f=>already.includes(f))).toBe(false);
+});
+
+it('leaves a hold on a final capacity rejection with no further work to probe',async()=>{
+  const {ctx,run,count}=await fixture({photos:10});
+  const waits=routine(ctx,100);
+  ctx.routine.used=100;
+  ctx.intercept=r=>r==='luna'?Response.json({error:{code:'flex_unavailable'}},{status:429}):null;
+  expect(await run()).toBe('held');
+  expect(waits).toEqual([]);
+  expect(count('luna')).toBe(1);
+});

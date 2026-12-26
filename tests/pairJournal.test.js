@@ -43,3 +43,21 @@ it('only accepts an identical replay of a private receipt and rejects aliases', 
   fs.linkSync(f, f + '-alias');
   expect(() => readSafe(f)).toThrow();
 });
+
+it('distinguishes unsent commitments, unpriced sends and metered results including previous rounds', async()=>{
+  const {status}=await import('../src/pair/runner.js');
+  const j=await Journal.open(root,'plan',true);
+  j.set('status',{level:2,groups:1,photos:1,state:'service'});
+  j.set('1-0',{luna:{left:0,reserve:40,attempts:[{event:'verified',micros:3}]}});
+  j.set('2-0',{
+    luna:{left:2,reserve:50,attempts:[]},
+    meta:{left:0,reserve:25,held:'HTTP_429',attempts:[{event:'HTTP_429',reason:'rate_limit'}]},
+  });
+  fs.mkdirSync(path.join(root,'level-002'));
+  put(path.join(root,'level-002','order.json'),{groups:[{ids:['x']}]});
+  const cap={micros:500,requests:50};
+  const s=await status({plan:{root,version:2,policy:{caps:{luna:cap,meta:cap,total:cap}},pilot:[],sunk:0}},j);
+  expect(s.reservations.luna).toMatchObject({billedMicros:3,pendingMicros:100,unsentMicros:100,unsentRequests:2,unpricedMicros:0});
+  expect(s.reservations.meta).toMatchObject({billedMicros:0,pendingMicros:25,unsentMicros:0,unsentRequests:0,unpricedMicros:25});
+  expect(s.holds[0].reason).toBe('rate_limit');
+});
