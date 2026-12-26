@@ -1,6 +1,20 @@
+import { isBillingLimitError } from './providerErrors.js';
+
 // One episode covers all in-flight failures until the lane drains.
 // A recovery check always uses an eligible, unsent group.
 const delays = [30000, 60000, 120000];
+
+// Only a confirmed Flex capacity code may open a Flex recovery window.
+// Return fixed labels, never provider messages, unknown codes or headers.
+export function classify429(body, flex, shouldRetry) {
+  const { code, type } = body?.error ?? {};
+  if ([code, type].some(value => value != null && typeof value !== 'string')) return 'unknown_429';
+  if (isBillingLimitError(body) || [code, type].includes('credit_balance_exhausted')) return 'billing';
+  if (shouldRetry?.split(',').some(value => value.trim().toLowerCase() === 'false')) return 'retry_veto';
+  if (flex && code === 'flex_unavailable') return 'flex_unavailable';
+  if (['rate_limit_exceeded', 'rate_limit_error', 'rate_limited'].includes(code ?? type)) return 'rate_limit';
+  return 'unknown_429';
+}
 
 export function transientFailure(error, stage) {
   if (error.safe || stage === 'preflight') return false;
@@ -18,19 +32,33 @@ export function transientFailure(error, stage) {
     (!error.cause && !error.code && error.name === 'TypeError' && error.message === 'fetch failed');
 }
 
-export function cooldown(previous, time, retryAfter) {
+function providerDeadline(time, secondsOrDate, milliseconds) {
+  const ms = String(milliseconds ?? '').trim();
+  const raw = String(secondsOrDate ?? '').trim();
+  if (/^\d+(?:\.\d+)?$/.test(ms)) return Math.min(Number.MAX_SAFE_INTEGER, time + Math.ceil(Number(ms)));
+  if (/^\d+$/.test(raw)) return Math.min(Number.MAX_SAFE_INTEGER, time + Number(raw) * 1000);
+  // Avoid loose numeric strings that Date.parse interprets as calendar years.
+  if (/^[a-z]{3}/i.test(raw)) {
+    const date = Date.parse(raw);
+    if (Number.isFinite(date)) return date;
+  }
+  return null;
+}
+
+export function cooldown(previous, time, retryAfter, retryAfterMs, jitter = 0) {
   const draining = previous?.phase === 'cooldown';
   const count = draining ? previous.count : (previous?.count ?? 0) + 1;
-  const requested = !retryAfter ? 0 : /^\d+$/.test(retryAfter)
-    ? time + Number(retryAfter) * 1000 : Date.parse(retryAfter) || 0;
+  const requested = providerDeadline(time, retryAfter, retryAfterMs);
   if (previous?.phase === 'stopped' || count > delays.length || requested - time > 3600000) {
     const blockedUntil = Math.max(previous?.blockedUntil ?? previous?.until ?? 0,
       Number.isSafeInteger(requested) ? requested : 0);
     return { phase: 'stopped', count: previous?.phase === 'stopped' ? previous.count : count,
       until: null, ...(blockedUntil > time && { blockedUntil }) };
   }
+  const delay = delays[count - 1];
+  const extra = requested === null ? Math.ceil(delay * jitter / 4) : 0;
   return { phase: 'cooldown', count,
-    until: Math.max(draining ? previous.until : 0, time + delays[count - 1], requested) };
+    until: Math.max(draining ? previous.until : 0, time + delay + extra, requested ?? 0) };
 }
 
 // Per provider, per live queue. A successful cache seed alone is not a

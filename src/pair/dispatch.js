@@ -1,9 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { check, digest } from '../core/anthropic.js';
-import { isBillingLimitError } from '../core/providerErrors.js';
 import { CacheWindow, roles, reserve } from '../core/pairedPlan.js';
-import { transientFailure } from '../core/pairRecovery.js';
+import { classify429, transientFailure } from '../core/pairRecovery.js';
 import { recoveredReply, readReceipt } from '../core/pairReceipt.js';
 import { checkDispatch } from '../core/pairWire.js';
 import { consistentCompletion, unambiguousPanel } from '../core/pairSalvage.js';
@@ -189,12 +188,15 @@ export async function adopt(ctx, key, g, wire) {
   record(ctx, key, 'luna', raw);
 }
 
-function fail(ctx, key, r, why, transport, disposition) {
+function fail(ctx, key, r, why, transport, disposition, reason) {
   update(ctx, key, r, (x) => {
     x.left = 0;
     x.held = why;
     last(x).event = why;
     if (transport) last(x).transport = transport;
+    if (ctx.onService && why === 'HTTP_429')
+      last(x).reason = ['flex_unavailable', 'rate_limit', 'billing', 'retry_veto'].includes(reason)
+        ? reason : 'unknown_429';
     if (ctx.routine) last(x).retryAt = disposition?.until ?? null;
     if (disposition?.isolated) last(x).isolated = true;
     if (disposition?.blockedUntil) last(x).blockedUntil = disposition.blockedUntil;
@@ -270,8 +272,8 @@ export function recoverHeld(ctx, key, group) {
 }
 
 // Intercept 429 before the transports discard the error body. Retain only
-// an allowlisted throttle bit. Unknown quota failures stop both readers.
-async function checkedFetch(fetcher, url, init, mark) {
+// an allowlisted reason. Unknown quota failures stop both readers.
+async function checkedFetch(fetcher, url, init, mark, flex) {
   let response;
   if (fetcher) {
     mark?.('request');
@@ -297,15 +299,15 @@ async function checkedFetch(fetcher, url, init, mark) {
     throw Object.assign(Error('Provider unavailable.'), { status: response.status, retryAfter });
   }
   if (response.status === 429) {
-    let err;
+    let reason = 'unknown_429';
     try {
-      err = await response.json();
+      reason = classify429(await response.json(), flex, response.headers?.get('x-should-retry'));
     } catch {}
-    const throttle =
-      ['rate_limit_exceeded', 'rate_limit_error', 'rate_limited'].includes(
-        err?.error?.code ?? err?.error?.type
-      ) && !isBillingLimitError(err);
-    throw Object.assign(Error('Provider capacity or account hold.'), { status: 429, throttle, retryAfter });
+    const throttle = reason === 'rate_limit' || reason === 'flex_unavailable';
+    const retryAfterMs = flex ? response.headers?.get('retry-after-ms') : null;
+    throw Object.assign(Error('Provider capacity or account hold.'), {
+      status: 429, reason, throttle, retryAfter, retryAfterMs,
+    });
   }
   // The direct adapters only consume ok and text() on success. Retain
   // the failed stage, never error text, credentials or unreadable bodies.
@@ -353,11 +355,12 @@ export async function dispatch(ctx, key, r, wire) {
       });
       let raw, inflight, stage = 'preflight';
       const mark = ctx.onService ? value => { stage = value; } : null;
+      const flex = !!ctx.onService && r === 'luna' && wire.request.service_tier === 'flex';
       lane.sending++;
       try {
         raw = await sendWire(wire, {
           key: ctx.keys[r],
-          fetcher: ctx.pauses ? (url, init) => checkedFetch(ctx.fetcher, url, init, mark) : ctx.fetcher,
+          fetcher: ctx.pauses ? (url, init) => checkedFetch(ctx.fetcher, url, init, mark, flex) : ctx.fetcher,
         });
       } catch (e) {
         let disposition;
@@ -370,7 +373,7 @@ export async function dispatch(ctx, key, r, wire) {
           else pauseReader(ctx, r, 'service');
         } else if (ctx.onService || [400, 401, 402, 403, 404, 413, 429].includes(e.status)) ctx.stop = 'service';
         fail(ctx, key, r, e.status ? 'HTTP_' + e.status : 'uncertain', mark && !e.status ? stage : null,
-          disposition);
+          disposition, e.reason);
         return;
       } finally {
         inflight = lane.sending--;

@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { ReaderHealth } from '../src/core/pairRecovery.js';
+import { ReaderHealth, classify429, cooldown } from '../src/core/pairRecovery.js';
 import { Lane } from '../src/pair/dispatch.js';
 
 function healthy(inflight = 48) {
@@ -73,4 +73,46 @@ it('keeps isolated retries separate from a later provider deadline even on repla
   expect(retryWindow({...lane,left:0}, 2000)).toEqual({});
   expect(retryWindow({attempts:[{event:'HTTP_429',retryAt:65000}]}, 2000)).toEqual({pause:65000});
   expect(retryWindow({attempts:[{event:'verified'}]},2000)).toEqual({});
+});
+
+it('accepts only an explicit Flex capacity code on the Flex route', () => {
+  const e = { error: { code: 'flex_unavailable' } };
+  expect(classify429(e, true)).toBe('flex_unavailable');
+  expect(classify429(e, false)).toBe('unknown_429');
+  expect(classify429({error:{type:'flex_unavailable'}}, true)).toBe('unknown_429');
+  expect(classify429({error:{code:'private text'}}, true)).toBe('unknown_429');
+  expect(classify429(null, true)).toBe('unknown_429');
+  expect(classify429({code:'flex_unavailable'}, true)).toBe('unknown_429');
+  expect(classify429({error:{code:'flex_unavailable',type:42}}, true)).toBe('unknown_429');
+  expect(classify429({error:{type:'rate_limit_error'}}, false)).toBe('rate_limit');
+});
+
+it('honors veto and billing signals before permitting a cooldown', () => {
+  const code = 'flex_unavailable';
+  expect(classify429({error:{code}}, true, 'FALSE')).toBe('retry_veto');
+  expect(classify429({error:{code}}, true, 'true, false')).toBe('retry_veto');
+  expect(classify429({error:{code:'rate_limited'}}, false, 'false')).toBe('retry_veto');
+  expect(classify429({error:{code,type:'insufficient_quota'}}, true)).toBe('billing');
+  expect(classify429({error:{code,type:'credit_balance_exhausted'}}, true)).toBe('billing');
+  expect(classify429({error:{code,message:'Billing hard limit reached'}}, true)).toBe('billing');
+});
+
+it('prefers valid millisecond delays, falling back to seconds or an HTTP date', () => {
+  const now = Date.UTC(2026, 0, 1);
+  expect(cooldown(null, now, '75', '45123').until).toBe(now + 45123);
+  expect(cooldown(null, now, '75', '30123.5').until).toBe(now + 30124);
+  expect(cooldown(null, now, '75', '-10').until).toBe(now + 75000);
+  expect(cooldown(null, now, 'Thu, 01 Jan 2026 00:01:00 GMT', 'bad').until).toBe(now + 60000);
+  expect(cooldown(null, now, '75', '0').until).toBe(now + 30000);
+  expect(cooldown(null, now, '75', '3600001')).toEqual({
+    phase:'stopped', count:1, until:null, blockedUntil:now + 3600001,
+  });
+});
+
+it('adds bounded jitter only when a Flex delay is absent or malformed', () => {
+  expect(cooldown(null, 1000, null, null, 0.5).until).toBe(34750);
+  expect(cooldown({phase:'probe',count:1}, 1000, 'bad', 'bad', 1).until).toBe(76000);
+  expect(cooldown(null, 1000, '30', null, 1).until).toBe(31000);
+  expect(cooldown(null, 1000).until).toBe(31000);
+  expect(cooldown({phase:'cooldown',count:1,until:90000}, 1000, '12', '45000', 0).until).toBe(90000);
 });
