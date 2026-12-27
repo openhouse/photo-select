@@ -177,7 +177,10 @@ export function progress({ rows, status, schedule: q, policy, imageHolds, full }
     : 'unavailable';
   const snapshot =
     q?.level === level && q.active
-      ? ' · ' + (now - q.time >= 300000 ? 'stale ' : '') + 'snapshot  Luna ' + q.active.luna + ' / Meta ' + q.active.meta + ' active'
+      ? ' · ' + (now - q.time >= 300000 ? 'stale ' : '') + 'snapshot  Luna ' + q.active.luna + ' / Meta ' + q.active.meta + ' active' +
+        (q.sending && q.sharedWorkers
+          ? ' · in flight  Luna ' + q.sending.luna + ' / Meta ' + q.sending.meta + ' · ' + q.sharedWorkers + ' shared slots'
+          : '')
       : '';
   const measured = usd(spent) + ' metered' + (unknown ? ' (partial)' : '');
   const projection = priced && !unknown ? '~' + usd(spent + future) : 'unavailable';

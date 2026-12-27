@@ -35,6 +35,10 @@ it('uses joined photographs, slower queue, per-reader measured costs and exclude
   );
   const state = { rows, status, schedule, policy, imageHolds: 10, full: true };
   const out = progress(state, now);
+  const live = progress({...state, schedule: {...schedule, active:{luna:7,meta:2},
+    sending:{luna:5,meta:1}, sharedWorkers:2000}}, now);
+  expect(live).toContain('Luna 7 / Meta 2 active');
+  expect(live).toContain('in flight  Luna 5 / Meta 1 · 2000 shared slots');
   expect(out).toContain('3 / 23');
   expect(out).toContain('13.04%');
   expect(out).toContain('2h 47m');

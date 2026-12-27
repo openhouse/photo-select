@@ -15,6 +15,17 @@ Read [RFC 0024](../../docs/rfcs/0024-luna-meta.md) and its [acceptance contract]
 4. Record separately what the saved decisions establish, what synthetic cases check and what still needs live and editorial acceptance. Keep private inputs local. This review starts no jobs, authorizes no transfers and changes no production folders.
 5. Before recommending adoption, compare the [blinded pilot](../../docs/rfcs/0020-multiround-selection.md) with a matched review workload. Report losses outside the Astra reference too.
 
+## When changing worker availability
+
+Follow the [paired worker procedure](../../docs/specs/paired-capacity.md#increase-paired-worker-availability).
+Check the foreground process, stopped tip, worker receipt, host file limit
+and earlier service errors before a change. Use a locked preview. Verify
+unchanged votes, budget and retry history before resuming. Compare requests
+in flight, local work and new Finder filings across equal intervals.
+A first HTTP 402 stops admissions. Keep it out of the routine retry queue.
+Run `npm run evals:paired-workers` offline and report the simulated peak
+separately from live occupancy.
+
 ## Work through a v2 handoff
 
 Read the [installed contract and policy example](../../docs/specs/luna-meta-v2.md) and [scheduling evidence](../../wiki/pair-scheduling.md). Follow the steps below in the installed checkout. An active ordinary job stays in charge until a separate, authorized handoff.

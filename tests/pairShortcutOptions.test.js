@@ -81,7 +81,7 @@ it('recognizes the RFC command, including the previous provider spelling', () =>
   });
 });
 
-it.each([1, 64, 65, 128, 192, 256])('parses a shared pool of %i paired workers', (workers) => {
+it.each([1, 64, 65, 128, 192, 256, 257, 2000])('parses a shared pool of %i paired workers', (workers) => {
   expect(parseShortcut(argv({ workers: String(workers) })).workers).toBe(workers);
 });
 
@@ -112,7 +112,7 @@ it('rejects omissions, incompatible flags and stray arguments before touching a 
     'second-reasoning-effort': ['max'],
     selection: ['intersection'],
     schedule: ['unknown'],
-    workers: ['0', '257', '1.5', '1e1'],
+    workers: ['0', '2001', '1.5', '1e1'],
     curators: ['One,One ', 'One, ', ', Two'],
     'budget-usd': ['0', '-1', '1e3', '0.0000001', '9007199254.740993', 'NaN'],
   }))

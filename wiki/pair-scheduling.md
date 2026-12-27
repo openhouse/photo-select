@@ -17,6 +17,20 @@ relations: [{type: uses_method, target: photo-select-paired-capacity, href: ../d
 
 Use [the directory command](../docs/specs/paired-command.md) for a fresh or owned v2 project. [RFC 0025](../docs/rfcs/0025-one-command-selection.md) keeps the same queues and approvals.
 
+## How many workers are sending photographs?
+
+Read one terminal snapshot. If Luna shows seven active workers and five
+requests in flight, two workers are doing other work such as preparing
+or filing a group. Meta has its own counts. Both draw on the same
+[worker pool](../docs/specs/paired-capacity.md#increase-paired-worker-availability).
+
+For a large pool, expect one request per reader at first. Verified replies
+open more slots. A reader can borrow up to the whole pool under automatic
+scheduling if its peer is idle and enough eligible groups are funded.
+When progress slows, compare the [terminal counts](../src/core/pairReadback.js)
+with pending reservations, service holds and newly filed groups before
+raising the ceiling. A larger queue alone cannot clear a payment hold.
+
 ## One photographer, two queues
 
 Suppose Luna has finished four groups. The first has exact evidence, the second used a different effort, the third was settled across two attempts and the fourth lacks a verified reply. Check the settlement and preserve all four histories. Meta can start with the first group. The second needs a costed decision. The remaining groups need evidence before reuse. The ordinary [Flex request builder](../src/providers/openai-batch.js) and [paired request builder](../src/core/pairWire.js) can differ even at Max.

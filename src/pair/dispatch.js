@@ -358,6 +358,7 @@ export async function dispatch(ctx, key, r, wire) {
       const flex = !!ctx.onService && r === 'luna' && wire.request.service_tier === 'flex';
       lane.sending++;
       try {
+        ctx.onSending?.(r);
         raw = await sendWire(wire, {
           key: ctx.keys[r],
           fetcher: ctx.pauses ? (url, init) => checkedFetch(ctx.fetcher, url, init, mark, flex) : ctx.fetcher,

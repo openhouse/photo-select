@@ -13,6 +13,9 @@ export const previousRuntime = 'f246583bd627882bbb5576282d58559f54c923b5b08d98ae
 const previousImplementation = '63907baea536ea05ae07178ff225e0e9a72c3648a681cd7bc3399d5c4fdae11c';
 export const release = () => digest(['pair-speakers-v1', runtimeDigest(), implementation()]);
 
+// Upgrade receipts are immutable even if fresh plans later allow larger pools.
+const upgradedWorkers = 2000;
+
 export function workerPolicy(policy, revision, plan, expectedRelease) {
   const n = revision.workers;
   check(
@@ -20,7 +23,8 @@ export function workerPolicy(policy, revision, plan, expectedRelease) {
       revision.release === expectedRelease &&
       Number.isSafeInteger(n) &&
       n >= 1 &&
-      n <= MAX_PAIR_WORKERS,
+      n <= MAX_PAIR_WORKERS &&
+      (revision.workerRecovery === true ? n === upgradedWorkers : n <= 256),
     'Check the worker upgrade and release.'
   );
   return { ...policy, sharedWorkers: n, workers: { luna: n, meta: n } };
@@ -405,20 +409,24 @@ const routineRelease = '5638511570a0d047a1617b2249d57900ce2b262d7f50de7ce35b32e5
 
 const throughputRelease = '02c95c446bd99426b99a2905762da3d285797745b77156cc93a9c02b5c3440cb';
 
+const capacityRelease = '7c4155b34b22737f36372038c8ffbef9228258829033e56776d5632e57035a41';
+
 export function recoveryKey(revision) {
+  if (revision.workerRecovery) return 'worker-upgrade';
   if (revision.capacityRecovery) return 'capacity-upgrade';
   if (revision.throughputRecovery) return 'throughput-upgrade';
   if (revision.routineRecovery) return 'routine-upgrade';
   return Object.hasOwn(revision, 'filenameAttempt') ? 'filename-upgrade' : 'recovery-upgrade';
 }
 
-export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filenameAttempt, routine, throughput, capacity) {
+export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filenameAttempt, routine, throughput, capacity, worker) {
   // Only the last link can use the running release. Every earlier release must
   // match its pinned version, journal entry and private receipt on disk.
   const chain = [
     ['routine', routine, routineRelease],
     ['throughput', throughput, throughputRelease],
-    ['capacity', capacity],
+    ['capacity', capacity, capacityRelease],
+    ['worker', worker],
   ];
   const last = chain.findLastIndex(([name, requested]) => requested || j.get(name + '-upgrade'));
   for (const [name] of chain.slice(last + 1))
@@ -444,7 +452,9 @@ function linkedUpgrade(doc, j, name, prior, version, proposal, stoppedTip) {
   const exists = fs.lstatSync(file, { throwIfNoEntry: false });
   const installed = j.get(key);
   check(!exists || installed, 'Orphaned ' + name + ' receipt.');
-  const revision = { ...prior, release: version, predecessor: digest(prior),
+  // Preserve the exact historical worker grant until this explicit handoff.
+  const workers = name === 'worker' ? upgradedWorkers : prior.workers;
+  const revision = { ...prior, workers, release: version, predecessor: digest(prior),
     stoppedTip: proposal ? stoppedTip : installed.stoppedTip, [name + 'Recovery']: true };
   check(typeof revision.stoppedTip === 'string' && /^[a-f0-9]{64}$/.test(revision.stoppedTip) &&
     (!installed || digest(installed) === digest(revision)), 'Changed ' + name + ' upgrade.');

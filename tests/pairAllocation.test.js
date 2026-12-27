@@ -19,7 +19,7 @@ it('lends idle capacity and respects shared, provider and host limits', () => {
   expect(allocation({ ...policy, sharedWorkers: 1 }, availability, 'meta')).toEqual(counts(0, 1));
   expect(allocation({ ...policy, sharedWorkers: 1 }, availability, 'luna')).toEqual(counts(1, 0));
 });
-it('shares up to 256 slots across both readers without lifting individual caps', () => {
+it('shares up to 2,000 slots across both readers without lifting individual caps', () => {
   const terms = (luna, meta, shared) =>
     readTerms(
       {
@@ -34,12 +34,17 @@ it('shares up to 256 slots across both readers without lifting individual caps',
       },
       'auto'
     );
+  const large = terms(2000, 2000, 2000);
+  expect(allocation(large, counts(5000, 5000))).toEqual(counts(1000, 1000));
+  expect(allocation(large, counts(0, 5000))).toEqual(counts(0, 2000));
+  expect(allocation(large, counts(5000, 0))).toEqual(counts(2000, 0));
+  expect(allocation(large, counts(5000, 5000), 'luna', true)).toEqual(counts(500, 500));
   const pool = terms(256, 256, 256);
   expect(allocation(pool, counts(500, 500))).toEqual(counts(128, 128));
   expect(allocation(pool, counts(0, 500))).toEqual(counts(0, 256));
   expect(allocation(terms(192, 64, 192), counts(500, 500))).toEqual(counts(128, 64));
   for (const field of ['luna', 'meta', 'shared']) {
-    const w = { luna: 256, meta: 256, shared: 256, [field]: 257 };
+    const w = { luna: 2000, meta: 2000, shared: 2000, [field]: 2001 };
     expect(() => terms(w.luna, w.meta, w.shared)).toThrow();
   }
   expect(() => terms(64, 64, 129)).toThrow();

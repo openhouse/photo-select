@@ -253,7 +253,7 @@ Progress counts photographs with both votes filed against all photos on this lev
 
 ### Speaker labels and shared workers
 
-New v2 runs allow 1–256 workers in total. Both queues share this ceiling.
+New v2 runs allow 1–2,000 workers in total. Both queues share this ceiling.
 Cache admission, local preparation, provider holds and host pressure can
 reduce concurrency. The ceiling does not change either spending limit.
 

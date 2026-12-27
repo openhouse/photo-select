@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
+import { getHeapStatistics } from 'node:v8';
 import { check } from '../core/anthropic.js';
 import { roles } from '../core/pairedPlan.js';
 import { allocation, adapt } from '../core/pairAllocation.js';
@@ -17,7 +18,8 @@ const zero = () => each(() => 0);
 function pressure(root, reserveBytes = 64 * 1024 ** 2) {
   const disk = fs.statfsSync(root);
   if (disk.bavail * disk.bsize < reserveBytes) return 'storage';
-  if (process.memoryUsage().rss > os.totalmem() * 0.7) return 'memory';
+  const { rss, heapUsed } = process.memoryUsage();
+  if (rss > os.totalmem() * 0.7 || heapUsed > getHeapStatistics().heap_size_limit * 0.75) return 'memory';
   if (os.loadavg()[0] > os.availableParallelism() * 1.5) return 'cpu';
   return null;
 }
@@ -41,7 +43,11 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     fresh = [];
   // A fresh admission also promises work to the other reader. Count that
   // promise during per-group preparation, before the atomic double claim.
-  const advanceLimit = ctx.recoverService && policy.schedule === 'auto' ? 2 * policy.sharedWorkers : null;
+  const wide = policy.sharedWorkers > 256;
+  // A full pool can run ahead. Avoid reserving a second large pool of
+  // unsent requests against the same budget just because slots are free.
+  const advanceLimit = ctx.recoverService && policy.schedule === 'auto'
+    ? Math.min(2 * policy.sharedWorkers, Math.max(512, policy.sharedWorkers)) : null;
   const staged = zero();
   const waiting = r => funded[r].length + staged[r];
   const canAdvance = r => advanceLimit === null || waiting(peer(r)) < advanceLimit;
@@ -52,7 +58,19 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
   const recovery = {}, health = each(() => new ReaderHealth());
   const delayed = each(() => new Map());
   let changed = false;
+  const started = new Set();
+  ctx.onSending = wide ? r => {
+    if (!started.has(r)) {
+      started.add(r);
+      changed = true;
+    }
+    // A transport now owns its slot. Another local preparation can start.
+    wake?.();
+  } : undefined;
   if (ctx.recoverService) {
+    // Expand each large lane independently on verified ballots. Warmup,
+    // failures and queued work never count as successful reads.
+    if (wide) for (const r of roles) health[r].probe();
     ctx.onVerified = (r, inflight) => {
       const h = health[r], prior = h.limit;
       h.verified(now(), inflight, policy.workers[r]);
@@ -198,7 +216,8 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
   }
 
   let cold = false;
-  const preparing = new Map(), recent = new Map(), local = localPreparations();
+  const preparing = new Map(), recent = new Map();
+  const local = localPreparations(ctx.perGroup ? undefined : (_, g) => buildGroup(g, ctx.map, ctx.text));
   function prepare(i, urgent) {
     if (recent.has(i)) {
       const pair = recent.get(i);
@@ -209,7 +228,7 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       const g = groups[i];
       preparing.set(
         i,
-        (ctx.perGroup ? local(ctx, g, i, urgent) : buildGroup(g, ctx.map, ctx.text))
+        local(ctx, g, i, urgent)
           .then((wires) => {
             if (!wires) return null;
             if (g.hashes)
@@ -241,7 +260,7 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     } finally {
       if (companion) staged[peer(r)]--;
     }
-    if (ctx.perGroup && (ctx.stop || ctx.signal?.aborted)) return;
+    if (ctx.stop || ctx.signal?.aborted) return;
     if (first && g.imageHold) {
       eligible--;
       backlog.meta--;
@@ -268,7 +287,9 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       }
     }
     if (g.proof && !j.get(id).luna.receipt) await adopt(ctx, id, g, wires.luna);
-    await dispatch(ctx, id, r, wires[r]);
+    const wire = wires[r];
+    wires = null; // The other request need not stay in this frame during a long read.
+    await dispatch(ctx, id, r, wire);
     const s = j.get(id)[r];
     if (s.receipt) {
       completed[r]++;
@@ -358,6 +379,8 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       mode: policy.schedule,
       reason: stress ?? (settling ? 'settling' : (state?.reason ?? 'idle')),
       active: { ...active },
+      sharedWorkers: policy.sharedWorkers,
+      sending: each(r => ctx.lanes[r].sending),
       limits,
       backlog: { ...backlog },
       rates,
@@ -427,13 +450,17 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     state = adapt(policy, stress || health.luna.limit || health.meta.limit ? null : state, { time, limits, completed, backlog: demand, baseline });
     if (prev?.time !== state.time) completed = zero();
     limits = state.limits;
-    const shared = stress ? Math.max(1, Math.floor(policy.sharedWorkers / 2)) : policy.sharedWorkers;
+    // Under memory pressure let existing calls drain. Keep one slot for
+    // progress if the runtime retains its previous resident high-water mark.
+    const shared = wide && stress === 'memory' ? 1 : stress ? Math.max(1, Math.floor(policy.sharedWorkers / 2)) : policy.sharedWorkers;
     while (running() < shared) {
       const r = turn;
       let next,
         blocked = false;
       for (const role of [r, peer(r)]) {
         if (active[role] >= limits[role]) continue;
+        // Bound undispatched work independently of HTTP concurrency.
+        if (wide && active[role] - ctx.lanes[role].sending >= 4) continue;
         next = take(role);
         if (next !== undefined) {
           start(next, role);

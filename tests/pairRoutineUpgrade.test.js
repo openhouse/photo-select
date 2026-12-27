@@ -12,7 +12,7 @@ import { restoreFilename } from '../src/pair/filename.js';
 import { Journal, put, readSafe } from '../src/pair/journal.js';
 import { claimOwner, unresolvedAttempts } from '../src/pair/ownership.js';
 import { buildGroup, loadPlan } from '../src/pair/plan.js';
-import { previousRuntime, recoveryUpgrade, release, workingBinding } from '../src/pair/speakerUpgrade.js';
+import { checkUpgrade, previousRuntime, recoveryUpgrade, release, workingBinding } from '../src/pair/speakerUpgrade.js';
 import { reply } from './helpers/pairReply.js';
 
 let temp;
@@ -23,7 +23,7 @@ afterEach(() => {
   temp = undefined;
 });
 
-const recoveryFlags = ['--routine-recovery', '--throughput-recovery', '--capacity-recovery'];
+const recoveryFlags = ['--routine-recovery', '--throughput-recovery', '--capacity-recovery', '--worker-recovery'];
 it.each(recoveryFlags)('requires %s separately at a stopped tip', async (flag) => {
   const up = [
     'upgrade',
@@ -396,7 +396,7 @@ it('binds throughput to the exact drained routine release and preserves spent re
   expect(() => recoveryUpgrade(doc, opened)).toThrow(/receipt/);
 }, 15000);
 
-it('links capacity recovery to the stopped throughput release without reopening spent retries', async () => {
+async function atThroughput() {
   const { j, root, doc, prior, propose } = await stopped();
   const upgrade = (tip = j.hash, dry = true) => propose(tip, dry, '256', release(), '--capacity-recovery');
   const routine = {
@@ -423,6 +423,11 @@ it('links capacity recovery to the stopped throughput release without reopening 
   j.set('retry-policy', { limit: 1, launch: prior.launch, plan: doc.digest });
   await reserveRetry(doc, j);
   j.set('status', { level: 1, state: 'service' });
+  return { j, root, doc, propose, upgrade, file, throughput };
+}
+
+it('links capacity recovery to the stopped throughput release without reopening spent retries', async () => {
+  const { j, root, doc, upgrade, file, throughput } = await atThroughput();
   j.set('schedule', { level: 1, active: { luna: 0, meta: 1 } });
   await expect(upgrade()).rejects.toThrow(/Pause and drain/);
   const stale = j.hash;
@@ -450,4 +455,54 @@ it('links capacity recovery to the stopped throughput release without reopening 
   await expect(upgrade(tip, false)).rejects.toThrow();
   fs.writeFileSync(receipt, JSON.stringify({ ...revision, predecessor: digest('wrong') }));
   expect(() => recoveryUpgrade(doc, opened)).toThrow(/capacity receipt/);
+}, 20000);
+
+it('binds 2,000 workers to the drained capacity release without changing requests, retries or approvals', async () => {
+  const { j, root, doc, propose, throughput } = await atThroughput();
+  const raise = (tip = j.hash, dry = true, count = '2000', version = release()) =>
+    propose(tip, dry, count, version, '--worker-recovery');
+  await expect(raise()).rejects.toThrow(/capacity/);
+  const capacity = {
+    ...throughput, predecessor: digest(throughput), stoppedTip: j.hash, capacityRecovery: true,
+    release: '7c4155b34b22737f36372038c8ffbef9228258829033e56776d5632e57035a41',
+  };
+  j.set('capacity-upgrade', capacity);
+  await expect(raise()).rejects.toThrow(/capacity receipt/);
+  put(path.join(root, 'capacity-upgrade.json'), capacity);
+  await expect(raise(j.hash, true, '256')).rejects.toThrow(/Pause and drain/);
+  await expect(raise(j.hash, true, '2001')).rejects.toThrow(/positive integer/);
+  await expect(raise(j.hash, true, '2000', capacity.release)).rejects.toThrow();
+  j.set('schedule', { level: 1, active: { luna: 1, meta: 0 } });
+  await expect(raise()).rejects.toThrow(/Pause and drain/);
+  const stale = j.hash;
+  j.set('schedule', { level: 1, active: { luna: 0, meta: 0 } });
+  await expect(raise(stale)).rejects.toThrow(/Pause and drain/);
+  const paid = j.get('1-3'), open = structuredClone(paid);
+  delete open.meta.attempts[0].event;
+  j.set('1-3', open);
+  await expect(raise()).rejects.toThrow(/Drain all requests/);
+  j.set('1-3', paid);
+  const tip = j.hash, receipt = path.join(root, 'worker-upgrade.json');
+  const { state, ...revision } = await raise();
+  expect(state).toBe('upgrade-preview');
+  expect(revision).toEqual({ ...capacity, predecessor: digest(capacity), release: release(),
+    stoppedTip: tip, workers: 2000, workerRecovery: true });
+  expect((await Journal.open(root, doc.digest)).hash).toBe(tip);
+  expect(fs.existsSync(receipt)).toBe(false);
+  j.set('worker-upgrade', revision);
+  expect(() => recoveryUpgrade(doc, j)).toThrow(/worker receipt/);
+  for (let i = 0; i < 2; i++) expect((await raise(tip, false)).state).toBe('upgraded');
+  const after = await Journal.open(root, doc.digest);
+  expect(after.hash).toBe(digest([tip, 'worker-upgrade', revision]));
+  expect(after.used).toEqual(j.used);
+  expect(retryStatus(after)).toEqual({ limit: 1, used: 1 });
+  expect(after.get('acceptance')).toEqual(j.get('acceptance'));
+  expect(readSafe(receipt)).toEqual(revision);
+  const policy = checkUpgrade(doc, after, recoveryUpgrade(doc, after));
+  expect(policy).toEqual({ ...doc.plan.policy, workers: { luna: 2000, meta: 2000 }, sharedWorkers: 2000 });
+  after.set('status', { level: 1, state: 'started' });
+  expect(recoveryUpgrade(doc, after)).toEqual(revision);
+  await expect(raise(tip, false)).rejects.toThrow();
+  fs.writeFileSync(receipt, JSON.stringify({ ...revision, workers: 256 }));
+  expect(() => recoveryUpgrade(doc, after)).toThrow(/worker receipt/);
 }, 20000);

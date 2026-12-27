@@ -3,7 +3,7 @@ import { check, digest } from './anthropic.js';
 import { roles } from './pairedPlan.js';
 import { ALLOCATION_DEFAULTS } from './pairAllocation.js';
 
-export const MAX_PAIR_WORKERS = 256;
+export const MAX_PAIR_WORKERS = 2000;
 
 function fields(row, allowed) {
   check(

@@ -870,3 +870,35 @@ it('leaves a hold on a final capacity rejection with no further work to probe',a
   expect(waits).toEqual([]);
   expect(count('luna')).toBe(1);
 });
+
+it('starts a 2,000-slot run with one real request per reader and reports actual sends',async()=>{
+  const {ctx,run,count,joined}=await fixture({sharedWorkers:2000,per:2000,photos:80,budget:8});
+  recover(ctx);
+  let release;
+  const gate = new Promise(resolve=>{release=resolve;});
+  ctx.intercept=()=>gate;
+  const work=run();
+  try {
+    await vi.waitFor(()=>expect([count('luna'),count('meta')]).toEqual([1,1]),{timeout:3000,interval:10});
+    await new Promise(resolve=>setTimeout(resolve,100));
+    expect([count('luna'),count('meta')]).toEqual([1,1]);
+    expect(ctx.j.get('schedule')).toMatchObject({sharedWorkers:2000,sending:{luna:1,meta:1}});
+  } finally {
+    release();
+    await work;
+  }
+  expect(joined.size).toBe(8);
+  expect(ctx.j.get('schedule')).toMatchObject({advanceLimit:2000,sending:{luna:0,meta:0}});
+});
+
+it('keeps a first 402 from fanning out across a 2,000-slot pool',async()=>{
+  const {ctx,run,count}=await fixture({sharedWorkers:2000,per:2000,photos:80,budget:8});
+  recover(ctx);
+  ctx.intercept=async role=>{
+    await new Promise(resolve=>setTimeout(resolve,50));
+    if(role==='meta')return new Response('',{status:402});
+  };
+  expect(await run()).toBe('service');
+  expect(count('meta')).toBe(1);
+  expect(ctx.j.get('schedule').active).toEqual({luna:0,meta:0});
+});

@@ -19,6 +19,8 @@ Start with [Which photographs did a model bring back?](model-comparison.md) for 
 
 For Luna Max and Meta Xhigh, [check whether an existing level can be reused](multiround.md#can-meta-join-an-existing-luna-run). Read the [v1 contract](../docs/specs/luna-meta.md) or [follow Meta catching up](pair-scheduling.md) under v2. Live paired acceptance and editorial review remain open.
 
+[How many workers are sending photographs?](pair-scheduling.md#how-many-workers-are-sending-photographs) explains the in-flight counts for a shared pool of up to 2,000.
+
 [Which reader should go next?](pair-scheduling.md#which-reader-should-go-next) explains why a funded group can move ahead of a new pair. [RFC 0028](../docs/rfcs/0028-paired-capacity.md) covers a temporary Flex rejection and a reader running far ahead.
 
 [Where does a group wait?](pair-scheduling.md#where-does-a-group-wait) traces a timeout through the provider queue, the shared retry allowance and the Finder move. See [RFC 0027](../docs/rfcs/0027-paired-throughput.md).
