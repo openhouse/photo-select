@@ -97,3 +97,24 @@ original plan for an existing project and explicit pilot and review decisions
 for a new one. Never infer a waiver from a filename or a previous project.
 Run `npm test -- tests/pairShortcut*.test.js tests/pairFreshPeople.test.js tests/pairReadback.test.js tests/openaiLauncher.test.js --maxWorkers=2 --minWorkers=1`
 with synthetic inputs before a handoff.
+
+## Read disagreement offline
+
+Follow [the paired reading spec](../../docs/specs/paired-finder.md#compare-the-three-kinds-of-keep). Start in the checkout with Node 20 and the installed dependencies. Set PAIR to the absolute paired workspace and WORKING to its physical root. Choose a new private directory outside Git. Run these checks with no credentials or new requests.
+
+```sh
+(
+  set -eu
+  umask 077
+  repo="$PWD"
+  npm exec --offline -- vitest run tests/pairReading.test.js
+  out=$(mktemp -d "$HOME/photo-reading-XXXXXXXX")
+  echo "$out"
+  cd "$out"
+  cp "$PAIR/tip.json" checkpoint.json
+  node --max-old-space-size=8192 "$repo/evals/pair-reading.mjs" "$PAIR" checkpoint.json > counts.json
+  node --max-old-space-size=8192 "$repo/evals/pair-sheet.mjs" "$PAIR" "$WORKING/_level-001" checkpoint.json
+)
+```
+
+Open `contact-sheet.html` locally. Record each guess and its visible cue before revealing any votes. Return to all ten to check redundancy, a counterexample and any reason that fits a different frame. Review repeated files separately and verify all copies against the recorded hashes. Preserve the original decisions. Compare the guesses to the balanced baseline separately from the checkpoint counts. Keep the sheet, checkpoint, reasons and any individual records private. Stop on an integrity error and inspect the inputs without restarting the writer.

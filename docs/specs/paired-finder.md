@@ -5,9 +5,9 @@ kind: method
 status: draft
 visibility: public-safe
 sensitivity: low
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-28
 canonical_path: docs/specs/paired-finder.md
-relations: [{type: uses_method, target: photo-select-paired-recovery, href: paired-recovery.md, context: Verify recovered decisions and original files.}, {type: uses_method, target: photo-select-pair-finder, href: ../../wiki/pair-finder.md, context: Browse the paired selection.}]
+relations: [{type: uses_method, target: photo-select-pair-reading, href: ../../wiki/pair-reading.md, context: Predict the votes before the reveal.}, {type: uses_method, target: photo-select-paired-recovery, href: paired-recovery.md, context: Verify recovered decisions and original files.}, {type: uses_method, target: photo-select-pair-finder, href: ../../wiki/pair-finder.md, context: Browse the paired selection.}]
 ---
 
 # Inspect paired photographs on disk
@@ -97,3 +97,18 @@ A private output marker binds the view to one plan and mode. Only one process ca
 ## Verification
 
 Run `npm run evals:paired-folders` for [working files](../../tests/pairWorking.test.js), [upgrade checks](../../tests/pairWorkingUpgrade.test.js), [late additions](../../tests/pairIntake.test.js) and [physical rounds](../../tests/pairPhysicalRun.test.js). Run `npm run evals:finder` for the earlier viewer. Follow the [operating checklist](../../skills/verify-paired-finder/SKILL.md). Keep private receipts outside the repository.
+
+## Compare the three kinds of keep
+
+Use the [blind reading](../../wiki/pair-reading.md) on a v2 Level 1 checkpoint before later intake. The evaluator reads a fixed byte prefix of the private journal, even if the writer appends during the read. Check the plan digest, chain, checkpoint boundary, paired receipts and group membership. Match votes by filename and reproduce the sealed buckets. Reject a mismatch. The current version declines a later level or a changed inventory. It does not independently authenticate the original provider responses.
+
+**Count each completed photograph once.** Both keep means two keeps. Luna only requires a Meta aside. Meta only requires a Luna aside. Neither requires two asides. Exclude pending and held pairs. Use all four counts for the filed denominator and the first three for the retained denominator. A partial final group contributes its actual size. These are votes, independent of how far Finder moves have progressed.
+
+**Keep four comparisons separate.**
+
+1. For every complete group of ten, count joint keeps by input position. Across all filed photos, count joint keeps by presence of a frozen people label. A label may correlate with subject, date or venue. Neither comparison tests causation.
+2. Count each reason at most once per phrase family. The evaluator counts Luna's words about context or connection and Meta's words about visibility, including positive uses. Compare the same reader in different categories. These are word counts by photograph. They cannot certify image content or explain a decision on their own.
+3. Draw at most twelve complete tens containing all three keep categories. Rank group indices by a fixed hash, then independently rank candidates within each category and shuffle the three by separate hashes. Record guesses before opening the answers. Report correct labels per photograph and complete trios per group. Random assignment averages one right label per trio. This balanced exercise excludes both-aside cases from the guessing task and cannot estimate prevalence.
+4. Group the recorded image hashes that recur across different completed groups. Count each such hash once. Report changes of category, changes that include both aside, appearances in all four categories and changes with identical people labels. The optional sheet shows up to three all-four examples. Verify all relevant archive bytes separately before claiming byte identity. Hash counts do not measure repeatability on a fixed prompt. The other photos, tags, filenames or roster may differ.
+
+Check the image digest against the original inventory before showing a thumbnail. Stop on a changed file, including a replacement requiring separate review. The sheet embeds the private thumbnails and generated reasons. Hidden answers are a viewing convenience. Keep the file outside Git. Never change source files, holds, votes, captions or provider settings during an eval.

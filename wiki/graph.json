@@ -3,6 +3,10 @@
   "rootId": "photo-select-wiki",
   "registry": "authored-local-adaptation",
   "nodes": [
+    {"id":"photo-select-pair-reading","kind":"method","status":"maintained","path":"wiki/pair-reading.md","visibility":"public-safe","sensitivity":"low"},
+    {"id":"source.pair-reading","kind":"source","status":"maintained","url":"https://github.com/openhouse/photo-select/blob/feature/open-weights/evals/pair-reading.mjs","title":"Recompute counts from paired decisions.","visibility":"public-safe","sensitivity":"low"},
+    {"id":"source.pair-sheet","kind":"source","status":"maintained","url":"https://github.com/openhouse/photo-select/blob/feature/open-weights/evals/pair-sheet.mjs","title":"Inspect contact sheets offline.","visibility":"public-safe","sensitivity":"low"},
+    {"id":"source.pair-reading-tests","kind":"source","status":"maintained","url":"https://github.com/openhouse/photo-select/blob/feature/open-weights/tests/pairReading.test.js","title":"Test the reading on synthetic groups.","visibility":"public-safe","sensitivity":"low"},
     {"id":"photo-select-rfc-0028","kind":"research-inquiry","status":"draft","path":"docs/rfcs/0028-paired-capacity.md","visibility":"public-safe","sensitivity":"low"},
     {"id":"photo-select-paired-capacity","kind":"method","status":"draft","path":"docs/specs/paired-capacity.md","visibility":"public-safe","sensitivity":"low"},
     {"id":"photo-select-rfc-0027","kind":"research-inquiry","status":"draft","path":"docs/rfcs/0027-paired-throughput.md","visibility":"public-safe","sensitivity":"low"},
@@ -171,6 +175,14 @@
     {"id":"source.apfs-integration-inventory","kind":"source","status":"maintained","url":"https://github.com/openhouse/photo-select/blob/feature/open-weights/tests/integratedSelection.test.js","title":"Integration inventories and preservation of historical access dates","visibility":"public-safe","sensitivity":"low"}
   ],
   "edges": [
+    {"from":"photo-select-wiki","type":"uses_method","to":"photo-select-pair-reading","layer":"semantic","href":"pair-reading.md","context":"Compare three votes from one group."},
+    {"from":"photo-select-paired-finder","type":"uses_method","to":"photo-select-pair-reading","layer":"semantic","href":"../../wiki/pair-reading.md","context":"Predict the votes before the reveal."},
+    {"from":"photo-select-pair-reading","type":"uses_method","to":"photo-select-paired-finder","layer":"semantic","href":"../docs/specs/paired-finder.md","context":"Check the Level 1 reading protocol."},
+    {"from":"photo-select-pair-reading","type":"related_to","to":"photo-select-pair-finder","layer":"semantic","href":"pair-finder.md","context":"See where a split vote goes."},
+    {"from":"photo-select-pair-reading","type":"uses_source","to":"source.pair-reading","layer":"evidence","href":"https://github.com/openhouse/photo-select/blob/feature/open-weights/evals/pair-reading.mjs","context":"Recompute counts from paired decisions."},
+    {"from":"photo-select-pair-reading","type":"uses_source","to":"source.pair-sheet","layer":"evidence","href":"https://github.com/openhouse/photo-select/blob/feature/open-weights/evals/pair-sheet.mjs","context":"Inspect contact sheets offline."},
+    {"from":"photo-select-pair-reading","type":"uses_source","to":"source.pair-reading-tests","layer":"evidence","href":"https://github.com/openhouse/photo-select/blob/feature/open-weights/tests/pairReading.test.js","context":"Test the reading on synthetic groups."},
+    {"from":"photo-select-pair-reading","type":"uses_source","to":"source.luna-meta-skill","layer":"evidence","href":"https://github.com/openhouse/photo-select/blob/feature/open-weights/skills/verify-luna-meta/SKILL.md","context":"Follow the private reading steps."},
     {"from":"photo-select-wiki","type":"related_to","to":"photo-select-rfc-0028","layer":"semantic","href":"../docs/rfcs/0028-paired-capacity.md","context":"Review recovery when Flex has no capacity."},
     {"from":"photo-select-pair-recovery","type":"uses_method","to":"photo-select-paired-capacity","layer":"semantic","href":"../docs/specs/paired-capacity.md","context":"Check the reason for a rejected request."},
     {"from":"photo-select-pair-scheduling","type":"uses_method","to":"photo-select-paired-capacity","layer":"semantic","href":"../docs/specs/paired-capacity.md","context":"Trace a funded group waiting for a second reader."},
