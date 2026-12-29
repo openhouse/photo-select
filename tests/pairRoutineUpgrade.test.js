@@ -506,3 +506,34 @@ it('binds 2,000 workers to the drained capacity release without changing request
   fs.writeFileSync(receipt, JSON.stringify({ ...revision, workers: 256 }));
   expect(() => recoveryUpgrade(doc, after)).toThrow(/worker receipt/);
 }, 20000);
+
+it('previews a drained worker handoff and pins the reviewed recovery policy without refreshing authority', async () => {
+  const { j, root, doc, throughput } = await atThroughput();
+  const capacity = { ...throughput, predecessor: digest(throughput), stoppedTip: j.hash, capacityRecovery: true,
+    release: '7c4155b34b22737f36372038c8ffbef9228258829033e56776d5632e57035a41' };
+  j.set('capacity-upgrade', capacity);
+  put(path.join(root, 'capacity-upgrade.json'), capacity);
+  const worker = { ...capacity, predecessor:digest(capacity), stoppedTip:j.hash, workers:2000,
+    workerRecovery:true, release:'933ed46a7215988695ebb7f5c9da3152e304cea3b8e284891685a91a29df6af3' };
+  j.set('worker-upgrade',worker);
+  put(path.join(root,'worker-upgrade.json'),worker);
+  const migrate = (...more) => main(['upgrade','--workspace',root,'--approve',doc.digest,'--workers','2000',
+    '--release',release(),'--level-recovery','auto','--stopped-tip',j.hash,...more]);
+  j.set('status',{level:1,state:'held'});
+  j.set('schedule',{level:1,active:{luna:0,meta:0},sending:{luna:1,meta:0}});
+  await expect(migrate('--dry-run')).rejects.toThrow(/drain/i);
+  j.set('schedule',{level:1,active:{luna:0,meta:0},sending:{luna:0,meta:0}});
+  const preview = await migrate('--dry-run');
+  expect(preview.state).toBe('upgrade-preview');
+  expect(preview.levelRecovery).toBe(true);
+  expect((await Journal.open(root,doc.digest)).hash).toBe(j.hash);
+  await expect(migrate()).rejects.toThrow(/preview/i);
+  const saved = ['--accept-preview',preview.previewDigest];
+  expect((await migrate(...saved)).state).toBe('upgraded');
+  const open = await Journal.open(root,doc.digest);
+  expect(recoveryUpgrade(doc,open).levelRecovery).toBe(true);
+  expect(open.used).toEqual(j.used);
+  expect(retryStatus(open)).toEqual(retryStatus(j));
+  expect(open.get('launch')).toEqual(j.get('launch'));
+  expect(readSafe(path.join(root,'worker-upgrade.json'))).toEqual(worker);
+},20000);

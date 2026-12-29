@@ -5,9 +5,9 @@ kind: method
 status: draft
 visibility: public-safe
 sensitivity: low
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-29
 canonical_path: docs/specs/paired-command.md
-relations: [{type: uses_method, target: photo-select-paired-recovery, href: paired-recovery.md, context: Check the run-wide retry allowance.}, {type: uses_method, target: photo-select-paired-finder, href: paired-finder.md, context: Check the two physical stopping conditions.}, {type: related_to, target: photo-select-rfc-0025, href: ../rfcs/0025-one-command-selection.md, context: Check the CLI contract.}, {type: uses_method, target: photo-select-pair-scheduling, href: ../../wiki/pair-scheduling.md, context: Follow the two queues.}]
+relations: [{type: uses_method, target: photo-select-paired-level-recovery, href: paired-level-recovery.md, context: Check automatic recovery before a fresh Finder plan.}, {type: uses_method, target: photo-select-paired-recovery, href: paired-recovery.md, context: Check the run-wide retry allowance.}, {type: uses_method, target: photo-select-paired-finder, href: paired-finder.md, context: Check the two physical stopping conditions.}, {type: related_to, target: photo-select-rfc-0025, href: ../rfcs/0025-one-command-selection.md, context: Check the CLI contract.}, {type: uses_method, target: photo-select-pair-scheduling, href: ../../wiki/pair-scheduling.md, context: Follow the two queues.}]
 ---
 
 # Start or resume two readers
@@ -33,6 +33,19 @@ doesn't inventory a fresh collection, create a plan, query Photo Filter,
 test credentials, or send model requests. Remove `--preflight` to act.
 The shell uses the caller's directory if you omit `--dir`. Paths with spaces
 should stay quoted. Reuse the original source directory at every level.
+
+## Optional automatic recovery
+
+For a fresh paired Finder run, add `--level-recovery auto` to the command
+above, including the preflight. Check `workingRoot` before starting. It
+defaults to a new sibling directory named after the source with
+` — Photo Select` appended. The original directory remains intact.
+The shortcut repeats mixed cuts for up to 30 levels under the same caps.
+
+A saved project retains its recovery policy. Adding the option to an
+older command cannot upgrade the project. See the [stopped upgrade
+procedure](../../skills/verify-luna-meta/SKILL.md#existing-job) for the
+supported worker generation. The option itself grants no extra readings.
 
 ## What happens on the next invocation
 
@@ -87,7 +100,11 @@ The allowance starts at zero. Use `--preflight` to compare
 the allowance at full launch or on the first resume that requests one.
 A recorded limit survives restart even if you omit the option.
 Both attempts can incur charges. A valid vote with a
-dialogue warning can advance. An unresolved vote or charge blocks closure.
+dialogue warning can advance. An unresolved vote always blocks closure.
+An unpriced attempt also blocks ordinary closure. With [automatic level
+recovery](paired-level-recovery.md), a verified replacement can complete
+the vote with the entire prior charge still reserved. Compare the pending
+count with the provider statement before closing the account.
 
 For [physical cuts in Finder](paired-finder.md), use the working directory
 procedure. Its end condition is a complete level with all keeps or all

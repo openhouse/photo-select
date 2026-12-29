@@ -33,23 +33,29 @@ Imagine Luna returns HTTP 429 with an explicit `flex_unavailable` code while Met
 
 ## Why can a filed group still block the next cut?
 
-Suppose the connection failed and the provider may have billed the first request. A verified retry can finish the vote while the first charge remains unresolved. Keep both attempt records. Check `unsettled` in `pair status` and use [provider evidence to settle the charge](../docs/specs/luna-meta-v2.md#5-follow-and-recover) before the level can close. An empty active folder alone cannot prove completion.
+Suppose the connection failed and the provider may have billed the first request. A verified retry can finish the vote while the first charge remains unresolved. Keep both attempt records. Check `unsettled` in `pair status` and use [provider evidence to settle the charge](../docs/specs/luna-meta-v2.md#5-follow-and-recover). Ordinary runs wait for settlement. Automatic recovery can carry the original bound if the replacement and the entire cut verify. An empty active folder alone cannot prove completion.
 
 [Recovery procedure and offline checks](../docs/specs/paired-recovery.md) · [Operator checklist](../skills/verify-luna-meta/SKILL.md) · [Synthetic restart cases](../tests/pairQueues.test.js)
 
-## What should happen to the last five groups?
+## What happens to the last five groups?
 
-[Proposed automatic recovery](../docs/specs/paired-level-recovery.md) asks which evidence is missing. Imagine both readers kept a photograph and an earlier attempt still has no price. A second look at the photograph cannot establish what that first attempt cost. Keep the money reserved and look for billing evidence. If a vote itself is missing, leave the photograph in place.
+[Automatic level recovery](../docs/specs/paired-level-recovery.md) asks which evidence is missing. Imagine both readers kept a photograph and an earlier attempt still has no price. A second look at the photograph cannot establish what that first attempt cost. Keep the money reserved and look for billing evidence. If a vote itself is missing, leave the photograph in place.
 
 ```mermaid
 flowchart TD
   A[Queue drains] --> B{Two verified votes per photo?}
   B -->|No| C[Replay saved replies]
-  C --> D{Resolved or retry due later?}
+  C --> L{Same damaged label and vote twice?}
+  L -->|Yes| M[Check whole archive and replacement]
+  M -->|Verified| B
+  M -->|Ambiguous| F[Report the specific hold]
+  L -->|No| D{Resolved or retry due later?}
   D -->|Resolved| B
   D -->|Authorized retry| E[Wake and recheck before sending]
-  E --> B
-  D -->|Neither| F[Report the specific hold]
+  E -->|Intact late reply| B
+  E -->|Still missing and funded| N[Retry that reader once]
+  N --> B
+  D -->|Neither| F
   B -->|Yes| G{Folder proven and every charge bounded?}
   G -->|No| F
   G -->|Yes| H[Seal once and carry open reserves]

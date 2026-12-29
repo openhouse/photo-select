@@ -6,10 +6,12 @@ import { classify429, transientFailure } from '../core/pairRecovery.js';
 import { recoveredReply, readReceipt } from '../core/pairReceipt.js';
 import { checkDispatch } from '../core/pairWire.js';
 import { consistentCompletion, unambiguousPanel } from '../core/pairSalvage.js';
-import { checkPredecessor } from './routine.js';
+import { labelMap } from '../core/pairLabels.js';
+import { verifyCorrection } from './levelRecovery.js';
+import { checkPredecessor, missingAttempt } from './routine.js';
 import { localBallot } from './localBallot.js';
 import { put, readSafe } from './journal.js';
-import { readWire, sendWire, PAIR_PROFILE } from './wire.js';
+import { sendWire, PAIR_PROFILE } from './wire.js';
 import { verifyEdition } from './inputs.js';
 import { verifyText, verifyLuna } from './plan.js';
 
@@ -104,12 +106,12 @@ export function claim(ctx, key, group) {
   return true;
 }
 
-function record(ctx, key, r, raw) {
+function record(ctx, key, r, raw, late = false) {
   const s = ctx.j.get(key)[r];
   const attempt = last(s);
   let answer, problem, meter;
   try {
-    answer = readWire(s.wire, raw);
+    answer = readReceipt(s.wire, raw, {});
     meter = answer;
   } catch (e) {
     problem = e.code === 'PARSE' ? 'parse' : 'invalid';
@@ -157,6 +159,10 @@ function record(ctx, key, r, raw) {
     a.event = success ? (a.repair ? 'retry_recovered' : 'verified') : problem;
     if (!retry) x.left = 0;
     if (success) {
+      if (late) {
+        x.lateRecovered = attempt.event;
+        delete x.held;
+      }
       x.decisions = answer.decisions;
       x.receipt = { hash: a.hash, rawHash: a.rawHash, requestHash: x.wire.requestHash };
       if (answer.warning) x.receipt.recovery = answer.warning;
@@ -203,6 +209,23 @@ function fail(ctx, key, r, why, transport, disposition, reason) {
   });
 }
 
+// Only accept an intact saved reply before the successor has a send intent.
+// Keep the consumed grant and the old failure event for audit and restart.
+function lateReply(ctx, key, role, s) {
+  const a = last(s);
+  if (!ctx.autoLevel || s.adopted || s.attempts.length !== 1 || !missingAttempt(a)) return;
+  const file = fileFor(ctx, a.hash);
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })) return;
+  const raw = readSafe(file), wire = s.wire;
+  check(!s.receipt && !s.decisions && !a.repair && wire.role === role &&
+    (s.held === a.event || (s.replacementFor === a.hash && s.left === 1)) &&
+    a.hash === digest([ctx.id, key, role, wire.requestHash, 0]) &&
+    raw?.id && !ctx.responseIds.has(digest([role, raw.id])) &&
+    unambiguousPanel(wire, raw) && readReceipt(wire, raw, {}).costMicros <= s.reserve,
+    'Unverified late response. Review the saved reply.');
+  return record(ctx, key, role, raw, true);
+}
+
 // Verify all old raw responses before sending anything. The only unacknowledged
 // request safe to finish automatically is one with an intact local response.
 export function reconcile(ctx, key) {
@@ -210,6 +233,11 @@ export function reconcile(ctx, key) {
   if (!row) return;
   for (const r of roles) {
     const s = row[r];
+    if (s.wire?.labels) {
+      check(ctx.autoLevel && digest(s.wire.labels) === digest(labelMap(ctx.level,
+        s.wire.filenameHashes.map(id => ctx.map.get(id)))), 'Changed image in short label map.');
+    }
+    verifyCorrection(ctx,key,r,s);
     for (const a of s.attempts) {
       const file = fileFor(ctx, a.hash);
       if (a.rawHash) {
@@ -226,8 +254,8 @@ export function reconcile(ctx, key) {
             'Saved votes changed.'
           );
         }
-      } else if (ctx.pauses && a.event && fs.existsSync(file)) {
-        check(false, 'Late response for an earlier attempt. Reconcile before sending again.');
+      } else if (ctx.pauses && a.event && fs.lstatSync(file, { throwIfNoEntry: false })) {
+        check(lateReply(ctx, key, r, s), 'Late response for an earlier attempt. Reconcile before sending again.');
       } else if (!a.event) {
         if (fs.existsSync(file)) record(ctx, key, r, readSafe(file));
         else if (!s.adopted) fail(ctx, key, r, 'uncertain', null,
@@ -340,6 +368,11 @@ export async function dispatch(ctx, key, r, wire) {
       verifyText(ctx.plan);
       if (ctx.stop || ctx.signal?.aborted || ctx.pauses?.[r]) return;
       checkDispatch(wire, Date.now());
+      result = lateReply(ctx, key, r, s);
+      if (result) {
+        interrupted = false;
+        return;
+      }
       checkPredecessor(ctx, s);
       const hash = digest([ctx.id, key, r, wire.requestHash, s.attempts.length]);
       const file = fileFor(ctx, hash);

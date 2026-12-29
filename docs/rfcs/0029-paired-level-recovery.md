@@ -3,18 +3,18 @@ id: photo-select-rfc-0029
 title: Automatic recovery for paired photo selection
 kind: research-inquiry
 status: draft
-stage: proposed
+stage: implemented
 rfc: "0029"
 visibility: public-safe
 sensitivity: low
 last_reviewed: 2026-12-29
 canonical_path: docs/rfcs/0029-paired-level-recovery.md
-relations: [{type: uses_method, target: photo-select-paired-level-recovery, href: ../specs/paired-level-recovery.md, context: Check the proposed recovery contract.}]
+relations: [{type: uses_method, target: photo-select-paired-level-recovery, href: ../specs/paired-level-recovery.md, context: Check the opt-in recovery contract.}]
 ---
 
 # RFC 0029 · Automatic recovery for paired photo selection
 
-**Proposed for paired Finder runs.** A photographer should be able to leave a level running overnight. When the ordinary queue empties, Photo Select should recover saved decisions, wake up when a retry is due and explain any issue that still needs a person.
+**Implemented as an opt-in for paired Finder runs.** Photo Select can finish a level overnight when it can verify the missing decisions. It checks the saved replies, wakes for authorized retries and explains what still needs a person. A finished edit and a settled bill are separate outcomes.
 
 ## What happened
 
@@ -22,7 +22,7 @@ A second reading cleared 118 of 123 held groups. In each of the other five, the 
 
 ## Start once
 
-Add `--level-recovery auto` to the usual command. Keep `--retry-limit N` as the cumulative allowance for extra readings. Without a grant, use local recovery only. Record the rules, accounts and spending authority in the plan. Apply them across restarts and levels. Existing jobs keep their rules until a drained, single-writer upgrade previews the changes and records approval. Never expand a limit during recovery.
+Add `--level-recovery auto` to the usual paired command when creating a project. The shortcut preserves the source and creates a sibling named after it with ` — Photo Select` appended. A direct `pair run` requires a separate `--working-root`. Keep `--retry-limit N` as the cumulative allowance for extra readings. Without a grant, use local recovery only. The existing separately authorized parse repair keeps its own limit. Record the rules, accounts and spending authority in the plan. Apply them across restarts and levels. Existing jobs keep their rules until a drained, single-writer upgrade previews the changes and records approval. Never expand a limit during recovery.
 
 ## Give each photograph a short label
 
@@ -43,10 +43,12 @@ The level receipt lists open charges separately. Append later billing evidence a
 
 ## Close the folder
 
-Under the writer lock, rescan for additions. Back them up before review and include them in the level. Verify the level archive, an empty source and one correct destination per admitted photograph. Require complete paired decisions and no pending writes. Seal once. After a mixed cut, continue from `_keep` with the next numbered backup and the same settings, subject to existing stop rules. By default an all-keep or all-aside cut ends selection.
+Under the writer lock, rescan for additions. Back them up before review and include admitted additions in the level. An existing intake hold still blocks the seal. Verify the level archive, an empty source and one correct destination per admitted photograph. Require complete paired decisions and no pending writes. Seal once. After a mixed cut, continue from `_keep` with the next numbered backup and the same settings, subject to existing stop rules. By default an all-keep or all-aside cut ends selection.
 
 Report “selection complete, billing pending” when only charges remain. Show filed percentage, ETA, groups waiting by reason, next wake time, known cost, outstanding reserves and forecast. When intervention is necessary, name the smallest action that can unblock the job. Never report a held level as complete.
 
 ## Release
 
-Run the offline examples, then prove crash recovery, late replies, billing reconciliation and folder rollover in a disposable project with simulated providers. Compare a read-only preview with reviewed outcomes before enabling paid recovery. Roll back by draining and disabling new recovery work while preserving every receipt and reservation.
+The [verification guide](../../skills/verify-luna-meta/SKILL.md) covers the offline suite and stopped upgrade. Migration supports the reviewed Level 1 worker receipt chain. A preview binds the stopped journal tip, predecessor, plan, launch and release. It cannot enable a reader or refresh a spent grant.
+
+Preserve both replies if a late file appears after a replacement was sent. Require review before sealing. To stop recovery, drain the writer and keep the journal, working tree and receipts together. A version 3 receipt records known costs and outstanding bounds. Earlier readers must refuse it. Use the matching release for a restart.

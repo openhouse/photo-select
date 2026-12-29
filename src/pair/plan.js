@@ -169,6 +169,8 @@ export function runtimeDigest() {
       './imageHolds.js',
       './dispatch.js',
       './routine.js',
+      './levelRecovery.js',
+      '../core/pairLabels.js',
       './localBallot.js',
       './filename.js',
       './speakerUpgrade.js',
@@ -239,6 +241,8 @@ export async function verifyLuna(group, wire) {
 
 export async function planPair(o, env) {
   const v2 = !!o.policy;
+  if (o['level-recovery']) check(v2 && o['level-recovery'] === 'auto' && o.basis === 'fresh',
+    'Automatic level recovery requires a fresh v2 plan. Use a reviewed upgrade for existing work.');
   check(
     (v2 ? ['fresh', 'catch-up'] : ['fresh', 'adopt-luna']).includes(o.basis) && o.dir,
     'Choose an available basis. Catch-up requires --policy.'
@@ -262,6 +266,7 @@ export async function planPair(o, env) {
           'people-policy',
           'no-people',
           'schedule',
+          'level-recovery',
         ].includes(k)
       ),
       'Set all caps and stop conditions inside the v2 policy.'
@@ -270,6 +275,10 @@ export async function planPair(o, env) {
     check(fs.realpathSync(policyPath) === policyPath, 'Use the original private policy file.');
     policyHash = fileHash(policyPath);
     Object.assign(policy, readTerms(readSafe(policyPath), o.schedule ?? 'auto'));
+    if (o['level-recovery']) {
+      check(policy.recurse, 'Use automatic recovery on a recursive Finder project.');
+      policy.levelRecovery = 'auto';
+    }
     check(!policy.recovery || o.basis === 'catch-up', 'Historical recovery requires a catch-up plan.');
     check(fileHash(policyPath) === policyHash, 'Policy changed while reading.');
     check(Number(o.level ?? 1) === 1, 'Version 2 requires a full Level 1 inventory.');
@@ -308,6 +317,7 @@ export async function planPair(o, env) {
           next: 'Reconcile the held groups before takeover. The source is unchanged.',
         };
     } else groups = makeGroups(inv.items, policy, inv.level, proofs);
+    if (policy.levelRecovery) for (const g of groups) g.shortLabels = inv.level;
     if (v2) partition(inv, groups);
     const map = new Map(inv.items.map((x) => [x.id, x]));
     let sunk = 0,
@@ -454,11 +464,13 @@ export function preview(plan, id) {
     firstLevel: estimates,
     firstLevelMaxRequests: 2 * (estimates.luna.requests + estimates.meta.requests),
     firstLevelMaxUsd: Number((estimates.luna.withRepairUsd + estimates.meta.withRepairUsd).toFixed(6)),
+    ...(p.levelRecovery && {levelRecovery:p.levelRecovery}),
     ceilings: p.caps,
     rounds: p.rounds,
     recurse: p.recurse,
     target: p.target,
-    terms:
+    terms: p.levelRecovery ?
+      'Short labels and local recovery. Extra readings require a cumulative retry grant and fit within all ceilings. Both providers receive photos, names and context.' :
       'Worst case at pinned base rates, cold plus one parse repair per new reader. Ceilings in micro-USD span all levels. Both providers receive photos, names and context. No automatic transport retries.',
   };
 }

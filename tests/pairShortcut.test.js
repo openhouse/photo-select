@@ -276,3 +276,61 @@ it('allows corrected limits after an unsuccessful local plan without creating a 
   expect((await run('--preflight')).state).toBe('planned');
   expect(sent).toEqual([]);
 });
+
+it('pins automatic label mapping, restores filenames and rolls into a backed-up Finder child', async () => {
+  args.push('--level-recovery','auto');
+  expect(await run('--preflight')).toMatchObject({
+    state:'fresh',levelRecovery:'auto',workingRoot:dir+' — Photo Select',
+  });
+  expect(sent).toEqual([]);
+  expect(fs.existsSync(dir+' — Photo Select')).toBe(false);
+  env.ask = async action => action === 'review' ? '' : 'yes';
+  const hold = await run();
+  expect(hold.reviewDigest).toBeTruthy();
+  const review = path.join(root, 'review.json');
+  fs.writeFileSync(review, JSON.stringify({reviewDigest:hold.reviewDigest, blind:true, untouched:true,
+    independent:true,evidenceSha256:'c'.repeat(64),reviewed:10,extraUsd:1,baseline:5,random:5,paired:6}),{mode:0o600});
+  const end = await run('--review',review);
+  expect(end.state).toBe('complete');
+  expect(sent.every(x => x.files[0] === 'P01.jpg')).toBe(true);
+  expect(end.level).toBeGreaterThan(1);
+  expect(fs.readdirSync(end.workingRoot+'/_level-001')).toHaveLength(37);
+  expect(fs.readdirSync(end.workingRoot+'/_keep/_level-002').every(x=>/^\d+\.jpg$/.test(x))).toBe(true);
+  const count=sent.length;
+  expect((await run()).state).toBe('complete');
+  expect(sent.length).toBe(count);
+});
+
+it('resumes a saved late ballot with no replacement grant after a service stop', async () => {
+  args.push('--level-recovery','auto');
+  env.ask = async action => action === 'review' ? '' : 'yes';
+  const hold = await run();
+  const review = path.join(root,'review.json');
+  fs.writeFileSync(review,JSON.stringify({reviewDigest:hold.reviewDigest,blind:true,untouched:true,
+    independent:true,evidenceSha256:'c'.repeat(64),reviewed:10,extraUsd:1,baseline:5,random:5,paired:6}),{mode:0o600});
+  const send = env.fetcher;
+  let lost = false;
+  env.fetcher = async (url,init) => {
+    if (!lost && !url.includes('api.openai.com')) {
+      lost=true;
+      return new Response('',{status:504});
+    }
+    return send(url,init);
+  };
+  const stopped = await run('--review',review);
+  expect(stopped.state).toBe('service');
+  expect(stopped.retries).toEqual({limit:0,used:0});
+  const { Journal, put } = await import('../src/pair/journal.js');
+  const j = await Journal.open(hold.workspace,stopped.digest);
+  const row=[...j.rows.values()].find(row=>row.meta?.held==='HTTP_504');
+  const {attempts,wire}=row.meta;
+  const files=wire.labels.entries.map(([alias])=>alias);
+  put(path.join(hold.workspace,'level-001','replies',attempts[0].hash+'.json'),await reply(false,files).json());
+  const atStop=sent.length;
+  expect(await run('--preflight')).toMatchObject({state:'resume'});
+  const result=await run();
+  expect(result.state).toBe('complete');
+  expect(result.retries).toEqual({limit:0,used:0});
+  expect(result.billing.pending).toBe(0);
+  expect(sent.slice(atStop)).toHaveLength(4);
+}, 45000);

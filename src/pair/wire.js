@@ -1,3 +1,4 @@
+import { labelMap, labelBinding, labelFor } from '../core/pairLabels.js';
 import { buildPrompt, DEFAULT_PROMPT_PATH } from '../templates.js';
 import { check, digest, instructions } from '../core/anthropic.js';
 import { countGithubTextTokens } from '../core/githubBrief.js';
@@ -18,13 +19,21 @@ function count(prefix) {
 
 // Repair uses the identical bytes. Its ordinal belongs to the journal only.
 export async function createWire({ role, group, context = '', promptPath = DEFAULT_PROMPT_PATH }) {
-  const images = group.items.map((i) => i.filename);
-  const { prompt, promptCachePrefix } = await buildPrompt(promptPath, {
+  const files = group.items.map(i => i.filename);
+  const labels = group.shortLabels && labelMap(group.shortLabels, group.items);
+  const images = labels ? files.map((_,i) => labelFor(i)) : files;
+  let { prompt, promptCachePrefix } = await buildPrompt(promptPath, {
     images,
     curators: group.roster,
     contextText: context,
   });
   check(!context || promptCachePrefix?.endsWith(context), 'Missing or changed source context.');
+  if (labels) {
+    const dates = files.map((f,i) => [images[i], /^\d{8}T\d{6,12}Z/.exec(f)?.[0] ?? null]);
+    prompt += '\nUse the short filenames exactly once each. Capture dates (where available): ' +
+      JSON.stringify(dates) + '\nGroup reference: ' + digest(labels);
+    group = { ...group, items: group.items.map((x,i) => ({...x, filename:images[i]})) };
+  }
   const p = packet(group, prompt, promptCachePrefix);
   const prefixTokens = count(p.prefix);
   const request = pairRequest(role, p, prefixTokens);
@@ -50,19 +59,24 @@ export async function createWire({ role, group, context = '', promptPath = DEFAU
       'Uncertain Flex input fit.'
     );
   }
-  return {
+  const wire = {
     role,
     request,
     requestHash: digest(request),
     promptHash: digest(prompt + '\n' + instructions(p)),
-    filenameHashes: p.files.map(digest),
+    filenameHashes: files.map(digest),
     model_sha256: digest(s.model),
-    files: p.files,
+    files,
     roster: p.curators,
     reserveMicros: s.reserveMicros,
     prefixTokens,
     cacheKey: prefixTokens < 1024 ? null : (request.prompt_cache_key ?? digest([s, p.prefix])),
   };
+  if (labels) {
+    wire.labels = labels;
+    wire.labelBinding = labelBinding(wire);
+  }
+  return wire;
 }
 
 // Long Flex answers may take more than Node fetch's default five minutes

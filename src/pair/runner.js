@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { check, digest } from '../core/anthropic.js';
+import { levelBilling } from './levelRecovery.js';
 import { bindRetries, retryStatus } from './routine.js';
 import { restoreFilename } from './filename.js';
 import { unresolvedAttempts } from './ownership.js';
@@ -124,11 +125,31 @@ export async function status(doc, j) {
         remainingRequests: ceiling.requests - j.used[r].requests,
       };
     }
+  const automatic = plan.policy.levelRecovery || j.get('level-upgrade')?.levelRecovery;
+  const unsettled = detail ? unresolvedAttempts(j) : [];
+  const pending = unsettled.filter(x => x.issue !== 'in-flight-or-uncertain');
+  const byReason = {};
+  if (automatic) for (const hold of holds) {
+    const key = hold.reason ?? hold.issue;
+    byReason[key] = (byReason[key] ?? 0) + 1;
+  }
+  const settled = j.get('settlements')?.records ?? [];
+  const billing = automatic && {
+    pending: pending.length,
+    reservedMicros: pending.reduce((n,a) => n + j.get(a.key)[a.role].reserve, 0),
+    settledMicros: settled.reduce((n,x) => n+x.entry.micros, 0),
+    status: pending.length ? (marker.state === 'complete' ? 'selection complete, billing pending' : 'billing pending') :
+      unsettled.length ? 'in-flight or uncertain' : 'accounted',
+  };
   return {
+    ...(automatic && {levelRecovery:'auto', billing, heldReaders:byReason,
+      ...(holds.length && {next:'Inspect the named attempts and their saved replies before requesting another reading.'}),
+      workingRoot:j.get('launch')?.working?.path ??
+      j.get('level-upgrade')?.working?.path}),
     ...(detail && {
       filedPhotos,
       retries: retryStatus(j),
-      unsettled: unresolvedAttempts(j),
+      unsettled,
       ...scan,
       backlogPhotos: eligible - filedPhotos,
       schedule: j.get('schedule') ?? null,
@@ -176,8 +197,8 @@ function join(ctx, key, group, index) {
   return true;
 }
 
-function finish(ctx, groups, items, previous) {
-  const settlements = new Map((ctx.j.get('settlements')?.records ?? [])
+function finish(ctx, groups, items, previous, billing) {
+  const settlements = new Map(billing?.settled ?? (ctx.j.get('settlements')?.records ?? [])
     .map(({ entry }) => [entry.attempt, entry.micros]));
   const keep = [],
     aside = [],
@@ -197,12 +218,14 @@ function finish(ctx, groups, items, previous) {
       requestHash: s.receipt.requestHash,
       rawPath: 'replies/' + last.hash + '.json',
       rawHash: last.rawHash,
-      repair: last.repair || !!s.routineFor,
+      repair: last.repair || (!!s.routineFor && !s.lateRecovered),
       // Preserve existing sealed proofs. A new routine successor carries its
       // original debit too, including any independently confirmed charge.
-      spentMicros: g.proof?.spentMicros ?? (s.routineFor
+      ...(billing ? { knownMicros: g.proof?.spentMicros ??
+        s.attempts.reduce((n,a) => n + (a.micros ?? settlements.get(a.hash) ?? 0),0) } :
+        { spentMicros: g.proof?.spentMicros ?? (s.routineFor
         ? s.attempts.reduce((cost, a) => cost + (a.micros ?? settlements.get(a.hash)), 0)
-        : last.micros + (last.repair ? s.attempts.at(-2).micros : 0)),
+        : last.micros + (last.repair ? s.attempts.at(-2).micros : 0)) }),
     });
   }
   const all = new Set([...keep, ...aside]);
@@ -214,12 +237,13 @@ function finish(ctx, groups, items, previous) {
   );
   const luna = sealLuna({
     version: ctx.plan.version,
+    billing,
     level: ctx.level,
     peopleEdition: ctx.plan.inv.peopleEdition,
     items,
     groups: proofs,
   });
-  const seal = { plan: ctx.id, previous, level: ctx.level, keep, aside, votes, luna: luna.digest };
+  const seal = { ...(billing && { version:3, billing }), plan: ctx.id, previous, level: ctx.level, keep, aside, votes, luna: luna.digest };
   const hash = digest(seal);
   put(path.join(ctx.dir, 'luna.json'), luna);
   put(path.join(ctx.dir, 'seal.json'), { ...seal, digest: hash });
@@ -336,6 +360,7 @@ export async function execute(doc, cmd, o, env, journal) {
     replace: o.replace,
     recoveryAttempts: new Set(env.workingRoot && !pilot && !o.replace
       ? j.get('recovery-upgrade')?.attempts : []),
+    autoLevel: modern && !!(plan.policy.levelRecovery || j.get('level-upgrade')?.levelRecovery),
     recoverService: modern && !pilot && !o.replace,
     lanes: {},
     responseIds: new Set(),
@@ -444,6 +469,7 @@ async function physicalRounds(ctx, doc, o, perGroup) {
     const first = level === inv.level;
     ctx.perGroup = perGroup && first;
     const original = first ? plan.groups : makeGroups(base, policy, level);
+    if (ctx.autoLevel && !first) for (const g of original) g.shortLabels = level;
     put(path.join(ctx.dir, 'order.json'), {
       id,
       level,
@@ -474,6 +500,7 @@ async function physicalRounds(ctx, doc, o, perGroup) {
         state,
         photos: items.length,
         groups: groups.length,
+        ...(ctx.autoLevel && {levelRecovery:'auto'}),
         intake: {
           sizes,
           pending: extra.pending.length,
@@ -512,7 +539,7 @@ async function physicalRounds(ctx, doc, o, perGroup) {
         mark('intake-review-required');
         break;
       }
-      if (unresolvedAttempts(j).length) {
+      if (!ctx.autoLevel && unresolvedAttempts(j).length) {
         mark('settlement-required');
         break;
       }
@@ -523,11 +550,23 @@ async function physicalRounds(ctx, doc, o, perGroup) {
       await checkInventory(inv);
       await ctx.validateOwnership();
     }
+    const billing = ctx.autoLevel && levelBilling(ctx, groups, closed);
+    if (closed && ctx.autoLevel && !billing)
+      check(!readSafe(path.join(ctx.dir, 'seal.json')).billing, 'Unverified sealed level billing.');
+    if (ctx.autoLevel && !billing && !closed) {
+      mark('settlement-required');
+      break;
+    }
     previousKeeps = ctx.physical.finish(extra.pending);
-    const { hash, keep } = finish(ctx, groups, items, previous);
+    const { hash, keep } = finish(ctx, groups, items, previous, billing);
     check(keep.length === previousKeeps.size, 'Incomplete physical keep set.');
-    if (!keep.length || keep.length === items.length) {
-      mark('complete');
+    // Physical migrations retain their existing stop rule. Fresh plans also
+    // honor explicit v2 targets and the approved maximum number of rounds.
+    const outcome = policy.levelRecovery
+      ? nextLevel(policy, level - inv.level + 1, items.length, keep.length)
+      : (!keep.length || keep.length === items.length) ? 'complete' : 'next';
+    if (outcome !== 'next') {
+      mark(outcome);
       break;
     }
     previous = hash;

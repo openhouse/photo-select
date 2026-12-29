@@ -18,7 +18,7 @@ import {
   checkUpgrade, previousRuntime, speakerRepairs, serviceUpgrade, installServiceUpgrade,
   workingBinding, workingUpgrade, installWorkingUpgrade, recoveryUpgrade, installRecoveryUpgrade,
 } from './speakerUpgrade.js';
-import { readWire } from './wire.js';
+import { readReceipt } from '../core/pairReceipt.js';
 
 const terms = ['accept-private-inputs', 'accept-retention', 'allow-cold', 'allow-repair'];
 const hold = (next, extra = {}) => ({ ...extra, state: 'HOLD', next });
@@ -100,7 +100,7 @@ function readPilot(doc, j, bind) {
           if (t === a) {
             check(!seen.has(t.responseId) && digest([r, raw.id]) === t.responseId, 'Pilot identity conflict.');
             seen.add(t.responseId);
-            const observed = readWire(s.wire, raw);
+            const observed = readReceipt(s.wire, raw, s.receipt);
             check(
               digest(observed.decisions) === digest(s.decisions) && observed.costMicros === t.micros,
               'Pilot votes or cost changed.'
@@ -334,10 +334,10 @@ async function operate(doc, j, cmd, o, env) {
     workers:positive(o.workers, MAX_PAIR_WORKERS), release:o.release };
   const recovery = o['service-recovery'] || o['transport-recovery'];
   const recover = o['recover-held'] || o['recover-filename'] || o['routine-recovery'] ||
-    o['throughput-recovery'] || o['capacity-recovery'] || o['worker-recovery'];
+    o['throughput-recovery'] || o['capacity-recovery'] || o['worker-recovery'] || o['level-recovery'];
   const heldPass = recoveryUpgrade(doc, j, recover && proposed,
     o['stopped-tip'], o['review-copy'], o['recover-filename'], o['routine-recovery'],
-    o['throughput-recovery'], o['capacity-recovery'], o['worker-recovery']);
+    o['throughput-recovery'], o['capacity-recovery'], o['worker-recovery'], o['level-recovery']);
   const physical = heldPass || workingUpgrade(doc, j, o['working-root'] && proposed, o['stopped-tip'], o['working-root']);
   const service = !physical && serviceUpgrade(p.root, j, recovery && proposed, o['stopped-tip']);
   if (service && proposed) check(recovery, 'Recovery already installed.');
@@ -394,6 +394,15 @@ async function operate(doc, j, cmd, o, env) {
         accepted.owner,accepted.owner.reviewDigest,revision), 'Pause the approved live owner run first.');
     if (revision.filenameAttempt) restoreFilename(doc, j, revision, false);
     if (physical || service) {
+      const previewDigest = revision.levelRecovery && digest(['level-recovery-v1',revision]);
+      if (previewDigest) {
+        if (o['dry-run']) return {
+          state:'upgrade-preview', ...revision, previewDigest, cumulative:j.used,
+          retries:j.get('retry-policy')?.limit ?? 0,
+          next:'Review the existing caps, attempts and folder. Repeat with --accept-preview DIGEST instead of --dry-run.'
+        };
+        check(o['accept-preview'] === previewDigest, 'Review the stopped recovery preview first.');
+      }
       if (!o['dry-run']) {
         validateOwnership();
         if (heldPass) installRecoveryUpgrade(p.root, j, revision);
@@ -525,6 +534,7 @@ async function operate(doc, j, cmd, o, env) {
       ' --approve ' +
       launchDigest +
       ' --accept-private-inputs --accept-retention --allow-cold --allow-repair ' +
+      (p.policy.levelRecovery ? '--working-root ' + shell(p.inv.dir + ' — Photo Select') + ' ' : '') +
       (direct ? '--skip-editorial-review ' + id : '--confirm-editorial-review');
     return {
       ...planInfo,
@@ -541,6 +551,7 @@ async function operate(doc, j, cmd, o, env) {
     'Full run requires a current approved launch digest.'
   );
   boundApproval(o, cmd);
+  check(!p.policy.levelRecovery || o['working-root'], 'Automatic recovery requires --working-root.');
   if (o['working-root']) {
     working = workingBinding(doc, o['working-root'], true);
     locked.workingRoot = working.path;

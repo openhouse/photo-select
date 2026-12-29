@@ -1,5 +1,6 @@
 // Local recovery, after strict paired validation. Never edit, replace or resend
 // the evidence. The caller binds the original raw digest, request and meter.
+import { possibleOriginal } from './pairLabels.js';
 import { isDeepStrictEqual } from 'node:util';
 import { check, digest, normalize } from './anthropic.js';
 import { credentialLike } from './githubBridge.js';
@@ -122,14 +123,14 @@ function salvagePanel(wire, held) {
         continue;
       }
       if (votes.has(filename)) {
-        if (!isDeepStrictEqual(votes.get(filename), entry)) return null;
+        if (wire.labels || !isDeepStrictEqual(votes.get(filename), entry)) return null;
         warnings.push('identical repeat');
       } else votes.set(filename, entry);
     }
     if (votes.size !== files.length) return null;
     if (extra) {
       const camera = cameraKey(extra.filename);
-      if (!camera || value[key].length !== files.length + 1) return null;
+      if (wire.labels || !camera || value[key].length !== files.length + 1) return null;
       const matches = files.filter(name => cameraKey(name) === camera);
       if (matches.length !== 1 || votes.get(matches[0]).decision !== extra.decision) return null;
       warnings.push('discarded redundant camera row');
@@ -209,4 +210,28 @@ export function recoverUUID(wire, raw) {
   } catch {
     return null;
   }
+}
+
+// Recheck the intact message against the spelling it actually returned. Only
+// the private coordinator may authorize this interpretation across attempts.
+export function damagedLabel(wire, raw) {
+  if (wire.labels || wire.files.length !== 10 || !consistentCompletion(wire, raw)) return null;
+  const held = heldPanel(wire, raw);
+  if (!held) return null;
+  try {
+    const { value: { decisions, minutes }, msg, meter } = held;
+    const unexpected = decisions.filter(d => !wire.files.includes(d.filename));
+    const missing = wire.files.filter(f => !decisions.some(d => d.filename === f));
+    if (unexpected.length !== 1 || missing.length !== 1 || !minutes.every(m => text(m.speaker))) return null;
+    const [target] = missing, [{filename: observed, decision}] = unexpected;
+    if (!possibleOriginal(target, observed) ||
+        wire.files.filter(f => possibleOriginal(f, observed)).length !== 1) return null;
+    const slot = decisions.indexOf(unexpected[0]);
+    normalize(msg, { phase: 'triage', curators: minutes.map(m => m.speaker),
+      files: wire.files.map(f => f === target ? observed : f) });
+    const warning = 'corroborated legacy filename' +
+      (minutes.some(m => !wire.roster.includes(m.speaker)) ? ', unverified speaker' : '');
+    return { ...meter, minutes, warning, correction: { target, observed, slot, decision },
+      decisions: decisions.map((d,i) => i === slot ? {...d, filename:target} : d) };
+  } catch { return null; }
 }

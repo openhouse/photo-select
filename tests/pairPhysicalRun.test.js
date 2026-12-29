@@ -19,7 +19,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   fs.rmSync(base, { recursive: true, force: true });
 });
-async function setup(count = 13, clock = {}) {
+async function setup(count = 13, clock = {}, special = null) {
   base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pair-physical-')));
   vi.stubEnv('PHOTO_SELECT_PEOPLE_DIR', path.join(base, 'people'));
   const dir = folder(base, 'source'),
@@ -28,7 +28,7 @@ async function setup(count = 13, clock = {}) {
   const image = await sharp({ create: { width: 8, height: 9, channels: 3, background: 'orange' } })
     .jpeg()
     .toBuffer();
-  for (let i = 0; i < count; i++) fs.writeFileSync(path.join(dir, i + '.jpg'), image);
+  for (let i = 0; i < count; i++) fs.writeFileSync(path.join(dir, !i && special ? special : i + '.jpg'), image);
   await planPair(
     {
       dir,
@@ -252,3 +252,155 @@ test.each(['partial','missing','fails-again'])('one authorized replacement prese
   expect(waits).toEqual(kind === 'missing' ? [30000] : []);
   expect(log).toHaveLength(3);
 });
+
+// Simulate a drained migration. No model request ever leaves this fixture.
+async function enableLevel(workspace) {
+  const { Journal } = await import('../src/pair/journal.js');
+  const open = () => Journal.open(workspace, loadPlan(workspace).digest);
+  const j = await open();
+  j.set('launch', { digest: 'a'.repeat(64) });
+  j.set('level-upgrade', { levelRecovery: true, launch: 'a'.repeat(64), stoppedTip: j.hash });
+  return open;
+}
+
+test.each([true, false])('auto carries superseded exposure across a real child level, Luna %s', async failedLuna => {
+  let now = Date.now(), waits = 0, failed = false;
+  const { run, workspace, root, log } = await setup(5, {
+    now: () => now, setTimer: (wake, delay) => setTimeout(() => { now += delay; waits++; wake(); }, 0),
+  });
+  const open = await enableLevel(workspace);
+  const result = await run((luna, files) => {
+    if (!failed && luna === failedLuna) {
+      failed = true;
+      return new Response('', {status: 504});
+    }
+  }, {retryLimit: 1});
+  expect(result.state).toBe('complete');
+  expect(result.level).toBe(2);
+  expect(waits).toBe(1);
+  expect(result.billing.pending).toBe(1);
+  expect(result.retries.used).toBe(1);
+  expect(log).toHaveLength(5);
+  expect(log.at(-1)).toEqual(['P01.jpg','P02.jpg']);
+  expect(jpgs(root + '/_keep/_level-002')).toHaveLength(2);
+  const seal = () => JSON.parse(fs.readFileSync(workspace + '/level-001/seal.json'));
+  expect(seal().billing.open).toHaveLength(1);
+  const first = seal();
+  const ledger = await open();
+  const role = failedLuna ? 'luna' : 'meta';
+  expect(first.billing.open[0].bound).toBe(ledger.get('1-0')[role].reserve);
+  expect((await run(() => { throw Error('unexpected send'); })).cumulative).toEqual(ledger.used);
+  expect(seal()).toEqual(first);
+  const { receiptBinding } = await import('../src/pair/ownership.js');
+  const item = first.billing.open[0];
+  const j = await open();
+  j.set('settlements',{ records: [{entry:{role, attempt:item.attempt, micros:123},
+    binding: receiptBinding(j,item)}] });
+  const settled = await run(() => { throw Error('replay should stay local'); });
+  expect(settled.billing).toMatchObject({pending:0,settledMicros:123});
+  expect(settled.cumulative).toEqual(ledger.used);
+  expect(seal()).toEqual(first);
+  expect(log).toHaveLength(5);
+});
+
+test.each(['view_12345678901_o-2.jpg','20250101T133000123456Z-DSCF1234.jpg'])(
+  'two metered label errors recover only the designated replacement for %s', async name => {
+    const {run, workspace, root, log} = await setup(10, {}, name);
+    const open = await enableLevel(workspace);
+    let metaCalls = 0;
+    const result = await run((luna, files) => {
+      if (luna) return uniform(true, files, 'aside');
+      metaCalls++;
+      const altered = files.map(f => f.replace('_12345678901_o','').replace('123456Z','123000Z'));
+      return reply(false, files, JSON.stringify({
+        minutes: [{ speaker:'A', text:'Which next?' }],
+        decisions: altered.map((filename,i) => ({filename, reason:'Form',
+          decision: metaCalls === 2 || files[i] === name ? 'keep' : 'aside'})),
+      }));
+    }, {retryLimit: 1});
+    expect(result.state).toBe('complete');
+    expect(metaCalls).toBe(2);
+    const lane = (await open()).get('1-0').meta;
+    expect(lane.receipt.correction.target).toBe(name);
+    expect(jpgs(root+'/_keep')).toHaveLength(10);
+    expect((await run(() => {throw Error('unexpected send');})).state).toBe('complete');
+    expect(log).toHaveLength(3);
+    const raw = JSON.parse(fs.readFileSync(workspace+'/level-001/replies/'+lane.receipt.hash+'.json'));
+    const { describeReply } = await import('../src/core/pairReadback.js');
+    expect(lane.decisions.map(d=>d.filename)).toContain(name);
+    expect(describeReply('meta', lane, raw, loadPlan(workspace).plan.policy))
+      .toContain(name.replace('12345678901','[phone]'));
+  }
+);
+
+test('a contrary second vote keeps this group open without another repeat',async()=>{
+  const name='view_12345678901_o-2.jpg';
+  const {run,workspace,root,log}=await setup(10,{},name);
+  await enableLevel(workspace);
+  let n=0;
+  const read=async()=>run((luna,files)=>luna?uniform(true,files,'keep'):
+    uniform(false,files.map(x=>x.replace('_12345678901_o','')),++n===1?'aside':'keep'),{retryLimit:2});
+  expect((await read()).state).toBe('held');
+  expect((await read()).state).toBe('held');
+  expect(log).toHaveLength(3);
+  expect(jpgs(root)).toHaveLength(10);
+});
+
+test('a late intact response wins before sending the funded successor', async () => {
+  let now = Date.now();
+  const { run, workspace, log } = await setup(5, {
+    now: () => now, setTimer: (wake, delay) => setTimeout(async () => {
+      const { meta } = (await open()).get('1-0');
+      const late = await uniform(false, meta.wire.files, 'keep').json();
+      fs.writeFileSync(path.join(workspace, 'level-001', 'replies', meta.attempts[0].hash+'.json'),
+        JSON.stringify(late), { mode: 0o600 });
+      now += delay;
+      wake();
+    }, 0),
+  });
+  const open = await enableLevel(workspace);
+  const answer = (luna, files) => luna ? uniform(true, files, 'aside') : new Response('', {status:504});
+  const result = await run(answer, {retryLimit:1});
+  expect(result.state).toBe('complete');
+  expect(result.retries.used).toBe(1);
+  expect(result.billing.pending).toBe(0);
+  expect((await open()).get('1-0').meta.attempts).toHaveLength(1);
+  expect((await run(answer)).state).toBe('complete');
+  expect(log).toHaveLength(2);
+});
+
+test.each(['level-001/luna.json', 'level-001/seal.json', 'level-002/order.json'])(
+  'restart after publishing %s reuses both ballots and the same child', async checkpoint => {
+    let now = Date.now(), first = true;
+    const {run, root, workspace, log} = await setup(5, {
+      now: () => now,
+      setTimer: (wake, delay) => setTimeout(() => { now += delay; wake(); }, 0),
+    });
+    const open = await enableLevel(workspace);
+    const journal = await import('../src/pair/journal.js');
+    const publish = journal.put;
+    const fault = vi.spyOn(journal,'put').mockImplementation((file,value) => {
+      publish(file,value);
+      if (file === path.join(workspace,checkpoint)) throw Error('lost checkpoint acknowledgement');
+    });
+    try {
+      await expect(run(luna => {
+        if (luna && first) { first=false; return new Response('',{status:504}); }
+      },{retryLimit:1})).rejects.toThrow('lost checkpoint acknowledgement');
+    } finally {
+      fault.mockRestore();
+    }
+    const before = await open();
+    const saved = before.get('level-billing-1');
+    expect(saved.open).toHaveLength(1);
+    expect(log).toHaveLength(3);
+    const result = await run(() => undefined);
+    const after = await open();
+    expect(result).toMatchObject({state:'complete',level:2,billing:{pending:1},retries:{used:1}});
+    expect(after.get('1-0')).toEqual(before.get('1-0'));
+    expect(after.get('level-billing-1')).toEqual(saved);
+    expect(log.slice(3)).toEqual([['P01.jpg','P02.jpg'],['P01.jpg','P02.jpg']]);
+    expect(jpgs(root+'/_keep/_level-002')).toEqual(jpgs(root+'/_keep/_keep'));
+    expect(fs.existsSync(workspace+'/level-003')).toBe(false);
+  }, 25000
+);

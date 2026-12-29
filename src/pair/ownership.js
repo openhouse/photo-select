@@ -114,7 +114,7 @@ function localReplacement(journal, key, role, lane, last) {
   return vote.costMicros === last.micros && digest(vote.decisions) === digest(lane.decisions);
 }
 
-function receiptBinding(journal, { key, role, attempt, issue }) {
+export function receiptBinding(journal, { key, role, attempt, issue }) {
   const lane = journal.get(key)[role],
     last = lane.attempts.at(-1);
   check(
@@ -232,12 +232,20 @@ export function releaseOwner(doc, journal, settlementFile) {
     'Cannot release another paired owner.'
   );
   const existing = stored(journal).map((r) => r.entry);
+  const pending = unresolvedAttempts(journal);
   const remaining = confirmations(
     doc,
-    unresolvedAttempts(journal),
+    pending,
     settlementFile,
     prior && { entries: prior.entries.slice(existing.length) }
   );
+  if (doc.plan.policy?.levelRecovery || journal.get('level-upgrade')) {
+    for (const [i, entry] of remaining.entries()) {
+      const lane = journal.get(pending[i].key)[entry.role];
+      check(entry.micros <= lane.reserve, 'Charge exceeds its reserved amount.');
+      receiptBinding(journal, pending[i]);
+    }
+  }
   const entries = [...existing, ...remaining];
   // Durable before unlocking the source. A crash in between leaves a
   // released generation that can only repeat this release, never resume.

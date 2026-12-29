@@ -33,8 +33,8 @@ async function prepare(o, env, home, workspace) {
     requestLimit: 140000,
     reserveBytes: 1073741824,
     workers: { shared: workers, luna: workers, meta: workers },
-    rounds: size <= 10 ? 1 : 30,
-    targetLevelSize: 10,
+    rounds: size <= 10 && !o.levelRecovery ? 1 : 30,
+    ...(!o.levelRecovery && { targetLevelSize: 10 }),
     pilot: { groups: 3, budgetUsd: Math.min(budgetUsd, 2), requestLimit: 12 },
     editorial: { minGain: 1, maxExtraUsd: 5, maxReviews: 50 },
   };
@@ -63,6 +63,7 @@ async function prepare(o, env, home, workspace) {
       o.curators,
       '--schedule',
       o.schedule,
+      ...(o.levelRecovery ? ['--level-recovery', 'auto'] : []),
       '--policy',
       policy,
       ...people,
@@ -82,7 +83,11 @@ export async function shortcut(args, env = {}) {
   o.contextHash = digest(fs.readFileSync(o.context));
   const project = await resolveProject(o, (home, root) => prepare(o, env, home, root), env.home);
   const { workspace, policy, state, digest: id, photos } = project;
-  const info = { workspace, state, photos };
+  const automatic = policy?.levelRecovery === 'auto' || project.autoLevel ||
+    (state === 'fresh' && o.levelRecovery === 'auto');
+  check(!o.levelRecovery || automatic || state === 'fresh', 'Existing plan requires a reviewed recovery upgrade.');
+  const workingRoot = project.workingRoot ?? (automatic ? o.dir + ' — Photo Select' : undefined);
+  const info = { workspace, state, photos, ...(project.billingPending && {billingPending:project.billingPending}), ...(automatic && {levelRecovery:'auto', workingRoot}) };
   if (o.preflight)
     return {
       ...info,
@@ -194,6 +199,7 @@ export async function shortcut(args, env = {}) {
     !(await approved(
       'run',
       (o.retryLimit ? transfers + ' ' + retryTerms : transfer) +
+        (automatic ? ' Auto recovery. Backed-up Finder working copy at ' + workingRoot + '.' : '') +
         ' Full run for ' +
         photos +
         ' photos, up to ' +
@@ -215,6 +221,7 @@ export async function shortcut(args, env = {}) {
     'run',
     '--approve',
     accepted.launchDigest,
+    ...(automatic ? ['--working-root', workingRoot] : []),
     ...terms,
     ...retryFlags,
     ...(accepted.editorialReview === 'skipped' ? ['--skip-editorial-review', id] : confirm)

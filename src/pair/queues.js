@@ -300,7 +300,11 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
         retryDeadline(i, r);
         if (!delayed[r].has(i)) funded[r].push(i);
       }
-      else {
+      else if (j.get(id)[r].receipt) {
+        verified[r]++;
+        completed[r]++;
+        backlog[r]--;
+      } else {
         held = true;
         backlog[r]--;
       }
@@ -390,6 +394,7 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       recovery: { ...recovery },
       recoveryLimit: each(r => health[r].limit ?? null),
       deferred: each(r => delayed[r].size),
+      ...(ctx.autoLevel && { nextWake: Number.isFinite(nextCheck()) ? nextCheck() : null }),
       advanceLimit,
       waiting: each(waiting),
       draining: ctx.stop ?? null,
@@ -476,6 +481,31 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     }
     settling = roles.some((r) => active[r] !== limits[r]);
   }
+  // Other lanes may have released reservations or left a late saved reply.
+  // Revisit only blocked groups. Loop again only if a new slot was funded.
+  async function recoverTail() {
+    if (!held || !ctx.autoLevel || ctx.stop || ctx.signal?.aborted || ctx.replace) return false;
+    let queued = false;
+    held = false;
+    for (const [i, g] of groups.entries()) {
+      if (joined.has(i) || (ctx.allowed && !ctx.allowed.has(i))) continue;
+      const id = key(i);
+      if (!roles.some(r => j.get(id)?.[r]?.held)) continue;
+      reconcile(ctx, id);
+      for (const r of roles) {
+        if (!j.get(id)[r].held) continue;
+        if (recoverReader(ctx, id, g, r)) {
+          backlog[r]++;
+          retryDeadline(i, r);
+          if (!delayed[r].has(i)) funded[r].push(i);
+          queued = true;
+        } else if (j.get(id)[r].held) held = true;
+      }
+      await file(i);
+    }
+    return queued;
+  }
+
   // A single completion notification avoids accumulating Promise.race handlers
   // on one slow request as thousands of faster requests settle.
   for (;;) {
@@ -487,7 +517,10 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       failed(error);
     }
     const deadline = nextCheck();
-    if (!running() && deadline === Infinity) break;
+    if (!running() && deadline === Infinity) {
+      if (await recoverTail()) continue;
+      break;
+    }
     await new Promise((resolve) => {
       let timer;
       wake = () => {

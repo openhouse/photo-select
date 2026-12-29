@@ -5,6 +5,8 @@ import path from 'node:path';
 import { check, digest } from '../core/anthropic.js';
 import { reserve, roles } from '../core/pairedPlan.js';
 import { PAIR_PROFILE } from '../core/pairWire.js';
+import { ballotWire } from '../core/pairLabels.js';
+import { eligibleLabel, corroborate } from './levelRecovery.js';
 import { localBallot, retryableBallot } from './localBallot.js';
 import { readSafe } from './journal.js';
 
@@ -19,7 +21,8 @@ export function retryStatus(j) {
         check(
           !s.adopted &&
             s.routineFor === s.attempts[0]?.hash &&
-            (s.attempts.length > 1 || (s.left === 1 && !s.receipt && !s.held)),
+            (s.attempts.length > 1 || (s.left === 1 && !s.receipt && !s.held) ||
+              (s.lateRecovered && !s.left && !s.held && s.receipt?.hash === s.routineFor)),
           'Incomplete retry reservation.'
         );
         used++;
@@ -105,7 +108,7 @@ export function recoverReader(ctx, key, g, r) {
   if (invalid) {
     const raw = readSafe(filename(ctx, a.hash));
     check(digest(raw) === a.rawHash && a.responseId === digest([r, raw.id]), 'Changed response evidence.');
-    const answer = localBallot(ctx, w, raw);
+    const answer = localBallot(ctx, w, raw) ?? corroborate(ctx, key, r, s);
     if (answer) {
       check(answer.costMicros === a.micros, 'Changed original charge.');
       const { held, ...rest } = s;
@@ -116,11 +119,12 @@ export function recoverReader(ctx, key, g, r) {
         recovery: answer.warning,
         local: true,
       };
+      if (answer.correction) Object.assign(receipt, { correction:answer.correction, proof:answer.proof });
       if (answer.restoredFilename) receipt.restored = true;
       j.set(key, { ...row, [r]: { ...rest, receipt, decisions: answer.decisions } });
       return false;
     }
-    if (!retryableBallot(w, raw)) return false;
+    if (!retryableBallot(ballotWire(w), raw) && !eligibleLabel(ctx,w,raw)) return false;
   }
   if (
     ctx.stop ||

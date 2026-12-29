@@ -115,6 +115,7 @@ async function inspect(doc, requested, recheck = true) {
       check(!requested || ((!retries.limit || retries.limit === requested) &&
         requested <= doc.plan.policy.caps.total.requests), 'Check the saved retry limit.');
       const available = (requested ?? retries.limit) > retries.used;
+      const autoLevel = !!(pass?.levelRecovery || doc.plan.policy.levelRecovery);
       let transient = false;
       if (launch) for (const [key,row] of j.rows) {
         if (!/^\d+-\d+$/.test(key)) continue;
@@ -123,11 +124,15 @@ async function inspect(doc, requested, recheck = true) {
           if (!lane || lane.adopted) continue;
           if (lane.routineFor) approved.add(lane.routineFor);
           const a = lane.attempts.at(-1);
-          // Dispatch still reconciles the saved bytes and refuses late files.
+          // Dispatch validates late bytes under lock before consuming any grant.
           if (!a?.hash) continue;
           const level = 'level-' + key.split('-')[0].padStart(3,'0');
-          const local = !a.event && exists(path.join(root,level,'replies',a.hash+'.json'));
-          if (available && lane.attempts.length === 1 && missingAttempt(a)) transient = true;
+          if (autoLevel && lane.receipt?.hash === a.hash && !lane.held && !lane.left &&
+              lane.replacementFor === lane.attempts[0]?.hash && lane.attempts.length === 2)
+            approved.add(lane.replacementFor);
+          const local = (!a.event || (autoLevel && missingAttempt(a))) && exists(path.join(root,level,'replies',a.hash+'.json'));
+          if ((available || (autoLevel && local)) && lane.attempts.length === 1 && missingAttempt(a))
+            transient = true;
           if (local || (available && lane.attempts.length === 1 && (!a.event || missingAttempt(a))))
             approved.add(a.hash);
         }
@@ -138,11 +143,12 @@ async function inspect(doc, requested, recheck = true) {
           state: 'HOLD',
           next: 'Inspect pair status and reconcile outstanding requests before resuming.',
         };
-      if (state === 'complete') return { state };
+      if (state === 'complete') return { state, autoLevel, workingRoot:physical?.working?.path ?? launch?.working?.path,
+        billingPending:pending.length };
       if (state && !['started', 'paused', 'pilot-complete'].includes(state) &&
-          !(launch && state === 'held' && available) &&
+          !(launch && state === 'held' && (available || autoLevel)) &&
           !(launch && state === 'service' && transient) &&
-          !(launch && state === 'settlement-required' && !pending.length) &&
+          !(launch && state === 'settlement-required' && (!pending.length || autoLevel)) &&
           !(pass && j.hash === digest([pass.stoppedTip, recoveryKey(pass), pass])))
         return { state: 'HOLD', next: 'Inspect pair status before continuing.', reason: state };
       if (!launch) return { state: accepted ? 'approved' : state === 'pilot-complete' ? 'review' : 'pilot' };
@@ -150,7 +156,7 @@ async function inspect(doc, requested, recheck = true) {
         launch.digest && launch.digest === accepted?.launchDigest && !!accepted.review !== !!accepted.owner,
         'Check the launch approval.'
       );
-      return { state: 'resume', heldGroups, retries, launch: launch.digest, owner: !!accepted.owner };
+      return { state: 'resume', autoLevel, workingRoot:physical?.working?.path ?? launch.working?.path, heldGroups, retries, launch: launch.digest, owner: !!accepted.owner };
     });
   } catch (e) {
     if (!e.safe || !e.message.startsWith('Active writer.')) throw e;
@@ -189,7 +195,7 @@ export async function resolveProject(o, prepare, base) {
       put(pointer(home), { workspace: root, digest: plan.digest });
     }
     const doc = loadPlan(root);
-    const revision = ['worker', 'capacity', 'throughput', 'routine', 'filename', 'recovery', 'working', 'transport', 'service', 'speaker']
+    const revision = ['level', 'worker', 'capacity', 'throughput', 'routine', 'filename', 'recovery', 'working', 'transport', 'service', 'speaker']
       .map(name => path.join(root, name + '-upgrade.json')).find(exists);
     if (revision) doc.plan.policy = workerPolicy(doc.plan.policy, readSafe(revision), doc.digest, release());
     compareShortcut(o, doc);

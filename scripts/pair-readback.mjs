@@ -72,6 +72,7 @@ export function follow(root, { summary = false, color = false, pilot = false } =
         }
         if (key === 'schedule') state.schedule = row;
         if (key === 'launch') state.full = true;
+        if (key === 'settlements') state.settlements = new Map(row.records.map(({entry}) => [entry.attempt, entry.micros]));
         if (/^(decode-part|group-check)-/.test(key)) for (const x of row.rows) if (x.hold) {
           holds.set(x.index, x.hold);
           state.imageHolds += x.hold.ids.length;

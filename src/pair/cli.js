@@ -24,8 +24,9 @@ photo-select pair plan --dir DIR --workspace NEW --basis fresh|adopt-luna
   [--budget-usd USD --request-limit N --luna-account LABEL --meta-account LABEL]
   [--luna-workers N] [--meta-workers N] [--luna-budget-usd USD] [--meta-budget-usd USD]
   [--luna-request-limit N] [--meta-request-limit N]
+Fresh recursive v2 Finder plans may use --level-recovery auto. Supply --working-root on run.
 photo-select pair status --workspace DIR
-photo-select pair upgrade --workspace DIR --approve PLAN_DIGEST --release RELEASE_DIGEST --workers N [--service-recovery | --transport-recovery --stopped-tip HASH | --working-root DIR --stopped-tip HASH | --recover-held --stopped-tip HASH [--review-copy SHA256] | --recover-filename ATTEMPT --stopped-tip HASH | --routine-recovery --stopped-tip HASH | --throughput-recovery --stopped-tip HASH | --capacity-recovery --stopped-tip HASH | --worker-recovery --stopped-tip HASH] [--dry-run]
+photo-select pair upgrade --workspace DIR --approve PLAN_DIGEST --release RELEASE_DIGEST --workers N [--service-recovery | --transport-recovery --stopped-tip HASH | --working-root DIR --stopped-tip HASH | --recover-held --stopped-tip HASH [--review-copy SHA256] | --recover-filename ATTEMPT --stopped-tip HASH | --routine-recovery --stopped-tip HASH | --throughput-recovery --stopped-tip HASH | --capacity-recovery --stopped-tip HASH | --worker-recovery --stopped-tip HASH | --level-recovery auto --stopped-tip HASH [--accept-preview DIGEST]] [--dry-run]
 photo-select pair run|resume --workspace DIR --approve DIGEST --accept-private-inputs
   --accept-retention --allow-cold --allow-repair --confirm-editorial-review
   [--working-root ABSOLUTE_SIBLING] [--retry-limit N (v2 only) | --replace ATTEMPT (resume only)]
@@ -57,6 +58,7 @@ function options(cmd, args) {
       [
         'workspace',
         'policy',
+        'level-recovery',
         'schedule',
         ...paths,
         'basis',
@@ -75,7 +77,7 @@ function options(cmd, args) {
       ],
       ['no-people', 'no-recurse'],
     ],
-    upgrade: [['workspace','approve','workers','release','stopped-tip','working-root','review-copy','recover-filename'],['service-recovery','transport-recovery','recover-held','routine-recovery','throughput-recovery','capacity-recovery','worker-recovery','dry-run']],
+    upgrade: [['workspace','approve','workers','release','stopped-tip','working-root','review-copy','recover-filename','level-recovery','accept-preview'],['service-recovery','transport-recovery','recover-held','routine-recovery','throughput-recovery','capacity-recovery','worker-recovery','dry-run']],
     status: [['workspace'], []],
     run: [['workspace', 'approve', 'skip-editorial-review', 'working-root', 'retry-limit'], consent],
     resume: [['workspace', 'approve', 'replace', 'skip-editorial-review', 'working-root', 'approve-intake', 'intake-people-file', 'retry-limit'], consent],
@@ -91,10 +93,13 @@ function options(cmd, args) {
     'Duplicate or empty option.'
   );
   check(cmd === 'audit' ? values.dir : values.workspace, 'Specify the directory or workspace.');
+  if (values['level-recovery']) check(values['level-recovery']==='auto', 'Use --level-recovery auto.');
   if (cmd === 'upgrade') {
     check(values.approve && values.release && values.workers,
       'Specify the original plan, reviewed release and worker count.');
-    const stopped = ['transport-recovery', 'working-root', 'recover-held', 'recover-filename', 'routine-recovery', 'throughput-recovery', 'capacity-recovery', 'worker-recovery']
+    if (values['accept-preview']) check(values['level-recovery'] && !values['dry-run'] &&
+      /^[0-9a-f]{64}$/.test(values['accept-preview']), 'Use the exact recovery preview digest.');
+    const stopped = ['transport-recovery', 'working-root', 'recover-held', 'recover-filename', 'routine-recovery', 'throughput-recovery', 'capacity-recovery', 'worker-recovery', 'level-recovery']
       .filter(key => values[key]);
     check(stopped.length === Number(!!values['stopped-tip']) && !(stopped.length && values['service-recovery']),
       'Specify exactly one recovery and its stopped tip.');

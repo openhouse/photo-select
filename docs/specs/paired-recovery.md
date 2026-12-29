@@ -7,7 +7,7 @@ visibility: public-safe
 sensitivity: low
 last_reviewed: 2026-12-29
 canonical_path: docs/specs/paired-recovery.md
-relations: [{type: related_to, target: photo-select-paired-level-recovery, href: paired-level-recovery.md, context: Compare installed settlement rules with the proposed boundary.}, {type: uses_method, target: photo-select-paired-throughput, href: paired-throughput.md, context: Upgrade an existing routine recovery launch.}, {type: uses_method, target: photo-select-pair-recovery, href: ../../wiki/pair-recovery.md, context: Trace two different holds.}, {type: uses_method, target: photo-select-paired-finder, href: paired-finder.md, context: Check working copies and seals.}]
+relations: [{type: related_to, target: photo-select-paired-level-recovery, href: paired-level-recovery.md, context: Compare ordinary and automatic settlement checks.}, {type: uses_method, target: photo-select-paired-throughput, href: paired-throughput.md, context: Upgrade an existing routine recovery launch.}, {type: uses_method, target: photo-select-pair-recovery, href: ../../wiki/pair-recovery.md, context: Trace two different holds.}, {type: uses_method, target: photo-select-paired-finder, href: paired-finder.md, context: Check working copies and seals.}]
 ---
 
 # Recover a paired decision
@@ -36,7 +36,7 @@ Before the first grant the allowance is zero. The journal pins the approved limi
 - Eligible cases include a metered, complete reply with incomplete or contradictory decisions on known files, or a classified transient service failure. Retry only the missing reading after local checks. Keep the same reader, inputs, group, peer receipt, account and transfer terms. Check the shared and per-reader request and cold-price ceilings before reserving a new attempt.
 - The runner can automatically repeat a reader’s group at most once. A prior parse repair or targeted replacement rules out another routine retry. A failed routine retry stays held. The existing `--allow-repair` covers a JSON parse failure and grants no routine retries. A separately approved manual `--replace ATTEMPT` still targets one exact hold and never replenishes the allowance.
 - If the journal records an interrupted send intent with **no reply and no terminal outcome**, retain its full exposure. Under a grant the runner may retry after a 30-second wait. Check again for a late response before sending. Preserve the recorded service cooldown and longer Retry-After across restarts.
-- Leave older unclassified transport errors on hold. An ambiguous filename, late reply, duplicate response identity, missing usage, account or billing stop, trust failure or changed evidence requires reconciliation.
+- Leave older unclassified transport errors on hold. An ambiguous filename, late reply after a replacement was sent, duplicate response identity, missing usage, account or billing stop, trust failure or changed evidence requires reconciliation.
 - Verbose readback marks a successful routine replacement `verified on retry`. In `pair status`, compare the run-wide `retries.limit` and `retries.used` with each reader’s `localRecoveries` on this level. Inspect reservations and `unsettled`. Keep the original exposure even when the retry succeeds. At `settlement-required`, use [pair settle](luna-meta-v2.md#5-follow-and-recover) with provider evidence for unresolved earlier charges. A successful vote cannot establish what the provider charged.
 
 After interruption, keep one writer and use the same launch digest and original consent options. Check the cooldown, reservations and attempt IDs before interpreting progress. Verify both receipts before filing the union. Verify all groups, outstanding charges and the [physical level](paired-finder.md#read-the-working-folder) where applicable before reporting a seal.
@@ -72,6 +72,6 @@ Run `npm run evals:paired-recovery` from the checkout with its pinned Node versi
 - Check [held attempts](../../tests/pairHeldUpgrade.test.js), [filename receipts](../../tests/pairFilename.test.js) and the [routine upgrade](../../tests/pairRoutineUpgrade.test.js). Reject changed predecessors and active sends.
 - Compare requests and charges across [queue restarts](../../tests/pairQueues.test.js) and [launch limits](../../tests/pairLaunch.test.js). Verify [review copies](../../tests/pairWorkingCopy.test.js) and [physical filing](../../tests/pairPhysicalRun.test.js) independently. Synthetic checks measure neither live recovery rates nor editorial acceptance.
 
-## Proposed change to the level boundary
+## Optional level recovery
 
-[Automatic level recovery](paired-level-recovery.md) describes a future opt-in rule for fully reserved, superseded attempts. Keep today's settlement and upgrade checks in force until the runtime and receipt readers support that rule.
+[Automatic level recovery](paired-level-recovery.md) separates a missing vote from a missing price. A paired Finder run with the mode pinned may seal a fully verified cut while carrying a superseded attempt at its original maximum charge. Any unresolved vote, unknown bound or disputed identity keeps the level open. Other modes retain the settlement gate.

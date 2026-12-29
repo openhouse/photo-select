@@ -119,11 +119,32 @@ Follow [the paired reading spec](../../docs/specs/paired-finder.md#compare-the-t
 
 Open `contact-sheet.html` locally. Record each guess and its visible cue before revealing any votes. Return to all ten to check redundancy, a counterexample and any reason that fits a different frame. Review repeated files separately and verify all copies against the recorded hashes. Preserve the original decisions. Compare the guesses to the balanced baseline separately from the checkpoint counts. Keep the sheet, checkpoint, reasons and any individual records private. Stop on an integrity error and inspect the inputs without restarting the writer.
 
-## Review an automatic recovery proposal
+## Verify automatic level recovery
 
-Read [RFC 0029](../../docs/rfcs/0029-paired-level-recovery.md) and the [release checks](../../docs/specs/paired-level-recovery.md). This is a design review. The proposed flag is unavailable in the current runner.
+Use [RFC 0029](../../docs/rfcs/0029-paired-level-recovery.md) and the [executable contract](../../docs/specs/paired-level-recovery.md). Run `npm run evals:level-recovery` for the receipt parser, bounds, shortcut, readback and Finder tests. Run `npm run evals:paired-recovery` for surrounding regressions. Both use synthetic evidence.
 
-1. Run `npm run evals:level-recovery` for synthetic policy examples and `npm run evals:paired-recovery` for current behavior. Report them separately.
-2. Count missing votes, queued retries and outstanding prices separately. Replay zero-cost evidence first. Check the full designated replacement, ambiguous filenames, late replies and the earliest eligible wake. Never clear a hold from a count alone.
-3. Verify each open reservation is charged against both limits once, including after a crash. Inspect the archive, empty source, destination coverage and single child receipt before recommending rollover.
-4. Require simulated crash tests and a reviewed preview before migration. Preview and tests authorize no provider calls, payments or file moves.
+### Fresh project
+
+1. Add `--level-recovery auto` to the usual paired shortcut. Run with `--preflight` first. Verify the provider settings, source, private workspace, separate working root, worker limits and ceilings. Preserve the pilot and editorial review.
+2. A direct v2 plan needs a fresh recursive basis. Its full `pair run` needs `--working-root` at an unused sibling. Older requests keep their exact filenames. A new labelled request must map every alias to its own file, bytes, roster and reader. Verify discussion and original names in readback.
+3. Confirm the existing cumulative `--retry-limit` if extra readings are authorized. Never increment it to bypass a hold. Check the separate parse repair allowance and the remaining request and cost limits before proceeding.
+
+### Existing job
+
+Keep a healthy writer in control. Only the stopped Level 1 owner path with the reviewed worker predecessor is eligible for this upgrade. Check the source, destination, plan, launch, release, worker receipt and stopped journal tip. Check that active and sending counts are zero and all dispatch intents have outcomes. Use values from that one generation.
+
+```sh
+./photo-select-here.sh pair upgrade --workspace "$PAIR" \
+  --approve "$PLAN_DIGEST" --release "$RELEASE_DIGEST" \
+  --workers "$APPROVED_WORKERS" --stopped-tip "$STOPPED_TIP" \
+  --level-recovery auto --dry-run
+```
+
+Compare the preview with the stopped ledger and separate status report. Verify the predecessor chain, policy, scope, held readers, open charges and spent retry grants. A preview makes no selection and sends nothing. To install an authorized upgrade, replace `--dry-run` with `--accept-preview "$PREVIEW_DIGEST"`. If anything changes, stop and review a new preview. Installation and paid resume are separate operations. Use the same launch, accounts and authorized terms on resume.
+
+### At the boundary
+
+- Check counts by reason, the next wake, the saved peer, both attempt identities and the whole replacement ballot. An early saved reply can eliminate a send. A late conflict after dispatch needs review.
+- Confirm the turn to `_keep` after a mixed cut, the complete numbered backup, empty source, exact destinations and single child. An intake, decode or identity hold stays open.
+- Compare outstanding reserves to the original ledger. Verify every open predecessor once and require a verified successor. An independent billing statement can settle the original charge. A later settlement must leave earlier decisions, receipts and live debit unchanged.
+- Keep all filenames, alias maps, prompts, replies and billing evidence private. Drain on any mismatch. Preserve the journal and use the matching release to resume.

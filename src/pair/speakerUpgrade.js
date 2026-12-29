@@ -412,6 +412,7 @@ const throughputRelease = '02c95c446bd99426b99a2905762da3d285797745b77156cc93a9c
 const capacityRelease = '7c4155b34b22737f36372038c8ffbef9228258829033e56776d5632e57035a41';
 
 export function recoveryKey(revision) {
+  if (revision.levelRecovery) return 'level-upgrade';
   if (revision.workerRecovery) return 'worker-upgrade';
   if (revision.capacityRecovery) return 'capacity-upgrade';
   if (revision.throughputRecovery) return 'throughput-upgrade';
@@ -419,14 +420,16 @@ export function recoveryKey(revision) {
   return Object.hasOwn(revision, 'filenameAttempt') ? 'filename-upgrade' : 'recovery-upgrade';
 }
 
-export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filenameAttempt, routine, throughput, capacity, worker) {
+export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filenameAttempt, routine, throughput, capacity, worker, level) {
   // Only the last link can use the running release. Every earlier release must
   // match its pinned version, journal entry and private receipt on disk.
   const chain = [
     ['routine', routine, routineRelease],
     ['throughput', throughput, throughputRelease],
     ['capacity', capacity, capacityRelease],
-    ['worker', worker],
+    ['worker', worker, j.get('worker-upgrade')?.release === release() ? release() :
+      '933ed46a7215988695ebb7f5c9da3152e304cea3b8e284891685a91a29df6af3'],
+    ['level', level],
   ];
   const last = chain.findLastIndex(([name, requested]) => requested || j.get(name + '-upgrade'));
   for (const [name] of chain.slice(last + 1))
@@ -468,13 +471,13 @@ function checkDrained(doc, j, proposal, revision, key, installed) {
   const { plan, launch, workers, release, stoppedTip, working } = revision;
   const status = j.get('status'), schedule = j.get('schedule');
   const stops = ['paused', 'service', 'held'];
-  if (['routine-upgrade', 'throughput-upgrade', 'capacity-upgrade'].includes(key))
+  if (['routine-upgrade', 'throughput-upgrade', 'capacity-upgrade', 'level-upgrade'].includes(key))
     stops.push('reconcile', 'settlement-required');
   checkDestination(doc, working);
   check(digest(proposal) === digest({ plan, launch, workers, release }) &&
     j.hash === (installed ? digest([stoppedTip, key, revision]) : stoppedTip) &&
     status?.level === 1 && stops.includes(status.state) &&
-    schedule?.level === 1 && roles.every(r => schedule.active?.[r] === 0),
+    schedule?.level === 1 && roles.every(r => schedule.active?.[r] === 0 && !schedule.sending?.[r]),
     'Pause and drain before approving recovery.');
   for (const [key, row] of j.rows)
     if (/^\d+-\d+$/.test(key))

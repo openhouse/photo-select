@@ -9,6 +9,7 @@ export function localBallot(ctx, wire, raw) {
   if (!consistentCompletion(wire, raw)) return null;
   const vote = recoveredReply(wire, raw);
   if (vote) return vote;
+  if (wire.labels) return null;
   const restored = recoverUUID(wire, raw);
   if (!restored) return null;
   const name = restored.restoredFilename;

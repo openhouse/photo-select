@@ -17,7 +17,7 @@ const required = [
   'context',
 ];
 const options = Object.fromEntries([
-  ...[...required, 'curators', 'provider', 'schedule', 'workspace', 'people-file', 'review', 'retry-limit'].map((name) => [
+  ...[...required, 'curators', 'provider', 'schedule', 'workspace', 'people-file', 'review', 'retry-limit', 'level-recovery'].map((name) => [
     name,
     { type: 'string' },
   ]),
@@ -86,11 +86,13 @@ export function parseShortcut(argv) {
   check(['auto', 'lend', 'fixed'].includes(schedule), 'Use --schedule auto, lend or fixed.');
   check(!(v['people-file'] && v['no-people']), 'Cannot combine --people-file and --no-people.');
   micros(v['budget-usd']);
+  if (v['level-recovery'] !== undefined) check(v['level-recovery'] === 'auto', 'Use --level-recovery auto.');
   const limit = v['retry-limit'];
   check(limit === undefined || (/^[1-9]\d*$/.test(limit) && Number(limit) <= 140000),
     'Use --retry-limit with a positive number of requests up to 140000.');
   const result = {
     dir: v.dir,
+    ...(v['level-recovery'] && {levelRecovery:'auto'}),
     ...(limit && { retryLimit: Number(limit) }),
     model: v.model,
     reasoningEffort: v['reasoning-effort'],

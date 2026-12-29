@@ -11,7 +11,7 @@ export function requireProof(ok, reason = 'Incomplete Luna evidence.') {
   if (!ok) throw hold(reason);
 }
 
-function partition(groups, expected, multipleTails) {
+function partition(groups, expected, multipleTails, reserved) {
   const ids = new Set(),
     replies = new Set(),
     requests = new Set(),
@@ -35,8 +35,8 @@ function partition(groups, expected, multipleTails) {
         typeof g.rawPath === 'string' &&
         /^replies\/[a-f0-9]{64}\.json$/.test(g.rawPath) &&
         typeof g.repair === 'boolean' &&
-        Number.isSafeInteger(g.spentMicros) &&
-        g.spentMicros > 0
+        (reserved ? Number.isSafeInteger(g.knownMicros) && g.knownMicros > 0 &&
+          g.spentMicros === undefined : Number.isSafeInteger(g.spentMicros) && g.spentMicros > 0)
     );
     requireProof(
       !replies.has(g.rawHash) && !paths.has(g.rawPath) && !requests.has(g.requestHash),
@@ -51,7 +51,7 @@ function partition(groups, expected, multipleTails) {
 
 // Bind by stable source ID. Sorting is for verification only. The order inside
 // each group is itself evidence and must remain unchanged.
-export function sealLuna({ level, items, groups, peopleEdition, version = 1 }) {
+export function sealLuna({ level, items, groups, peopleEdition, version = 1, billing }) {
   requireProof(
     Number.isSafeInteger(level) &&
       level >= 1 &&
@@ -79,20 +79,22 @@ export function sealLuna({ level, items, groups, peopleEdition, version = 1 }) {
     names.add(filename);
     return sha256([id, filename, hash, preparedHash, people]);
   });
-  partition(groups, expected, version === 2);
+  if (billing) requireProof(version === 2 && billing.level === level && billing.version === 1);
+  partition(groups, expected, version === 2, !!billing);
   const record = {
-    format: version === 2 ? 'photo-select/luna-max-flex/2' : format,
+    ...(billing && {billing:sha256(billing)}),
+    format: billing ? 'photo-select/luna-max-flex/3' : version === 2 ? 'photo-select/luna-max-flex/2' : format,
     level,
     inventory: sha256(evidence.sort()),
     peopleEdition,
     photos: items.length,
-    groups: groups.map(({ ids, requestHash, rawHash, rawPath, repair, spentMicros }) => ({
+    groups: groups.map(({ ids, requestHash, rawHash, rawPath, repair, spentMicros, knownMicros }) => ({
       ids,
       requestHash,
       rawHash,
       rawPath,
       repair,
-      spentMicros,
+      ...(billing ? {knownMicros} : {spentMicros}),
     })),
   };
   return { ...record, digest: sha256(record) };

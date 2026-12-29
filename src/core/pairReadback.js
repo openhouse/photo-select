@@ -56,6 +56,8 @@ export function describeReply(role, s, raw, policy, color = false, tags = new Ma
     ...(warning ? ['Recovered photographic decisions · ' + warning + ' · review original dialogue'] : []),
     ...(dialogueReview ? ['Historical speaker labels differ from the roster.'] : []),
     ...(matches.size ? ['Resolved speaker labels · ' + [...matches].join(' · ')] : []),
+    ...(wire.labels ? ['Photo labels · ' + wire.labels.entries.map(([label], i) =>
+      label + ' → ' + clean(wire.files[i])).join(' · ')] : []),
     '— Discussion —',
     ...minutes.map((m) => '  • ' + highlight(clean(m.speaker || '[unattributed]'), color) + ': ' + clean(m.text || '[missing text]')),
   ];
@@ -91,6 +93,7 @@ export function compact(row) {
       result[r] = {
         hash: s.receipt?.hash,
         held: s.held,
+        ...(s.reserve && { reserve: s.reserve }),
         adopted: s.adopted,
         attempts: s.adopted ? [] : s.attempts.map(({ responseId, hash, event, micros }) => ({ responseId, hash, event, micros })),
       };
@@ -108,7 +111,7 @@ export function readerPhase(q, role) {
   return phase === 'cooldown' && q.active?.[role] > 0 ? 'draining' : phase;
 }
 
-export function progress({ rows, status, schedule: q, policy, imageHolds, full }, now) {
+export function progress({ rows, status, schedule: q, policy, imageHolds, full, settlements }, now) {
   const { level, photos, state } = status;
   const rates = q?.rates ?? {}, seen = new Set();
   const started = state === 'started' && q?.level === level;
@@ -128,6 +131,11 @@ export function progress({ rows, status, schedule: q, policy, imageHolds, full }
       recovery.push(name + (seconds > 0 ? ' cooling down · check in ' + seconds + 's' : ' cooldown elapsed · awaiting update'));
     }
   }
+  const automatic = status.levelRecovery === 'auto';
+  let reserved = 0, pending = 0;
+  const reasons = new Map();
+  if (automatic && current && q.nextWake > now)
+    recovery.push('Next retry check in ' + Math.ceil((q.nextWake - now) / 1000) + 's');
   let filed = 0, holds = 0, known = 0, spent = 0, future = 0;
   let seconds = 0, timed = live, priced = live, unknown = false;
   const stats = { luna: { n: 0, cost: 0 }, meta: { n: 0, cost: 0 } };
@@ -136,14 +144,22 @@ export function progress({ rows, status, schedule: q, policy, imageHolds, full }
     if (here) {
       filed += row.joined;
       if (row.luna?.held || row.meta?.held) holds++;
+      if (automatic) for (const issue of new Set(roles.map(r => row[r]?.held).filter(Boolean)))
+        reasons.set(issue, (reasons.get(issue) ?? 0) + 1);
     }
     for (const r of roles) {
       const s = row[r];
       if (!s || s.adopted) continue;
       const done = !!(s.hash || s.held);
       if (here && done) stats[r].n++;
-      for (const a of s.attempts) {
-        if (!a.event) continue;
+      for (const attempt of s.attempts) {
+        if (!attempt.event) continue;
+        const actual = automatic && settlements?.get(attempt.hash);
+        const a = Number.isSafeInteger(actual) ? { ...attempt, micros:actual } : attempt;
+        if (automatic && !Number.isSafeInteger(a.micros)) {
+          pending++;
+          reserved += s.reserve ?? 0;
+        }
         const id = a.responseId || a.hash;
         if (!id || seen.has(id) || a.event === 'duplicate' || !Number.isSafeInteger(a.micros)) {
           unknown = true;
@@ -189,6 +205,12 @@ export function progress({ rows, status, schedule: q, policy, imageHolds, full }
   return [
     'Level ' + level + ' · ' + count(filed) + ' / ' + count(photos) + ' photos paired · ' + pct + '% · ' + clean(state) + snapshot,
     ...(q?.level === level && Object.keys(q.pauses).length ? ['Paused readers · ' + roles.filter((r) => q.pauses[r]).join(', ')] : []),
+    ...(automatic && pending ? [
+      (state === 'complete' ? 'Selection complete, billing pending' : 'Billing pending') +
+      ' · ' + count(pending) + ' attempts · ' + usd(reserved) + ' reserved'
+    ] : []),
+    ...(reasons.size ? ['Review held groups · ' + [...reasons].map(([why, n]) =>
+      clean(String(why)) + ' ' + n).join(' · ') + ' · inspect pair status'] : []),
     ...(recovery.length ? [recovery.join('  /  ')] : []),
     'Queue ETA · ' + eta + ' · review excluded · ' + review,
     'Level base cost · ' + measured + ' · forecast ' + projection + ' · run ' + usd(known) + ' metered / ' + cap + ' cap',
