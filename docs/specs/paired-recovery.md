@@ -5,9 +5,9 @@ kind: method
 status: draft
 visibility: public-safe
 sensitivity: low
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-29
 canonical_path: docs/specs/paired-recovery.md
-relations: [{type: uses_method, target: photo-select-paired-throughput, href: paired-throughput.md, context: Upgrade an existing routine recovery launch.}, {type: uses_method, target: photo-select-pair-recovery, href: ../../wiki/pair-recovery.md, context: Trace two different holds.}, {type: uses_method, target: photo-select-paired-finder, href: paired-finder.md, context: Check working copies and seals.}]
+relations: [{type: related_to, target: photo-select-paired-level-recovery, href: paired-level-recovery.md, context: Compare installed settlement rules with the proposed boundary.}, {type: uses_method, target: photo-select-paired-throughput, href: paired-throughput.md, context: Upgrade an existing routine recovery launch.}, {type: uses_method, target: photo-select-pair-recovery, href: ../../wiki/pair-recovery.md, context: Trace two different holds.}, {type: uses_method, target: photo-select-paired-finder, href: paired-finder.md, context: Check working copies and seals.}]
 ---
 
 # Recover a paired decision
@@ -71,3 +71,7 @@ Run `npm run evals:paired-recovery` from the checkout with its pinned Node versi
 - Check [saved replies](../../tests/pairSalvage.test.js) and [local decisions](../../tests/pairLocalBallot.test.js) for both providers. Expect the same decisions, warning and charge after replay.
 - Check [held attempts](../../tests/pairHeldUpgrade.test.js), [filename receipts](../../tests/pairFilename.test.js) and the [routine upgrade](../../tests/pairRoutineUpgrade.test.js). Reject changed predecessors and active sends.
 - Compare requests and charges across [queue restarts](../../tests/pairQueues.test.js) and [launch limits](../../tests/pairLaunch.test.js). Verify [review copies](../../tests/pairWorkingCopy.test.js) and [physical filing](../../tests/pairPhysicalRun.test.js) independently. Synthetic checks measure neither live recovery rates nor editorial acceptance.
+
+## Proposed change to the level boundary
+
+[Automatic level recovery](paired-level-recovery.md) describes a future opt-in rule for fully reserved, superseded attempts. Keep today's settlement and upgrade checks in force until the runtime and receipt readers support that rule.

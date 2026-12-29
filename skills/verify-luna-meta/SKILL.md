@@ -118,3 +118,12 @@ Follow [the paired reading spec](../../docs/specs/paired-finder.md#compare-the-t
 ```
 
 Open `contact-sheet.html` locally. Record each guess and its visible cue before revealing any votes. Return to all ten to check redundancy, a counterexample and any reason that fits a different frame. Review repeated files separately and verify all copies against the recorded hashes. Preserve the original decisions. Compare the guesses to the balanced baseline separately from the checkpoint counts. Keep the sheet, checkpoint, reasons and any individual records private. Stop on an integrity error and inspect the inputs without restarting the writer.
+
+## Review an automatic recovery proposal
+
+Read [RFC 0029](../../docs/rfcs/0029-paired-level-recovery.md) and the [release checks](../../docs/specs/paired-level-recovery.md). This is a design review. The proposed flag is unavailable in the current runner.
+
+1. Run `npm run evals:level-recovery` for synthetic policy examples and `npm run evals:paired-recovery` for current behavior. Report them separately.
+2. Count missing votes, queued retries and outstanding prices separately. Replay zero-cost evidence first. Check the full designated replacement, ambiguous filenames, late replies and the earliest eligible wake. Never clear a hold from a count alone.
+3. Verify each open reservation is charged against both limits once, including after a crash. Inspect the archive, empty source, destination coverage and single child receipt before recommending rollover.
+4. Require simulated crash tests and a reviewed preview before migration. Preview and tests authorize no provider calls, payments or file moves.

@@ -5,10 +5,10 @@ kind: method
 status: draft
 visibility: public-safe
 sensitivity: low
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-29
 canonical_path: wiki/pair-recovery.md
 summary: Follow a saved vote and a missing vote through a restart and a billing hold.
-relations: [{type: uses_method, target: photo-select-paired-capacity, href: ../docs/specs/paired-capacity.md, context: Check the reason for a rejected request.}, {type: uses_method, target: photo-select-paired-throughput, href: ../docs/specs/paired-throughput.md, context: Trace an individual retry deadline.}, {type: uses_method, target: photo-select-paired-recovery, href: ../docs/specs/paired-recovery.md, context: Check the evidence and retry authority.}, {type: uses_method, target: photo-select-pair-scheduling, href: pair-scheduling.md, context: Follow the two queues.}, {type: uses_method, target: photo-select-pair-finder, href: pair-finder.md, context: Locate a pending photograph.}]
+relations: [{type: uses_method, target: photo-select-paired-level-recovery, href: ../docs/specs/paired-level-recovery.md, context: Trace a missing vote and an open charge separately.}, {type: uses_method, target: photo-select-paired-capacity, href: ../docs/specs/paired-capacity.md, context: Check the reason for a rejected request.}, {type: uses_method, target: photo-select-paired-throughput, href: ../docs/specs/paired-throughput.md, context: Trace an individual retry deadline.}, {type: uses_method, target: photo-select-paired-recovery, href: ../docs/specs/paired-recovery.md, context: Check the evidence and retry authority.}, {type: uses_method, target: photo-select-pair-scheduling, href: pair-scheduling.md, context: Follow the two queues.}, {type: uses_method, target: photo-select-pair-finder, href: pair-finder.md, context: Locate a pending photograph.}]
 ---
 
 # Does this group need another reading?
@@ -36,3 +36,24 @@ Imagine Luna returns HTTP 429 with an explicit `flex_unavailable` code while Met
 Suppose the connection failed and the provider may have billed the first request. A verified retry can finish the vote while the first charge remains unresolved. Keep both attempt records. Check `unsettled` in `pair status` and use [provider evidence to settle the charge](../docs/specs/luna-meta-v2.md#5-follow-and-recover) before the level can close. An empty active folder alone cannot prove completion.
 
 [Recovery procedure and offline checks](../docs/specs/paired-recovery.md) · [Operator checklist](../skills/verify-luna-meta/SKILL.md) · [Synthetic restart cases](../tests/pairQueues.test.js)
+
+## What should happen to the last five groups?
+
+[Proposed automatic recovery](../docs/specs/paired-level-recovery.md) asks which evidence is missing. Imagine both readers kept a photograph and an earlier attempt still has no price. A second look at the photograph cannot establish what that first attempt cost. Keep the money reserved and look for billing evidence. If a vote itself is missing, leave the photograph in place.
+
+```mermaid
+flowchart TD
+  A[Queue drains] --> B{Two verified votes per photo?}
+  B -->|No| C[Replay saved replies]
+  C --> D{Resolved or retry due later?}
+  D -->|Resolved| B
+  D -->|Authorized retry| E[Wake and recheck before sending]
+  E --> B
+  D -->|Neither| F[Report the specific hold]
+  B -->|Yes| G{Folder proven and every charge bounded?}
+  G -->|No| F
+  G -->|Yes| H[Seal once and carry open reserves]
+  H --> I{Mixed cut and another round allowed?}
+  I -->|Yes| J[Back up the next keep folder]
+  I -->|No| K[Report selection and billing separately]
+```
