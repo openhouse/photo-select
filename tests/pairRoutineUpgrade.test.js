@@ -555,7 +555,7 @@ it('previews a drained worker handoff and pins the reviewed recovery policy with
   expect(readSafe(path.join(root,'worker-upgrade.json'))).toEqual(worker);
 },20000);
 
-it.each([false,true])('installs adaptive once and preserves authority with a hardware upgrade %s',async hardware=>{
+it.each([false,true,'successor'])('installs adaptive once and preserves authority with a hardware upgrade %s',async hardware=>{
   const {j,root,doc,link}=await atDaytime();
   const {exposure}=await import('../src/pair/cacheRecovery.js');
   const {installRecoveryUpgrade}=await import('../src/pair/speakerUpgrade.js');
@@ -598,7 +598,14 @@ it.each([false,true])('installs adaptive once and preserves authority with a har
     expect(()=>recoveryUpgrade(doc,j,{...next,resourceProfile:'invalid'},j.hash)).toThrow();
     expect(()=>recoveryUpgrade(doc,j,{...next,workers:10},j.hash)).toThrow();
     revision=recoveryUpgrade(doc,j,next,j.hash);
-    expect(revision.predecessor).toEqual(digest(baseline));
+    if(hardware==='successor'){
+      const predecessor={...revision,release:'8974f1bc0d84c948b743270e5e11cbdb50abce755bf22af08f43e766ccdfca6f'};
+      installRecoveryUpgrade(root,j,predecessor);
+      expect(()=>recoveryUpgrade(doc,j,{...next,resourceProfile:'intensive'},j.hash)).toThrow();
+      revision=recoveryUpgrade(doc,j,next,j.hash);
+      expect(revision.predecessor).toBe(digest(predecessor));
+      expect(readSafe(path.join(root,'hardware-upgrade.json'))).toEqual(predecessor);
+    }else expect(revision.predecessor).toEqual(digest(baseline));
     expect(checkUpgrade(doc,j,revision)).toMatchObject({resourceProfile:'balanced',sharedWorkers:2000});
   }
   installRecoveryUpgrade(root,j,revision);
@@ -606,6 +613,8 @@ it.each([false,true])('installs adaptive once and preserves authority with a har
   installRecoveryUpgrade(root,j,revision);
   expect(j.hash).toEqual(installed);
   expect(recoveryUpgrade(doc,j)).toEqual(revision);
+  // A resume comes through operate with a false proposal.
+  expect(recoveryUpgrade(doc,j,false)).toEqual(revision);
   expect(j.used).toEqual(used);
   expect(retryStatus(j)).toEqual(retry);
 },30000);

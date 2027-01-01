@@ -29,3 +29,5 @@ flowchart LR
 ```
 
 Read [the operating limits](../docs/specs/hardware-aware-preparation.md) and [the scheduling guide](sustained-throughput.md). Check one [physical filing](pair-finder.md) against its archive before interpreting a high preparation rate as more completed work.
+
+If the first hardware release stopped while reading the installed profile, check the [linked correction](../docs/specs/hardware-aware-preparation.md) before interpreting an empty queue. A process ID alone cannot establish that new work was admitted.

@@ -457,6 +457,7 @@ const desktopRelease = '22e2451d66362b42079467033dcb6f6409026936717cacb5d8149243
 const overnightRelease = '1ea9323e99251f17e3cfb66e5d054671329598574390c57fd9f830cc78af518c';
 
 export function recoveryKey(revision) {
+  if (revision.profileRecovery) return 'profile-upgrade';
   if (revision.hardwareRecovery) return 'hardware-upgrade';
   if (revision.adaptiveRecovery) return 'adaptive-upgrade';
   if (revision.canonicalRecovery) return 'canonical-upgrade';
@@ -501,6 +502,10 @@ export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filena
   // A second --scale-recovery after the ten-worker cache handoff is a
   // new receipt. Never rewrite the original scale grant or its cache successor.
   const boost = scale && !!j.get('cache-upgrade');
+  // Only the first installed RFC 0032 release needs a distinct correction.
+  // Its receipt stays byte-for-byte intact, including failed startup history.
+  const firstHardware='8974f1bc0d84c948b743270e5e11cbdb50abce755bf22af08f43e766ccdfca6f';
+  const correcting=j.get('hardware-upgrade')?.release===firstHardware;
   const chain = [
     ['routine', routine, routineRelease],
     ['throughput', throughput, throughputRelease],
@@ -519,7 +524,8 @@ export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filena
     ['ballot', !!proposal?.ballots, 'c652be3d6773a7689df60a24e7a6783472b48ae10cc37cd58de2cf45ae7c6282'],
     ['canonical', !!proposal?.canonicalFilenames, '19cada0ecbefecb829d621f9118082a1bbac7f8c964bcfb861448b331f2deaf9'],
     ['adaptive', !!proposal?.adaptiveRecovery, '7bf9fc7234602e9877b4c5f79347c7601f8ef9842b5854937b0ca26ac5d35749'],
-    ['hardware', !!proposal?.hardwareRecovery],
+    ['hardware', !correcting && !!proposal?.hardwareRecovery, firstHardware],
+    ['profile', correcting && !!proposal?.hardwareRecovery],
   ];
   const last = chain.findLastIndex(([name, requested]) => requested || j.get(name + '-upgrade'));
   for (const [name] of chain.slice(last + 1))
@@ -550,9 +556,14 @@ function linkedUpgrade(doc, j, name, prior, version, proposal, stoppedTip) {
     : name === 'worker' || name === 'overnight' || name === 'scale' || name === 'boost' ? upgradedWorkers : prior.workers;
   const revision = { ...prior, workers, release: version, predecessor: digest(prior),
     stoppedTip: proposal ? stoppedTip : installed.stoppedTip, [name + 'Recovery']: true };
+  if(name==='profile'){
+    check(prior.hardwareRecovery && prior.adaptiveRecovery &&
+      (!proposal || proposal.resourceProfile===prior.resourceProfile),
+      'Preserve the reviewed hardware profile.');
+  }
   if(name==='hardware'){
     revision.level=proposal?j.get('status')?.level:installed.level;
-    revision.resourceProfile=(proposal??installed).resourceProfile;
+    revision.resourceProfile=(proposal || installed).resourceProfile;
     check(prior.adaptiveRecovery&&prior.independentRecovery&&Number.isSafeInteger(revision.level)&&revision.level>=prior.level&&
       ['interactive','balanced','intensive'].includes(revision.resourceProfile),'Missing adaptive grant or valid resource profile.');
   }
@@ -619,7 +630,7 @@ function checkDrained(doc, j, proposal, revision, key, installed) {
   const boosting = key === 'boost-upgrade';
   const independent = key === 'independent-upgrade';
   const ballot = key === 'ballot-upgrade';
-  const canonical = key === 'canonical-upgrade', adaptive = key === 'adaptive-upgrade', hardware = key === 'hardware-upgrade';
+  const canonical = key === 'canonical-upgrade', adaptive = key === 'adaptive-upgrade', hardware = key === 'hardware-upgrade' || key === 'profile-upgrade';
   const level = caching || boosting || independent || ballot || canonical || adaptive || hardware ? revision.level : scaling ? 2 : 1;
   if (independent || ballot || canonical || adaptive || hardware) check(status?.state === 'paused' && status.levelRecovery === 'auto' &&
     status.cacheRecovery === 'auto' && schedule?.mode === 'auto' && schedule.sharedWorkers === upgradedWorkers &&

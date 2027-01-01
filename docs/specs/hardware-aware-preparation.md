@@ -35,3 +35,5 @@ Each lookup follows the original source stamp and hash checks. Bind source diges
 Run `npm run evals:preparation` with isolated fixtures. The recorder compares URL, method and exact body for Luna and Meta, including a short final group, historical labels, a guest curator, resumed work and a repair. The remaining tests cover limits, pressure, source changes, symlinks, eviction, disk reserve, physical filing and upgrade lineage.
 
 An offline check repeated one ten-image group five times with a short sample context and a 2048-pixel, quality-100 render. Median times were 10.851 s serial, 3.429 s balanced cold and 0.611 s warm. Every pair matched the baseline byte for byte. These are local preparation measurements on one group. Check live rates separately using matched windows with similar backlog, service health and cache mix.
+
+When resuming, an absent or false proposal reads the installed profile. Projects that installed the initial hardware release require one more stopped preview of the same profile. Retain the original receipt and append a linked correction. Verify both the ordinary command path and the receipt reader.
