@@ -7,6 +7,7 @@ import { check, digest } from '../core/anthropic.js';
 import { makeGroups, roles } from '../core/pairedPlan.js';
 import { DEFAULT_PROMPT_PATH } from '../templates.js';
 import { peoplePaths } from '../selectionPeople.js';
+import {validateResources} from '../core/resourcePolicy.js';
 import { destination } from '../study/store.js';
 import { exclusive, Journal, put, readSafe } from './journal.js';
 import { resolveInput, inventory, prepareItem, checkInventory } from './inputs.js';
@@ -147,6 +148,10 @@ export function checkPlan(plan, scan) {
           : plan.runtime === runtimeDigest()),
       'Policy or paired implementation changed.'
     );
+    if(plan.policy.resourceProfile) {
+      validateResources({'resource-profile':plan.policy.resourceProfile});
+      check(plan.policy.throughputPolicy==='adaptive','Missing adaptive scheduling.');
+    }
     if(plan.policy.throughputPolicy) check(plan.policy.schedule==='auto' && plan.policy.throughputPolicy==='adaptive' &&
       Number.isInteger(plan.policy.throughputFeatures)&&plan.policy.throughputFeatures>=1&&plan.policy.throughputFeatures<=7,
       'Invalid preparation policy.');
@@ -202,6 +207,9 @@ export function runtimeDigest() {
       './queues.js',
       './performance.js',
       './preparedQueue.js',
+      './hardware.js',
+      './imageStore.js',
+      '../core/resourcePolicy.js',
       '../core/preparationPolicy.js',
       '../core/serviceHealth.js',
       '../core/pairPolicy.js',
@@ -226,9 +234,11 @@ export function verifyText(plan) {
 }
 
 // Prepare once per group, share those exact bytes, and discard after the two sends.
-export async function buildGroup(group, map, context, binding, failures, record) {
-  const items = [];
-  for (const id of group.ids) items.push(await prepareItem(map.get(id), binding, failures, record));
+export async function buildGroup(group, map, context, binding, failures, record, hardware) {
+  const prepare = id => prepareItem(map.get(id), binding, failures, record, hardware?.store);
+  // Deferred first verification can update an image hold. Preserve its exact failure order.
+  const items = hardware && !failures ? await hardware.pool.ordered(group.ids,prepare) : [];
+  if (!hardware || failures) for (const id of group.ids) items.push(await prepare(id));
   if (failures?.length) return null; // All peers were checked. Never construct a shortened request.
   const start=performance.now();
   const args = { group: { ...group, items }, context };
@@ -261,6 +271,10 @@ export async function verifyLuna(group, wire) {
 
 export async function planPair(o, env) {
   const v2 = !!o.policy;
+  if(o['resource-profile']){
+    validateResources(o);
+    check(o['throughput-policy']==='adaptive','Use adaptive scheduling with resource profiles.');
+  }
   if(o['throughput-policy']) check(v2&&o.basis==='fresh'&&(o.schedule??'auto')==='auto'&&
     ['adaptive','classic'].includes(o['throughput-policy']),'Use automatic fresh v2 for adaptive preparation.');
   if(o['throughput-features']) check(o['throughput-policy']==='adaptive'&&/^[1-7]$/.test(o['throughput-features']),
@@ -293,7 +307,7 @@ export async function planPair(o, env) {
           'no-people',
           'schedule',
           'level-recovery',
-          'cache-recovery','throughput-policy','throughput-features',
+          'cache-recovery','throughput-policy','throughput-features','resource-profile',
         ].includes(k)
       ),
       'Set all caps and stop conditions inside the v2 policy.'
@@ -302,6 +316,7 @@ export async function planPair(o, env) {
     check(fs.realpathSync(policyPath) === policyPath, 'Use the original private policy file.');
     policyHash = fileHash(policyPath);
     Object.assign(policy, readTerms(readSafe(policyPath), o.schedule ?? 'auto'));
+    if(o['resource-profile'])policy.resourceProfile=o['resource-profile'];
     if(o['throughput-policy']==='adaptive')Object.assign(policy,{throughputPolicy:'adaptive',throughputFeatures:Number(o['throughput-features']??7)});
     if (o['cache-recovery']) Object.assign(policy,{cacheRecovery:'auto',cachePolicy:exposure()});
     if (o['level-recovery']) {

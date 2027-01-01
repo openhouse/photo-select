@@ -1,4 +1,5 @@
 // RFC 0025. Parsing and comparison have no side effects or implicit environmental defaults.
+import {validateResources,resourceOptions} from './resourcePolicy.js';
 import { parseArgs } from 'node:util';
 import { check, digest } from './anthropic.js';
 import { CURATORS } from './knowledgeLive.js';
@@ -17,7 +18,7 @@ const required = [
   'context',
 ];
 const options = Object.fromEntries([
-  ...[...required, 'curators', 'provider', 'schedule', 'workspace', 'people-file', 'review', 'retry-limit', 'level-recovery', 'cache-recovery','throughput-policy'].map((name) => [
+  ...[...required, 'curators', 'provider', 'schedule', 'workspace', 'people-file', 'review', 'retry-limit', 'level-recovery', 'cache-recovery','throughput-policy','resource-profile',...resourceOptions].map((name) => [
     name,
     { type: 'string' },
   ]),
@@ -86,6 +87,8 @@ export function parseShortcut(argv) {
   check(['auto', 'lend', 'fixed'].includes(schedule), 'Use --schedule auto, lend or fixed.');
   check(!(v['people-file'] && v['no-people']), 'Cannot combine --people-file and --no-people.');
   micros(v['budget-usd']);
+  validateResources(v);
+  if(v['resource-profile'])v['throughput-policy']='adaptive';
   if(v['throughput-policy'])check(schedule==='auto'&&['classic','adaptive'].includes(v['throughput-policy']),'Use --throughput-policy adaptive or classic with --schedule auto.');
   if (v['cache-recovery'] !== undefined) check(v['cache-recovery'] === 'auto' && schedule === 'auto',
     'Use --cache-recovery auto with --schedule auto.');
@@ -94,6 +97,8 @@ export function parseShortcut(argv) {
   check(limit === undefined || (/^[1-9]\d*$/.test(limit) && Number(limit) <= 140000),
     'Use --retry-limit with a positive number of requests up to 140000.');
   const result = {
+    ...(v['resource-profile']&&{resourceProfile:v['resource-profile'],
+      resourceArgs:resourceOptions.flatMap(k=>v[k]?['--'+k,v[k]]:[])}),
     dir: v.dir,
     ...(v['throughput-policy']&&{throughputPolicy:v['throughput-policy']}),
     ...(v['cache-recovery'] && {cacheRecovery:'auto'}),
@@ -141,6 +146,7 @@ export function compareShortcut(o, { plan }) {
       (!o.peopleFile || o.peopleFile === inv.peopleFile),
     'People settings changed.'
   );
+  check(!o.resourceProfile || policy.resourceProfile,'Review the resource plan or stopped upgrade first.');
   check(o.throughputPolicy!=='adaptive'||policy.throughputPolicy==='adaptive','Review the adaptive plan or stopped upgrade first.');
   check(!o.cacheRecovery || policy.cacheRecovery === 'auto', 'Review a stopped cache recovery upgrade first.');
   check(o.workers === policy.sharedWorkers && o.schedule === policy.schedule, 'Workers or schedule changed.');

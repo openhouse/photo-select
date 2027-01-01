@@ -296,7 +296,7 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
   let cold = false;
   const preparing = new Map(), recent = new Map();
   const local = localPreparations(ctx.perGroup ? undefined :
-    (_, g) => buildGroup(g, ctx.map, ctx.text,undefined,undefined,perf?.record),
+    (_, g) => buildGroup(g, ctx.map, ctx.text,undefined,undefined,perf?.record,perf?.hardware),
     perf ? ()=>perf.limit : undefined);
   const build=(i,urgent,speculative=false)=>perf?
     perf.build(groups[i],()=>local(ctx,groups[i],i,urgent),speculative):local(ctx,groups[i],i,urgent);
@@ -621,7 +621,7 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     }
     settling = roles.some((r) => active[r] !== limits[r]);
     perf?.waiting(starved);
-    if(!stress && running()&&!starved)prefetch();
+    if(!stress && running()&&(!starved||perf?.hardware))prefetch();
   }
   // Other lanes may have released reservations or left a late saved reply.
   // Revisit only blocked groups. Loop again only if a new slot was funded.

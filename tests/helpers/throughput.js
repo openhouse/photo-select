@@ -35,7 +35,7 @@ export async function synthetic(run) {
       const pair=await buildGroup(g,map,text);
       g.hashes=[pair.luna.requestHash,pair.meta.requestHash];
     }
-    const ctx={id,text,map,hostPressure:()=>null,level:1,independent:true,keys:{luna:'fake-key-a',meta:'fake-key-b'}};
+    const ctx={id,text,map,hardware:{'image-cache-dir':base+'/verified-cache'},hostPressure:()=>null,level:1,independent:true,keys:{luna:'fake-key-a',meta:'fake-key-b'}};
     await run(async (workers,features={},options={})=>{
       const work=fs.mkdtempSync(path.join(base,'case-'));
       const dir=folder(work,'level-001');

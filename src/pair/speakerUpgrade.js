@@ -20,6 +20,8 @@ const desktopWorkers = 10;
 
 export function workerPolicy(policy, revision, plan, expectedRelease) {
   const n = revision.workers;
+  if(revision.hardwareRecovery) check(revision.hardwareRecovery===true&&revision.adaptiveRecovery===true&&
+    ['interactive','balanced','intensive'].includes(revision.resourceProfile),'Invalid resource profile or predecessor.');
   if(revision.adaptiveRecovery) check(revision.canonicalRecovery===true&&revision.adaptiveRecovery===true&&
     revision.independentRecovery===true&&revision.throughputPolicy==='adaptive'&&revision.throughputFeatures===7,
     'Expected the original filename release and unchanged independent readers.');
@@ -52,7 +54,7 @@ export function workerPolicy(policy, revision, plan, expectedRelease) {
         : revision.workerRecovery === true ? n === upgradedWorkers : n <= 256),
     'Check the worker upgrade and release.'
   );
-  return { ...policy, ...(revision.adaptiveRecovery&&{throughputPolicy:'adaptive',throughputFeatures:7}), ...(revision.independentRecovery && {independentReaders:true}),
+  return { ...policy, ...(revision.hardwareRecovery&&{resourceProfile:revision.resourceProfile}), ...(revision.adaptiveRecovery&&{throughputPolicy:'adaptive',throughputFeatures:7}), ...(revision.independentRecovery && {independentReaders:true}),
     ...(revision.cacheRecovery && {cacheRecovery:'auto',cachePolicy:exposure()}), sharedWorkers: n, workers: { luna: n, meta: n } };
 }
 
@@ -455,6 +457,7 @@ const desktopRelease = '22e2451d66362b42079467033dcb6f6409026936717cacb5d8149243
 const overnightRelease = '1ea9323e99251f17e3cfb66e5d054671329598574390c57fd9f830cc78af518c';
 
 export function recoveryKey(revision) {
+  if (revision.hardwareRecovery) return 'hardware-upgrade';
   if (revision.adaptiveRecovery) return 'adaptive-upgrade';
   if (revision.canonicalRecovery) return 'canonical-upgrade';
   if (revision.ballotRecovery) return 'ballot-upgrade';
@@ -515,7 +518,8 @@ export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filena
     ['independent', independent, 'c169e30d773e4c495d2b3c115af4d39fc96957781c031efcdf4b74891cc8c961'],
     ['ballot', !!proposal?.ballots, 'c652be3d6773a7689df60a24e7a6783472b48ae10cc37cd58de2cf45ae7c6282'],
     ['canonical', !!proposal?.canonicalFilenames, '19cada0ecbefecb829d621f9118082a1bbac7f8c964bcfb861448b331f2deaf9'],
-    ['adaptive', !!proposal?.adaptiveRecovery],
+    ['adaptive', !!proposal?.adaptiveRecovery, '7bf9fc7234602e9877b4c5f79347c7601f8ef9842b5854937b0ca26ac5d35749'],
+    ['hardware', !!proposal?.hardwareRecovery],
   ];
   const last = chain.findLastIndex(([name, requested]) => requested || j.get(name + '-upgrade'));
   for (const [name] of chain.slice(last + 1))
@@ -546,6 +550,12 @@ function linkedUpgrade(doc, j, name, prior, version, proposal, stoppedTip) {
     : name === 'worker' || name === 'overnight' || name === 'scale' || name === 'boost' ? upgradedWorkers : prior.workers;
   const revision = { ...prior, workers, release: version, predecessor: digest(prior),
     stoppedTip: proposal ? stoppedTip : installed.stoppedTip, [name + 'Recovery']: true };
+  if(name==='hardware'){
+    revision.level=proposal?j.get('status')?.level:installed.level;
+    revision.resourceProfile=(proposal??installed).resourceProfile;
+    check(prior.adaptiveRecovery&&prior.independentRecovery&&Number.isSafeInteger(revision.level)&&revision.level>=prior.level&&
+      ['interactive','balanced','intensive'].includes(revision.resourceProfile),'Missing adaptive grant or valid resource profile.');
+  }
   if(name==='adaptive'){
     revision.level=proposal?j.get('status')?.level:installed.level;
     check(prior.canonicalRecovery && prior.independentRecovery && Number.isSafeInteger(revision.level) &&
@@ -609,9 +619,9 @@ function checkDrained(doc, j, proposal, revision, key, installed) {
   const boosting = key === 'boost-upgrade';
   const independent = key === 'independent-upgrade';
   const ballot = key === 'ballot-upgrade';
-  const canonical = key === 'canonical-upgrade', adaptive = key === 'adaptive-upgrade';
-  const level = caching || boosting || independent || ballot || canonical || adaptive ? revision.level : scaling ? 2 : 1;
-  if (independent || ballot || canonical || adaptive) check(status?.state === 'paused' && status.levelRecovery === 'auto' &&
+  const canonical = key === 'canonical-upgrade', adaptive = key === 'adaptive-upgrade', hardware = key === 'hardware-upgrade';
+  const level = caching || boosting || independent || ballot || canonical || adaptive || hardware ? revision.level : scaling ? 2 : 1;
+  if (independent || ballot || canonical || adaptive || hardware) check(status?.state === 'paused' && status.levelRecovery === 'auto' &&
     status.cacheRecovery === 'auto' && schedule?.mode === 'auto' && schedule.sharedWorkers === upgradedWorkers &&
     roles.every(r => schedule.sending?.[r] === 0), 'Drain the cache-enabled worker pool first.');
   if (boosting) check(status?.state === 'paused' && status.levelRecovery === 'auto' &&
@@ -628,6 +638,7 @@ function checkDrained(doc, j, proposal, revision, key, installed) {
   if (!revision.directCache || working) checkDestination(doc, working);
   const expected = { plan, launch, workers, release };
   if (adaptive) expected.adaptiveRecovery = true;
+  if (hardware) Object.assign(expected,{hardwareRecovery:true,resourceProfile:revision.resourceProfile});
   if (canonical) expected.canonicalFilenames = true;
   if (ballot) expected.ballots = revision.ballots;
   if (independent) expected.newRetryLimit = revision.retryPolicy.limit;

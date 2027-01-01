@@ -175,3 +175,8 @@ it('accepts only automatic paired tuning and rejects conflicting masks',()=>{
   expect(()=>parseShortcut(argv({'throughput-policy':'adaptive',schedule:'fixed'}))).toThrow();
   expect(()=>parseShortcut(argv({'throughput-policy':'fast'}))).toThrow();
 });
+it('accepts resource profiles for automatic adaptive selection only',()=>{
+  expect(parseShortcut(argv({'resource-profile':'balanced'}))).toMatchObject({resourceProfile:'balanced',throughputPolicy:'adaptive'});
+  for(const args of [{'resource-profile':'other'},{'resource-profile':'interactive',schedule:'fixed'},{'image-concurrency':'9999'}])
+    expect(()=>parseShortcut(argv(args))).toThrow();
+});

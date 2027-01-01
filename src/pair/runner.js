@@ -383,6 +383,7 @@ export async function execute(doc, cmd, o, env, journal) {
     autoLevel: modern && !!(plan.policy.levelRecovery || j.get('level-upgrade')?.levelRecovery),
     recoverService: modern && !pilot && !o.replace,
     classic: o['throughput-policy']==='classic',
+    hardware: o,
     lanes: {},
     responseIds: new Set(),
     text: plan.context ? fs.readFileSync(plan.context, 'utf8') : '',

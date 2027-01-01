@@ -1,3 +1,4 @@
+import {validateResources,resourceOptions} from '../core/resourcePolicy.js';
 import { parseArgs } from 'node:util';
 import { check } from '../core/anthropic.js';
 import { auditLuna } from './adopt.js';
@@ -10,6 +11,9 @@ photo-select pair plan --dir DIR --workspace NEW --basis fresh|catch-up --policy
   [--context FILE] [--curators CSV] [--people-file FILE] [--people-policy FILE] [--seed TEXT]
 photo-select pair takeover --workspace DIR --approve PLAN_DIGEST [--accept-replacements]
 photo-select pair ready --workspace DIR
+Paired automatic plan, upgrade, run or resume: --resource-profile interactive|balanced|intensive
+  Run or resume overrides: --image-concurrency N --native-threads N --prepared-groups N
+  --preparation-memory-mib N --image-cache verified|off --image-cache-dir PATH --image-cache-max-gib N
 photo-select pair verify --workspace DIR [--isolate-decode-errors [--per-group] [--first-group N] [--upgrade-plan PLAN_DIGEST]]
 photo-select pair pilot --workspace DIR --approve PILOT_DIGEST --accept-private-inputs
   --accept-retention --allow-cold --allow-repair [--replace ATTEMPT]
@@ -85,6 +89,8 @@ function options(cmd, args) {
     run: [['workspace', 'approve', 'skip-editorial-review', 'working-root', 'cache-recovery', 'throughput-policy', 'retry-limit'], consent],
     resume: [['workspace', 'approve', 'replace', 'skip-editorial-review', 'working-root', 'approve-intake', 'intake-people-file', 'cache-recovery', 'throughput-policy', 'retry-limit'], [...consent, 'defer-meta']],
   }[cmd] ?? [[], []];
+  if (['plan','upgrade','run','resume'].includes(cmd)) strings.push('resource-profile');
+  if (['run','resume'].includes(cmd)) strings.push(...resourceOptions);
   check(strings.length, 'Unknown paired command. Use pair --help.');
   const kinds = Object.fromEntries([
     ...strings.map((k) => [k, { type: 'string' }]),
@@ -95,6 +101,8 @@ function options(cmd, args) {
     tokens.length === Object.keys(values).length && Object.values(values).every(Boolean),
     'Duplicate or empty option.'
   );
+  validateResources(values);
+  if(values['resource-profile'] && cmd!=='upgrade')values['throughput-policy']='adaptive';
   check(cmd === 'audit' ? values.dir : values.workspace, 'Specify the directory or workspace.');
   if (values['throughput-policy']) check(values['throughput-policy']==='adaptive' ||
     (cmd!=='upgrade'&&values['throughput-policy']==='classic'),'Use --throughput-policy adaptive or classic. Upgrades require adaptive.');
@@ -104,9 +112,9 @@ function options(cmd, args) {
   if (cmd === 'upgrade') {
     check(values.approve && values.release && values.workers,
       'Specify the original plan, reviewed release and worker count.');
-    if (values['accept-preview']) check((values['throughput-policy'] || values['level-recovery'] || values['scale-recovery'] || values['independent-recovery'] || values['canonical-filenames'] || values['cache-recovery']) && !values['dry-run'] &&
+    if (values['accept-preview']) check((values['resource-profile'] || values['throughput-policy'] || values['level-recovery'] || values['scale-recovery'] || values['independent-recovery'] || values['canonical-filenames'] || values['cache-recovery']) && !values['dry-run'] &&
       /^[0-9a-f]{64}$/.test(values['accept-preview']), 'Use the exact recovery preview digest.');
-    const stopped = ['transport-recovery', 'working-root', 'recover-held', 'recover-filename', 'routine-recovery', 'throughput-recovery', 'capacity-recovery', 'worker-recovery', 'deferral-recovery','backoff-recovery','desktop-recovery','overnight-recovery','daytime-recovery','level-recovery','scale-recovery','independent-recovery','canonical-filenames','cache-recovery','throughput-policy']
+    const stopped = ['transport-recovery', 'working-root', 'recover-held', 'recover-filename', 'routine-recovery', 'throughput-recovery', 'capacity-recovery', 'worker-recovery', 'deferral-recovery','backoff-recovery','desktop-recovery','overnight-recovery','daytime-recovery','level-recovery','scale-recovery','independent-recovery','canonical-filenames','cache-recovery','throughput-policy','resource-profile']
       .filter(key => values[key]);
     check(stopped.length === Number(!!values['stopped-tip']) && !(stopped.length && values['service-recovery']),
       'Specify exactly one recovery and its stopped tip.');

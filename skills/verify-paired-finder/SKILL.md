@@ -39,3 +39,7 @@ Follow [paired recovery](../../docs/specs/paired-recovery.md). Check warnings ag
 ## Verify a throughput handoff
 
 Separate the initial archive check from new curation. Save the paused count, confirm the [scheduler policy](../../docs/specs/sustained-throughput.md), and sample a newly joined group against its physical keep and aside files. Reuse verified ballots on either side. Queue occupancy, completed local rendering and provider sends do not prove a file move. A held group must stay out of the next level. Check that a mixed completed cut advances only after all required evidence and physical files agree.
+
+## Hardware-aware preparation
+
+Keep the verified JPEG cache outside every photograph tree. Confirm original hashes still match on warm reads. Verify newly joined groups against the votes and archive. Each photograph must appear in one working destination only. Never count cached JPEGs as new inputs, archive backups or filed photographs. See the [operating contract](../../docs/specs/hardware-aware-preparation.md).

@@ -64,6 +64,7 @@ async function prepare(o, env, home, workspace) {
       o.curators,
       '--schedule',
       o.schedule,
+      ...(o.resourceProfile ? ['--resource-profile',o.resourceProfile] : []),
       ...(o.throughputPolicy ? ['--throughput-policy',o.throughputPolicy] : []),
       ...(o.cacheRecovery ? ['--cache-recovery','auto'] : []),
       ...(o.levelRecovery ? ['--level-recovery', 'auto'] : []),
@@ -122,6 +123,7 @@ export async function shortcut(args, env = {}) {
   const call = async (cmd, ...flags) => {
     env.signal?.throwIfAborted();
     const args = ['--workspace', workspace, ...flags,
+      ...(['run','resume'].includes(cmd)&&o.resourceProfile ? ['--resource-profile',o.resourceProfile,...o.resourceArgs] : []),
       ...(['run','resume'].includes(cmd)&&o.throughputPolicy ? ['--throughput-policy',o.throughputPolicy] : [])];
     if (!o.verbose || !out.isTTY || !['run', 'resume', 'pilot'].includes(cmd))
       return main([cmd, ...args], env);

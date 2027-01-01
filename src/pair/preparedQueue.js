@@ -52,7 +52,8 @@ export class PreparedQueue {
   }
 }
 
-export function reservePreparation(group,items,contextBytes){
+export function reservePreparation(group,items,contextBytes,config){
+  const rawSizes=[];
   let raw=0,images=0;
   for(const id of group.ids){
     const item=items.get(id);
@@ -60,10 +61,17 @@ export function reservePreparation(group,items,contextBytes){
     // Deferred rendering has no JPEG size yet. Leave room for only this
     // foreground preparation until the real size is pinned by checkGroup.
     if(!Number.isSafeInteger(size)||size<0||!Number.isSafeInteger(item?.preparedBytes)||
-       item.preparedBytes<1)return 256*1024*1024+1;
+       item.preparedBytes<1)return (config?.ceiling??256*1024*1024)+1;
     raw=Math.max(raw,size);
+    if(config)rawSizes.push(size);
     images+=item.preparedBytes;
   }
   // Peak original, JPEGs, two base64 JSON representations and text copies.
+  if(config) {
+    // Allow concurrent input buffers, native scratch and output pixels in addition
+    // to serialized representations. RSS and event lag still gate native pressure.
+    raw=rawSizes.sort((a,b)=>b-a).slice(0,config.images).reduce((s,x)=>s+x,0);
+    raw+=Math.min(config.images,rawSizes.length)*24*1024**2;
+  }
   return raw + 8*images + 6*contextBytes + 512*1024;
 }

@@ -72,6 +72,21 @@ if [ "${1:-}" = "pair" ] && [ "${2:-}" = "readback" ]; then
   exec node "$SCRIPT_DIR/scripts/pair-readback.mjs" "$@"
 fi
 
+# libuv reads this once. Leave ordinary invocations unchanged.
+if [ "$paired" = true ] || [ "${1:-}" = "pair" ]; then
+  profile=""
+  previous=""
+  for arg in "$@"; do
+    if [ "$previous" = "--resource-profile" ]; then profile="$arg"; fi
+    case "$arg" in --resource-profile=*) profile="${arg#*=}" ;; esac
+    previous="$arg"
+  done
+  case "$profile" in
+    interactive) export UV_THREADPOOL_SIZE="${UV_THREADPOOL_SIZE:-8}" ;;
+    balanced|intensive) export UV_THREADPOOL_SIZE="${UV_THREADPOOL_SIZE:-16}" ;;
+  esac
+fi
+
 if [ "${1:-}" = "pair" ]; then
   export DOTENV_CONFIG_PATH="$SCRIPT_DIR/.env"
   cd "$TARGET_DIR"

@@ -43,10 +43,10 @@ export function restoreChecks(p, j) {
 }
 
 export async function checkGroup(ctx, g, index) {
-  if(g.late) return buildGroup(g,ctx.map,ctx.text);
+  if(g.late) return buildGroup(g,ctx.map,ctx.text,undefined,undefined,ctx.performance?.record,ctx.performance?.hardware);
   const errors = [];
   const isolate = g.pending && !g.proof && g.legacy === 'fresh';
-  const wires = await buildGroup(g, ctx.map, ctx.text, ctx.plan.inv, isolate ? errors : undefined,ctx.performance?.record);
+  const wires = await buildGroup(g, ctx.map, ctx.text, ctx.plan.inv, isolate ? errors : undefined,ctx.performance?.record,ctx.performance?.hardware);
   if (!g.pending) return wires;
   const key = 'group-check-' + index;
   check(!ctx.j.get(key) && !ctx.j.get('1-' + index), 'Unexpected prior group activity.');

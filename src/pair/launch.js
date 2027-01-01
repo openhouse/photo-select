@@ -333,9 +333,10 @@ async function operate(doc, j, cmd, o, env) {
   const proposed = cmd === 'upgrade' && { plan:o.approve, launch:j.get('launch')?.digest,
     workers:positive(o.workers, MAX_PAIR_WORKERS), release:o.release };
   const recovery = o['service-recovery'] || o['transport-recovery'];
+  if (proposed && o['resource-profile']) Object.assign(proposed,{hardwareRecovery:true,resourceProfile:o['resource-profile']});
   if (proposed && o['throughput-policy']) proposed.adaptiveRecovery=true;
   if (proposed && o['canonical-filenames']) proposed.canonicalFilenames = true;
-  const recover = proposed?.adaptiveRecovery || o['canonical-filenames'] || o['recover-held'] || o['recover-filename'] || o['routine-recovery'] ||
+  const recover = proposed?.hardwareRecovery || proposed?.adaptiveRecovery || o['canonical-filenames'] || o['recover-held'] || o['recover-filename'] || o['routine-recovery'] ||
     o['throughput-recovery'] || o['capacity-recovery'] || o['worker-recovery'] || o['deferral-recovery'] || o['backoff-recovery'] || o['desktop-recovery'] || o['overnight-recovery'] || o['daytime-recovery'] || o['level-recovery'] || o['scale-recovery'] || o['independent-recovery'] || (proposed && o['cache-recovery']);
   if (proposed && (o['overnight-recovery'] || o['independent-recovery'])) proposed.newRetryLimit = positive(o['new-retry-limit']);
   const heldPass = recoveryUpgrade(doc, j, recover && proposed,
@@ -358,6 +359,8 @@ async function operate(doc, j, cmd, o, env) {
     const policy = checkUpgrade(doc,j,revision);
     p.policy = { ...policy, implementation:implementation() };
   } else check(!fs.existsSync(receiptFile),'Missing upgrade record.');
+  if(['run','resume'].includes(cmd) && o['resource-profile'])
+    check(p.policy.resourceProfile,'Review the hardware plan or stopped upgrade first.');
   if(['run','resume'].includes(cmd) && o['throughput-policy']==='adaptive')
     check(p.policy.throughputPolicy==='adaptive' && !o.replace, 'Review the adaptive plan or stopped upgrade first.');
   if (['run','resume'].includes(cmd) && o['cache-recovery'])

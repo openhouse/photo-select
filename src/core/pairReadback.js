@@ -230,6 +230,9 @@ export function progress({ rows, status, schedule: q, policy, imageHolds, full, 
   const review = holds + ' response groups held · ' + imageHolds + ' photos on image hold';
   return [
     'Level ' + level + ' · ' + count(filed) + ' / ' + count(photos) + ' photos paired · ' + pct + '% · ' + clean(state) + snapshot,
+    ...(perf?.hardware ? ['Images '+perf.hardware.activeImages+'/'+perf.hardware.images+
+      ' · '+perf.hardware.profile+' · '+Math.round(perf.hardware.capacity/1048576)+' MiB budget · '+
+      perf.hardware.hits+' JPEG hits / '+perf.hardware.misses+' misses · '+perf.hardware.denied+' waits']:[]),
     ...(perf?['Preparation '+perf.active+'/'+perf.limit+' · '+perf.ready+' ready · '+(perf.retained/1048576).toFixed(1)+' MiB · '+perf.photosPerHour+' photos/hour',
       'Luna '+perf.health.luna+' · Meta '+perf.health.meta+' · local admission wait '+Math.round(perf.starvedMs/1000)+'s · '+(perf.constraint??'collecting evidence')]:[]),
     ...(q?.level === level && Object.keys(q.pauses).length ? ['Paused readers · ' + roles.filter((r) => q.pauses[r]).join(', ')] : []),

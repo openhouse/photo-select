@@ -54,3 +54,17 @@ it('rechecks exact bytes after discarding the queue, reopening the journal and a
     }
   });
 },150000);
+it('matches both frozen requests across hardware profiles, reuse, interruption and repair',async()=>{
+  await synthetic(async run=>{
+    for (const resourceProfile of ['interactive','balanced','intensive']){
+      const policy={throughputPolicy:'adaptive',throughputFeatures:7,resourceProfile};
+      const cold=await run(10,policy);
+      compare(cold.calls);
+      const first=cold.schedule.performance.hardware;
+      expect(first.writes+first.hits).toBeGreaterThan(0);
+      const warm=await run(10,policy,{interrupt:true,repair:'meta-1'});
+      compare(warm.calls,[...frozen,{...frozen.find(x=>x.key==='meta-1'),key:'meta-1-repair'}]);
+      expect(warm.schedule.performance.hardware.hits).toBeGreaterThan(0);
+    }
+  });
+},60000);

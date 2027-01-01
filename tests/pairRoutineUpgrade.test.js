@@ -555,7 +555,7 @@ it('previews a drained worker handoff and pins the reviewed recovery policy with
   expect(readSafe(path.join(root,'worker-upgrade.json'))).toEqual(worker);
 },20000);
 
-it('requires the stopped canonical writer, preserves cumulative authority and installs adaptive only once',async()=>{
+it.each([false,true])('installs adaptive once and preserves authority with a hardware upgrade %s',async hardware=>{
   const {j,root,doc,link}=await atDaytime();
   const {exposure}=await import('../src/pair/cacheRecovery.js');
   const {installRecoveryUpgrade}=await import('../src/pair/speakerUpgrade.js');
@@ -588,8 +588,19 @@ it('requires the stopped canonical writer, preserves cumulative authority and in
   expect(()=>recoveryUpgrade(doc,j,offer,tip)).toThrow(/drain/i);
   expect(()=>recoveryUpgrade(doc,j,{...offer,newRetryLimit:5},j.hash)).toThrow();
   const used=structuredClone(j.used),retry=retryStatus(j);
-  const revision=recoveryUpgrade(doc,j,offer,j.hash);
+  let revision=recoveryUpgrade(doc,j,offer,j.hash);
   expect(checkUpgrade(doc,j,revision)).toMatchObject({throughputPolicy:'adaptive',throughputFeatures:7,sharedWorkers:2000});
+  if(hardware){
+    const baseline={...revision,release:'7bf9fc7234602e9877b4c5f79347c7601f8ef9842b5854937b0ca26ac5d35749'};
+    installRecoveryUpgrade(root,j,baseline);
+    const next={plan:doc.digest,launch:prior.launch,workers:2000,release:release(),hardwareRecovery:true,resourceProfile:'balanced'};
+    expect(()=>recoveryUpgrade(doc,j,next,tip)).toThrow();
+    expect(()=>recoveryUpgrade(doc,j,{...next,resourceProfile:'invalid'},j.hash)).toThrow();
+    expect(()=>recoveryUpgrade(doc,j,{...next,workers:10},j.hash)).toThrow();
+    revision=recoveryUpgrade(doc,j,next,j.hash);
+    expect(revision.predecessor).toEqual(digest(baseline));
+    expect(checkUpgrade(doc,j,revision)).toMatchObject({resourceProfile:'balanced',sharedWorkers:2000});
+  }
   installRecoveryUpgrade(root,j,revision);
   const installed=j.hash;
   installRecoveryUpgrade(root,j,revision);

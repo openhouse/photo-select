@@ -17,6 +17,7 @@
     "start": "photo-select",
     "knowledge": "node src/index.js --knowledge-live",
     "test": "vitest run",
+    "evals:preparation": "vitest run --no-cache --maxWorkers=2 --minWorkers=1 --testTimeout=40000 tests/pairHardware.test.js tests/pairRequestEquivalence.test.js tests/pairRoutineUpgrade.test.js tests/pairShortcutOptions.test.js tests/pairAdaptive.test.js tests/pairPhysicalRun.test.js",
     "evals:sustained": "vitest run tests/pairAdaptive.test.js tests/pairRequestEquivalence.test.js tests/pairPhysicalRun.test.js tests/pairShortcutOptions.test.js --no-cache --maxWorkers=2 --minWorkers=1 --testTimeout=40000 && node evals/paired-throughput.mjs",
     "evals:pair": "vitest run tests/pair*.test.js --maxWorkers=2 --minWorkers=1 && npm run evals:model-study",
     "evals:flex-recovery": "vitest run tests/rollingFlex.test.js tests/flexReaderHolds.test.js tests/reconcileDecisionTimestamps.test.js --maxWorkers=2 --minWorkers=1",

@@ -7,10 +7,12 @@ visibility: public-safe
 sensitivity: low
 last_reviewed: 2027-01-01
 canonical_path: wiki/sustained-throughput.md
-relations: [{type: uses_method, target: photo-select-sustained-throughput, href: "../docs/specs/sustained-throughput.md", context: "Interpret the adaptive measurements."}, {type: uses_method, target: photo-select-pair-scheduling, href: "pair-scheduling.md", context: "Follow both readers."}, {type: uses_method, target: photo-select-pair-finder, href: "pair-finder.md", context: "Check physical filing."}]
+relations: [{type: uses_method, target: photo-select-image-preparation, href: "hardware-aware-preparation.md", context: "Inspect the image pool."}, {type: uses_method, target: photo-select-sustained-throughput, href: "../docs/specs/sustained-throughput.md", context: "Interpret the adaptive measurements."}, {type: uses_method, target: photo-select-pair-scheduling, href: "pair-scheduling.md", context: "Follow both readers."}, {type: uses_method, target: photo-select-pair-finder, href: "pair-finder.md", context: "Check physical filing."}]
 ---
 
 # Where does the next group wait?
+
+[Image preparation](hardware-aware-preparation.md) explains the image slots and verified JPEG counts.
 
 The photographer sees a stalled percentage. First look at which reader still owes a decision. If Meta is done, a verified Luna vote may immediately complete a group. A Luna request in flight still occupies a slot. A photograph becomes visible in its next folder after the decisions have been joined and filed.
 
