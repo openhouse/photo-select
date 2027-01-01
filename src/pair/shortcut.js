@@ -12,6 +12,7 @@ import { freshPeople } from './freshPeople.js';
 import { put } from './journal.js';
 import { resolveProject } from './project.js';
 
+import { exposure } from './cacheRecovery.js';
 const terms = ['--accept-private-inputs', '--accept-retention', '--allow-cold', '--allow-repair'];
 const confirm = ['--confirm-editorial-review'];
 const transfers =
@@ -63,6 +64,8 @@ async function prepare(o, env, home, workspace) {
       o.curators,
       '--schedule',
       o.schedule,
+      ...(o.throughputPolicy ? ['--throughput-policy',o.throughputPolicy] : []),
+      ...(o.cacheRecovery ? ['--cache-recovery','auto'] : []),
       ...(o.levelRecovery ? ['--level-recovery', 'auto'] : []),
       '--policy',
       policy,
@@ -87,7 +90,8 @@ export async function shortcut(args, env = {}) {
     (state === 'fresh' && o.levelRecovery === 'auto');
   check(!o.levelRecovery || automatic || state === 'fresh', 'Existing plan requires a reviewed recovery upgrade.');
   const workingRoot = project.workingRoot ?? (automatic ? o.dir + ' — Photo Select' : undefined);
-  const info = { workspace, state, photos, ...(project.billingPending && {billingPending:project.billingPending}), ...(automatic && {levelRecovery:'auto', workingRoot}) };
+  const caching = policy?.cacheRecovery || (state === 'fresh' && o.cacheRecovery);
+  const info = { workspace, state, photos, ...((o.throughputPolicy||policy?.throughputPolicy)&&{throughputPolicy:o.throughputPolicy??policy.throughputPolicy}), ...(caching && {cacheRecovery:'auto',cachePolicy:exposure()}), ...(project.billingPending && {billingPending:project.billingPending}), ...(automatic && {levelRecovery:'auto', workingRoot}) };
   if (o.preflight)
     return {
       ...info,
@@ -117,7 +121,8 @@ export async function shortcut(args, env = {}) {
   const out = env.out ?? process.stdout;
   const call = async (cmd, ...flags) => {
     env.signal?.throwIfAborted();
-    const args = ['--workspace', workspace, ...flags];
+    const args = ['--workspace', workspace, ...flags,
+      ...(['run','resume'].includes(cmd)&&o.throughputPolicy ? ['--throughput-policy',o.throughputPolicy] : [])];
     if (!o.verbose || !out.isTTY || !['run', 'resume', 'pilot'].includes(cmd))
       return main([cmd, ...args], env);
     let result;

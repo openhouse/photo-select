@@ -115,3 +115,35 @@ describe.each(['luna', 'meta'])('saved %s ballots', (role) => {
     ]) expect(salvage(wire, body)).toBeNull();
   });
 });
+
+describe('reviewed Meta short-label ballots',()=>{
+  const names=Array.from({length:10},(_,i)=>'f'+i+'.jpg');
+  const cases=names.map((_,i)=>({filename:'P'+String(i+1).padStart(2,'0')+'.jpg',decision:'keep',reason:'Symmetry'}));
+  const labels={version:1,level:2,entries:names.map((f,i)=>[cases[i].filename,digest(f),digest('content'),digest('preview')])};
+  const wire={files:names,filenameHashes:names.map(digest),labels,role:'meta',roster:['A'],requestHash:digest('request'),
+    model_sha256:digest(PAIR_PROFILE.meta.model),reserveMicros:PAIR_PROFILE.meta.reserveMicros};
+  wire.labelBinding=digest([labels,wire.requestHash,wire.role,wire.roster,names]);
+  const txt=JSON.stringify({minutes:[{speaker:'A',text:'Intro'},...minutes],decisions:cases});
+  const raw=text=>({id:'meta-test',model:PAIR_PROFILE.meta.model,choices:[{finish_reason:'stop',message:{content:text}}],
+    usage:{prompt_tokens:50000,completion_tokens:100,prompt_tokens_details:{cached_tokens:0}}});
+  it.each([['"keep","condition":"keep"'],['"keep","decision_note":""'],['"keep","decision":"keep"'],['"keep","deci\\u0073ion":"keep"']])('checks a redundant member %s',async field=>{
+    const {reviewedMeta,readReceipt}=await import('../src/core/pairReceipt.js');
+    const source=raw(txt.replace('"keep"',field)),stamp=digest(source);
+    expect(()=>readReceipt(wire,source,{})).toThrow();
+    const v=reviewedMeta(wire,source);
+    expect(v.decisions.map(x=>x.filename)).toEqual(names);
+    const receipt={reviewed:true,local:true,recovery:v.warning,rawHash:stamp,requestHash:wire.requestHash};
+    expect(readReceipt(wire,source,receipt)).toEqual(v);
+    expect(digest(source)).toBe(stamp);
+    expect(()=>readReceipt(wire,source,{...receipt,rawHash:'changed'})).toThrow();
+  });
+  it('quarantines an ambiguous dialogue turn without rewriting the votes',async()=>{
+    const {reviewedMeta}=await import('../src/core/pairReceipt.js');
+    const v=reviewedMeta(wire,raw(txt.replace('"Intro"','"Intro","text":"Something else"')));
+    expect(v.minutes).toEqual(minutes);expect(v.warning).toContain('turn 1');
+  });
+  it.each(['"keep","condition":"aside"','"keep","decision_note":"aside"','"keep","decision":"aside"','"keep","filename":"P02.jpg"','"keep","reason":"duplicate"','"keep","extra":""'])('rejects a changed or ambiguous ballot %s',async field=>{
+    const {reviewedMeta}=await import('../src/core/pairReceipt.js');
+    expect(()=>reviewedMeta(wire,raw(txt.replace('"keep"',field)))).toThrow();
+  });
+});

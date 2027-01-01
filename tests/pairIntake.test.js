@@ -58,6 +58,7 @@ afterEach(() => {
 });
 
 it('archives new files before admission and appends to stable groups without replaying earlier work', async () => {
+  ctx.autoLevel = true;
   for (let i = 10; i >= 0; i--) add(i + '.jpg');
   fs.writeFileSync(path.join(source, 'Notes.txt'), 'ignore');
   const preview = await run();
@@ -69,6 +70,7 @@ it('archives new files before admission and appends to stable groups without rep
   const approved = await run({ approve: preview.hold });
   expect(approved.items).toHaveLength(11);
   expect(approved.groups.map((g) => g.ids.length)).toEqual([10, 1]);
+  expect(approved.groups.every(g => g.canonicalFilenames && !g.shortLabels)).toBe(true);
   expect(approved.groups.every((g) => g.hashes.length === 2 && g.late)).toBe(true);
   expect((await prepareItem(approved.items[0])).dataUrl).toMatch(/^data:image/);
   fs.renameSync(path.join(source, '2.jpg'), path.join(root, 'filed.jpg'));

@@ -169,3 +169,9 @@ it('accepts an explicit bounded paired allowance and rejects ambiguous values', 
   for (const x of ['0', '1.2', '9e3', '-1', 'Infinity', '140001'])
     expect(() => parseShortcut(argv({'retry-limit':x}))).toThrow();
 });
+
+it('accepts only automatic paired tuning and rejects conflicting masks',()=>{
+  expect(parseShortcut(argv({'throughput-policy':'adaptive'})).throughputPolicy).toBe('adaptive');
+  expect(()=>parseShortcut(argv({'throughput-policy':'adaptive',schedule:'fixed'}))).toThrow();
+  expect(()=>parseShortcut(argv({'throughput-policy':'fast'}))).toThrow();
+});

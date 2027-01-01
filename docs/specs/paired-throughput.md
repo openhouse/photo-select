@@ -51,3 +51,7 @@ Resume once in the same idle tab with the original **launch** digest and consent
 ## Evaluate
 
 Run `npm run evals:paired-throughput` offline. Check the [policy](../../tests/pairRecoveryPolicy.test.js), [queues](../../tests/pairQueues.test.js) and [upgrade](../../tests/pairRoutineUpgrade.test.js) separately. Then compare [matched observation windows](../../wiki/pair-scheduling.md#where-does-a-group-wait) under the same workload. A clean restart alone establishes no improvement in speed.
+
+## Adaptive follower policy
+
+The [sustained throughput contract](sustained-throughput.md) describes the optional local limit, reader health, stopped handoff and rollback. New groups use original filenames. Preserve earlier short-label maps and legacy recovery constraints only for the assignments that used them. Cache, ownership, review, existing retry grants and financial stops remain in force.

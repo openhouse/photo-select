@@ -277,7 +277,7 @@ it('allows corrected limits after an unsuccessful local plan without creating a 
   expect(sent).toEqual([]);
 });
 
-it('pins automatic label mapping, restores filenames and rolls into a backed-up Finder child', async () => {
+it('pins original filenames and rolls into a backed-up Finder child', async () => {
   args.push('--level-recovery','auto');
   expect(await run('--preflight')).toMatchObject({
     state:'fresh',levelRecovery:'auto',workingRoot:dir+' — Photo Select',
@@ -292,7 +292,7 @@ it('pins automatic label mapping, restores filenames and rolls into a backed-up 
     independent:true,evidenceSha256:'c'.repeat(64),reviewed:10,extraUsd:1,baseline:5,random:5,paired:6}),{mode:0o600});
   const end = await run('--review',review);
   expect(end.state).toBe('complete');
-  expect(sent.every(x => x.files[0] === 'P01.jpg')).toBe(true);
+  expect(sent.every(x=>x.files.every(f=>fs.existsSync(path.join(dir,f))))).toBe(true);
   expect(end.level).toBeGreaterThan(1);
   expect(fs.readdirSync(end.workingRoot+'/_level-001')).toHaveLength(37);
   expect(fs.readdirSync(end.workingRoot+'/_keep/_level-002').every(x=>/^\d+\.jpg$/.test(x))).toBe(true);
@@ -324,7 +324,8 @@ it('resumes a saved late ballot with no replacement grant after a service stop',
   const j = await Journal.open(hold.workspace,stopped.digest);
   const row=[...j.rows.values()].find(row=>row.meta?.held==='HTTP_504');
   const {attempts,wire}=row.meta;
-  const files=wire.labels.entries.map(([alias])=>alias);
+  expect(wire.canonicalFilenames).toBe(true);
+  const files=wire.files;
   put(path.join(hold.workspace,'level-001','replies',attempts[0].hash+'.json'),await reply(false,files).json());
   const atStop=sent.length;
   expect(await run('--preflight')).toMatchObject({state:'resume'});
@@ -334,3 +335,64 @@ it('resumes a saved late ballot with no replacement grant after a service stop',
   expect(result.billing.pending).toBe(0);
   expect(sent.slice(atStop)).toHaveLength(4);
 }, 45000);
+
+it.each([true,false])('pins cache recovery in a reviewed plan or an offline upgrade (new = %s)',async fresh=>{
+  if(fresh)args.push('--cache-recovery','auto');
+  // With a single slot we can stop exactly between the two provider replies.
+  args[args.indexOf('4')] = '1';
+  const actions = [];
+  env.ask = async (action) => {
+    actions.push(action);
+    return action === 'review' ? '' : 'yes';
+  };
+  const hold = await run();
+  expect(hold.state).toBe('HOLD');
+  expect(hold.reviewDigest).toMatch(/^[a-f0-9]{64}$/);
+  expect(actions).toEqual(['takeover', 'pilot', 'review']);
+  expect(sent).toHaveLength(6);
+  const review = path.join(root, 'review.json');
+  fs.writeFileSync(
+    review,
+    JSON.stringify({
+      reviewDigest: hold.reviewDigest,
+      blind: true,
+      untouched: true,
+      independent: true,
+      evidenceSha256: 'a'.repeat(64),
+      reviewed: 10,
+      extraUsd: 1,
+      baseline: 5,
+      random: 5,
+      paired: 6,
+    }),
+    { mode: 0o600 }
+  );
+  const controller = new AbortController();
+  env.signal = controller.signal;
+  env.progress = () => controller.abort();
+  const paused = await run('--review', review);
+  expect(paused.state).toBe('paused');
+  expect(sent).toHaveLength(7);
+  expect(actions.at(-1)).toBe('run');
+  delete env.signal;
+  delete env.progress;
+  delete env.ask;
+
+  const {main}=await import('../src/pair/cli.js');
+  const {release}=await import('../src/pair/speakerUpgrade.js');
+  const {workspace}=hold;
+  if(!fresh) {
+    const tip=JSON.parse(fs.readFileSync(workspace+'/tip.json')).hash;
+    const plan=JSON.parse(fs.readFileSync(workspace+'/plan.json')).digest;
+    const flags=['upgrade','--workspace',workspace,'--workers','1','--cache-recovery','auto',
+      '--release',release(),'--approve',plan,'--stopped-tip',tip];
+    const p=await main([...flags,'--dry-run'],env);
+    expect(p).toMatchObject({state:'upgrade-preview',level:1,cacheRecovery:true,cachePolicy:{attempts:3}});
+    await expect(main([...flags,'--accept-preview','0'.repeat(64)],env)).rejects.toThrow();
+    expect((await main([...flags,'--accept-preview',p.previewDigest],env)).state).toBe('upgraded');
+  }
+  expect(await run('--preflight')).toMatchObject({state:'resume',cacheRecovery:'auto'});
+  expect(sent).toHaveLength(7);
+  expect(await run()).toMatchObject({state:'complete',cacheRecovery:'auto'});
+  expect(sent).toHaveLength(10);
+},30000);

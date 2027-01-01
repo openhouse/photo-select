@@ -114,3 +114,7 @@ capacity separately by measuring verified pairs per hour.
 ## Evaluate
 
 Run `npm run evals:paired-capacity` offline. Check [service deadlines](../../tests/pairRecoveryPolicy.test.js), [queue behavior](../../tests/pairQueues.test.js), [upgrade receipts](../../tests/pairRoutineUpgrade.test.js), [accounting](../../tests/pairJournal.test.js) and [physical filing](../../tests/pairPhysicalRun.test.js). Compare equivalent live windows for claims, calls, joined photos per hour, outstanding reservations and unresolved attempts. Report pending work separately from verified outcomes.
+
+## Adaptive follower policy
+
+The [sustained throughput contract](sustained-throughput.md) describes the optional local limit, reader health, stopped handoff and rollback. New groups use original filenames. Preserve earlier short-label maps and legacy recovery constraints only for the assignments that used them. Cache, ownership, review, existing retry grants and financial stops remain in force.

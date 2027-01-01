@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { check, digest } from '../core/anthropic.js';
+import { filenameMode } from '../core/pairLabels.js';
+import { cacheId, exposure } from './cacheRecovery.js';
 import { levelBilling } from './levelRecovery.js';
 import { bindRetries, retryStatus } from './routine.js';
 import { restoreFilename } from './filename.js';
@@ -26,6 +28,14 @@ const stats = () => ({
 });
 const levelName = (n) => 'level-' + String(n).padStart(3, '0');
 const keyFor = (n, i) => n + '-' + i;
+
+// Initial and intake manifests pin their own hashes. Reconstruct subsequent
+// levels from the keep list with the format recorded by either reader.
+function nextGroups(items, policy, level, j) {
+  return makeGroups(items, policy, level).map((g, i) => ({
+    ...g, ...filenameMode(j.get(keyFor(level, i)), level),
+  }));
+}
 
 export async function status(doc, j) {
   const { plan, digest: id } = doc;
@@ -142,6 +152,11 @@ export async function status(doc, j) {
       unsettled.length ? 'in-flight or uncertain' : 'accounted',
   };
   return {
+    ...(j.get('schedule')?.performance && {performance:j.get('schedule').performance}),
+    ...((plan.policy.cacheRecovery || j.get('cache-upgrade')) && {
+      cacheRecovery:marker.cacheRecovery ?? 'auto',cachePolicy:exposure(),
+      cacheWindow:j.get(cacheId(level,'luna')) ?? null,
+    }),
     ...(automatic && {levelRecovery:'auto', billing, heldReaders:byReason,
       ...(holds.length && {next:'Inspect the named attempts and their saved replies before requesting another reading.'}),
       workingRoot:j.get('launch')?.working?.path ??
@@ -358,10 +373,16 @@ export async function execute(doc, cmd, o, env, journal) {
     j,
     keys,
     replace: o.replace,
+    deferMeta: o['defer-meta'] === true,
+    independent: modern && !pilot && policy.schedule === 'auto' &&
+      (policy.independentReaders === true || !j.get('speaker-upgrade')),
     recoveryAttempts: new Set(env.workingRoot && !pilot && !o.replace
       ? j.get('recovery-upgrade')?.attempts : []),
+    autoCache: modern && !pilot && policy.cacheRecovery==='auto',
+    manualCache: o['cache-recovery']==='manual',
     autoLevel: modern && !!(plan.policy.levelRecovery || j.get('level-upgrade')?.levelRecovery),
     recoverService: modern && !pilot && !o.replace,
+    classic: o['throughput-policy']==='classic',
     lanes: {},
     responseIds: new Set(),
     text: plan.context ? fs.readFileSync(plan.context, 'utf8') : '',
@@ -398,9 +419,10 @@ export async function execute(doc, cmd, o, env, journal) {
     ctx.dir = folder(root, levelName(level));
     folder(ctx.dir, 'replies');
     folder(ctx.dir, 'votes');
-    const groups = round === 1 ? plan.groups : makeGroups(items, policy, level);
+    const groups = round === 1 ? plan.groups : nextGroups(items, policy, level, j);
     const marker = { level, photos: items.length, groups: groups.length };
-    const mark = (state) => j.set('status', { ...marker, state });
+    const mark = (state) => j.set('status', { ...marker, state,
+      ...(ctx.autoCache && {cacheRecovery:ctx.manualCache?'manual':'auto'}) });
     put(path.join(ctx.dir, 'order.json'), {
       id,
       level,
@@ -468,8 +490,7 @@ async function physicalRounds(ctx, doc, o, perGroup) {
     folder(ctx.dir, 'votes');
     const first = level === inv.level;
     ctx.perGroup = perGroup && first;
-    const original = first ? plan.groups : makeGroups(base, policy, level);
-    if (ctx.autoLevel && !first) for (const g of original) g.shortLabels = level;
+    const original = first ? plan.groups : nextGroups(base, policy, level, j);
     put(path.join(ctx.dir, 'order.json'), {
       id,
       level,
@@ -501,6 +522,7 @@ async function physicalRounds(ctx, doc, o, perGroup) {
         photos: items.length,
         groups: groups.length,
         ...(ctx.autoLevel && {levelRecovery:'auto'}),
+        ...(ctx.autoCache && {cacheRecovery:ctx.manualCache?'manual':'auto'}),
         intake: {
           sizes,
           pending: extra.pending.length,

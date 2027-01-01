@@ -45,20 +45,25 @@ function providerDeadline(time, secondsOrDate, milliseconds) {
   return null;
 }
 
-export function cooldown(previous, time, retryAfter, retryAfterMs, jitter = 0) {
+export function cooldown(previous, time, retryAfter, retryAfterMs, jitter = 0, flex = false) {
   const draining = previous?.phase === 'cooldown';
   const count = draining ? previous.count : (previous?.count ?? 0) + 1;
   const requested = providerDeadline(time, retryAfter, retryAfterMs);
-  if (previous?.phase === 'stopped' || count > delays.length || requested - time > 3600000) {
+  // Only an uninterrupted series of confirmed Flex refusals can extend
+  // the ordinary three checks. A server delay is always a lower bound.
+  const flexSince = flex ? (previous ? previous.flexSince : time) : undefined;
+  const extended = Number.isSafeInteger(flexSince);
+  const delay = delays[count - 1] ?? Math.min(900000, 30000 * 2 ** (count - 1));
+  const extra = requested === null ? Math.ceil(delay * jitter / 4) : 0;
+  const until = Math.max(draining ? previous.until : 0, time + delay + extra, requested ?? 0);
+  if (previous?.phase === 'stopped' || (!extended && count > delays.length) ||
+      requested - time > 3600000 || (extended && until > flexSince + 86400000)) {
     const blockedUntil = Math.max(previous?.blockedUntil ?? previous?.until ?? 0,
       Number.isSafeInteger(requested) ? requested : 0);
     return { phase: 'stopped', count: previous?.phase === 'stopped' ? previous.count : count,
       until: null, ...(blockedUntil > time && { blockedUntil }) };
   }
-  const delay = delays[count - 1];
-  const extra = requested === null ? Math.ceil(delay * jitter / 4) : 0;
-  return { phase: 'cooldown', count,
-    until: Math.max(draining ? previous.until : 0, time + delay + extra, requested ?? 0) };
+  return { phase: 'cooldown', count, until, ...(extended && { flexSince }) };
 }
 
 // Per provider, per live queue. A successful cache seed alone is not a

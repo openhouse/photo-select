@@ -42,11 +42,30 @@ export function restoreLabels(w, vote) {
 // Only two known transcription patterns. Refuse zero changes and edits to
 // the capture second, camera filename, extension or disambiguating suffix.
 export function possibleOriginal(name, observed) {
-  for (const m of name.matchAll(/_\d{11}_o(?=[._-])/g))
+  for (const m of name.matchAll(/_\d{11}_o(?=[._-]| \([1-9]\d*\)\.jpg$)/g))
     if (name.slice(0, m.index) + name.slice(m.index + m[0].length) === observed) return true;
   const stamp = /^(\d{8}T(?:[01]\d|2[0-3])[0-5]\d[0-5]\d)(\d{6})(Z-(?:DSCF|IMG_)\d{4}\.jpg)$/;
   const a = stamp.exec(name), b = stamp.exec(observed);
   if (!a || !b || a[1] !== b[1] || a[3] !== b[3]) return false;
   const changes = [...a[2]].filter((c,i) => c !== b[2][i]).length;
   return changes > 0 && changes <= 3;
+}
+
+// An assigned reader pins the request format for both readers, even if the
+// other is still deferred. Never infer the format from a filename like P01.jpg.
+export function filenameMode(row, level) {
+  let mode;
+  for (const side of [row?.luna, row?.meta]) {
+    const w = side?.wire;
+    if (!w) {
+      check(!side?.attempts?.length && !side?.deferred && !side?.receipt, 'Missing assigned request.');
+      continue;
+    }
+    check(!w.labels || (w.labels.level === level && !w.canonicalFilenames), 'Changed filename binding.');
+    const current = w.labels ? 'short' : w.canonicalFilenames ? 'canonical' : 'legacy';
+    check(!mode || current === mode, 'Readers have conflicting filename formats.');
+    mode = current;
+  }
+  if (mode === 'short') return { shortLabels: level };
+  return mode === 'legacy' ? {} : { canonicalFilenames: true };
 }

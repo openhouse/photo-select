@@ -11,6 +11,7 @@ import { destination } from '../study/store.js';
 import { exclusive, Journal, put, readSafe } from './journal.js';
 import { resolveInput, inventory, prepareItem, checkInventory } from './inputs.js';
 import { PAIR_PROFILE, createWire, readWire } from './wire.js';
+import { exposure } from './cacheRecovery.js';
 import { adoptLuna, loadAdopted } from './adopt.js';
 
 const defaults = ['Ingeborg Gerdes', 'Alexandra Munroe', 'Deborah Treisman', 'Warren Sack'];
@@ -146,6 +147,11 @@ export function checkPlan(plan, scan) {
           : plan.runtime === runtimeDigest()),
       'Policy or paired implementation changed.'
     );
+    if(plan.policy.throughputPolicy) check(plan.policy.schedule==='auto' && plan.policy.throughputPolicy==='adaptive' &&
+      Number.isInteger(plan.policy.throughputFeatures)&&plan.policy.throughputFeatures>=1&&plan.policy.throughputFeatures<=7,
+      'Invalid preparation policy.');
+    if (plan.policy.cacheRecovery) check(plan.policy.schedule === 'auto' && plan.policy.cacheRecovery === 'auto' &&
+      digest(plan.policy.cachePolicy) === digest(exposure()), 'Cache recovery policy changed.');
     partition(plan.inv, plan.groups);
     check(!!plan.policy.pilotFirst === !!plan.inv.pilotFirst, 'Inconsistent verification mode.');
     if (plan.policy.pilotFirst) {
@@ -170,6 +176,7 @@ export function runtimeDigest() {
       './dispatch.js',
       './routine.js',
       './levelRecovery.js',
+      './cacheRecovery.js',
       '../core/pairLabels.js',
       './localBallot.js',
       './filename.js',
@@ -193,6 +200,10 @@ export function runtimeDigest() {
       './ownership.js',
       './launch.js',
       './queues.js',
+      './performance.js',
+      './preparedQueue.js',
+      '../core/preparationPolicy.js',
+      '../core/serviceHealth.js',
       '../core/pairPolicy.js',
       '../core/pairAllocation.js',
       '../core/pairRecovery.js',
@@ -215,13 +226,22 @@ export function verifyText(plan) {
 }
 
 // Prepare once per group, share those exact bytes, and discard after the two sends.
-export async function buildGroup(group, map, context, binding, failures) {
+export async function buildGroup(group, map, context, binding, failures, record) {
   const items = [];
-  for (const id of group.ids) items.push(await prepareItem(map.get(id), binding, failures));
+  for (const id of group.ids) items.push(await prepareItem(map.get(id), binding, failures, record));
   if (failures?.length) return null; // All peers were checked. Never construct a shortened request.
+  const start=performance.now();
   const args = { group: { ...group, items }, context };
-  const luna = await createWire({ ...args, role: 'luna' });
+  let luna = await createWire({ ...args, role: 'luna' });
+  // A portable receipt pins the exact request, including its schema.
+  if (group.proof && !group.legacy && !group.shortLabels && !group.canonicalFilenames &&
+      luna.requestHash !== group.proof.requestHash) {
+    args.group.canonicalFilenames = true;
+    luna = await createWire({ ...args, role: 'luna' });
+    check(luna.requestHash === group.proof.requestHash, 'The saved Luna request differs from this plan.');
+  }
   const meta = await createWire({ ...args, role: 'meta' });
+  record?.('serialize',performance.now()-start);
   check(luna.promptHash === meta.promptHash, 'Readers received different prompts.');
   if (group.legacy === 'reuse') {
     const { bindLegacy } = await import('./legacy.js');
@@ -241,6 +261,12 @@ export async function verifyLuna(group, wire) {
 
 export async function planPair(o, env) {
   const v2 = !!o.policy;
+  if(o['throughput-policy']) check(v2&&o.basis==='fresh'&&(o.schedule??'auto')==='auto'&&
+    ['adaptive','classic'].includes(o['throughput-policy']),'Use automatic fresh v2 for adaptive preparation.');
+  if(o['throughput-features']) check(o['throughput-policy']==='adaptive'&&/^[1-7]$/.test(o['throughput-features']),
+    'Expected an adaptive feature mask between 1 and 7.');
+  if (o['cache-recovery']) check(v2 && o.basis==='fresh' && o['cache-recovery']==='auto' &&
+    (o.schedule ?? 'auto')==='auto', 'Cache recovery requires a fresh automatic v2 plan or reviewed upgrade.');
   if (o['level-recovery']) check(v2 && o['level-recovery'] === 'auto' && o.basis === 'fresh',
     'Automatic level recovery requires a fresh v2 plan. Use a reviewed upgrade for existing work.');
   check(
@@ -267,6 +293,7 @@ export async function planPair(o, env) {
           'no-people',
           'schedule',
           'level-recovery',
+          'cache-recovery','throughput-policy','throughput-features',
         ].includes(k)
       ),
       'Set all caps and stop conditions inside the v2 policy.'
@@ -275,6 +302,8 @@ export async function planPair(o, env) {
     check(fs.realpathSync(policyPath) === policyPath, 'Use the original private policy file.');
     policyHash = fileHash(policyPath);
     Object.assign(policy, readTerms(readSafe(policyPath), o.schedule ?? 'auto'));
+    if(o['throughput-policy']==='adaptive')Object.assign(policy,{throughputPolicy:'adaptive',throughputFeatures:Number(o['throughput-features']??7)});
+    if (o['cache-recovery']) Object.assign(policy,{cacheRecovery:'auto',cachePolicy:exposure()});
     if (o['level-recovery']) {
       check(policy.recurse, 'Use automatic recovery on a recursive Finder project.');
       policy.levelRecovery = 'auto';
@@ -317,7 +346,8 @@ export async function planPair(o, env) {
           next: 'Reconcile the held groups before takeover. The source is unchanged.',
         };
     } else groups = makeGroups(inv.items, policy, inv.level, proofs);
-    if (policy.levelRecovery) for (const g of groups) g.shortLabels = inv.level;
+    // Catch-up and adoption keep their historical request formats.
+    if (o.basis === 'fresh') for (const g of groups) g.canonicalFilenames = true;
     if (v2) partition(inv, groups);
     const map = new Map(inv.items.map((x) => [x.id, x]));
     let sunk = 0,
@@ -464,13 +494,14 @@ export function preview(plan, id) {
     firstLevel: estimates,
     firstLevelMaxRequests: 2 * (estimates.luna.requests + estimates.meta.requests),
     firstLevelMaxUsd: Number((estimates.luna.withRepairUsd + estimates.meta.withRepairUsd).toFixed(6)),
+    ...(p.cacheRecovery && {cacheRecovery:'auto',cachePolicy:p.cachePolicy}),
     ...(p.levelRecovery && {levelRecovery:p.levelRecovery}),
     ceilings: p.caps,
     rounds: p.rounds,
     recurse: p.recurse,
     target: p.target,
     terms: p.levelRecovery ?
-      'Short labels and local recovery. Extra readings require a cumulative retry grant and fit within all ceilings. Both providers receive photos, names and context.' :
+      'Original filenames and local recovery. Extra readings require a cumulative retry grant and fit within all ceilings. Both providers receive photos, names and context.' :
       'Worst case at pinned base rates, cold plus one parse repair per new reader. Ceilings in micro-USD span all levels. Both providers receive photos, names and context. No automatic transport retries.',
   };
 }

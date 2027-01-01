@@ -407,9 +407,12 @@ export async function inventory({
 // read, changed filing, unsupported format, allocation error or receipt mismatch.
 const brokenJPEG = /^(?:Input buffer has corrupt header: )?VipsJpeg: (?:Corrupt JPEG data: bad Huffman code|premature end of JPEG image|JPEG datastream contains no image)$/i;
 
-export async function prepareItem(item, binding, failures) {
+export async function prepareItem(item, binding, failures, record) {
+  const start=performance.now();
   requireInput(item.id === hash(item.filename) && path.basename(item.path) === item.filename);
   const { bytes } = await readOnce(item.path, item.stamp);
+  const read=performance.now();
+  record?.('read',read-start);
   requireInput(hash(bytes) === item.hash);
   if (binding) {
     requireInput(binding.pilotFirst && binding.basis === 'catch-up');
@@ -417,8 +420,11 @@ export async function prepareItem(item, binding, failures) {
     requireInput(hash((await readOnce(filed, item.filingStamp)).bytes) === (item.originalHash ?? item.hash), 'Filing differs from archive.');
   }
   let prepared;
+  const checked=performance.now();
+  record?.('verify',checked-read);
   try {
     prepared = await renderSurrogate(bytes);
+    record?.('jpeg',performance.now()-checked);
   } catch (err) {
     if (failures && binding && !item.preparedHash && !item.priorPreparation &&
         /\.jpe?g$/i.test(item.filename) && !err.code && brokenJPEG.test(err.message)) {

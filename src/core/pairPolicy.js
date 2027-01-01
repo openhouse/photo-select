@@ -217,12 +217,12 @@ export function pilotCaps(policy) {
   };
 }
 
-// One group must be admissible with both repairs even on a completely cold cache.
-export function fits(group, policy, caps, used) {
+// Allow a cold request and one repair for each reader being admitted.
+export function fits(group, policy, caps, used, deferMeta = false, reader) {
   let price = 0,
     count = 0;
   for (const r of roles) {
-    const n = r === 'luna' && group.proof ? 0 : 2;
+    const n = (reader && r !== reader) || (r === 'luna' ? group.proof : deferMeta) ? 0 : 2;
     const micros = (used?.[r].micros ?? 0) + n * policy.profile[r].reserveMicros;
     const requests = (used?.[r].requests ?? 0) + n;
     if (micros > caps[r].micros || requests > caps[r].requests) return false;

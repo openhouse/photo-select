@@ -148,3 +148,9 @@ Compare the preview with the stopped ledger and separate status report. Verify t
 - Confirm the turn to `_keep` after a mixed cut, the complete numbered backup, empty source, exact destinations and single child. An intake, decode or identity hold stays open.
 - Compare outstanding reserves to the original ledger. Verify every open predecessor once and require a verified successor. An independent billing statement can settle the original charge. A later settlement must leave earlier decisions, receipts and live debit unchanged.
 - Keep all filenames, alias maps, prompts, replies and billing evidence private. Drain on any mismatch. Preserve the journal and use the matching release to resume.
+
+## Rehearse the adaptive pair
+
+Use the [sustained throughput contract](../../docs/specs/sustained-throughput.md). Run `npm run evals:sustained` without account credentials. Review both 40-setting passes and the fault controls before the simulation. Never refresh the reference bodies with the candidate. A passing simulation alone cannot authorize a change. Preserve original names for newly assigned groups and historical bindings for already assigned groups. Compare the complete outbound body and route, including ordered images and additional curators. Keep all real inputs and receipts private.
+
+For a live upgrade verify the sole writer and exact terminal. Interrupt once, drain, capture the paused tip, compare cumulative usage and review a stopped preview. Preserve prior ballots and the total retry grant. Use the approved successor receipt once. Check the same tab, the worker ceiling, one writer, the new schedule, actual joined filings, and unresolved holds. If necessary drain again and select classic on the same release. Never erase the journal to downgrade.

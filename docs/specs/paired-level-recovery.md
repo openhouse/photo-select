@@ -30,7 +30,7 @@ The auto mode grants no paid calls by itself. Honor the pinned cumulative `--ret
 
 ## Recover one label
 
-New plans bind an ordered alias map to group, level, role, policy, request and roster hashes before submission. Validate unique keys, schema, enum, exact alias set and request binding before translating back to original identities. A reordered response is valid. Position alone proves nothing. Never guess an alias, change an old request or rewrite dialogue.
+Historical short-label assignments bind an ordered alias map to group, level, role, policy, request and roster hashes before submission. Validate unique keys, schema, enum, exact alias set and request binding before translating back to original identities. A reordered response is valid. Position alone proves nothing. Never guess an alias, change an old request or rewrite dialogue.
 
 For a legacy group require two separate completed metered attempts in a direct authorized replacement chain. Verify envelopes, account, reader, ordered image hashes, prompt, people, crew, level and raw reply digests. Require strict JSON with unique keys, valid decisions and exactly one unexpected label displacing one expected name on each otherwise complete ballot. Both must have the same discrepancy, slot and vote. Only these transformations qualify.
 
@@ -57,3 +57,7 @@ Run `npm run evals:level-recovery` and `npm run evals:paired-recovery` offline. 
 - Simulate a late success before dispatch. Retain the consumed grant, cancel the unsent slot and reuse the saved ballot. A late file after dispatch requires review.
 - With 1,199 bounded predecessors, check request and cost ceilings at equality and one unit short. Exercise each provider through a real child directory. Append a settlement and require unchanged seal bytes, debit and call count.
 - Before deployment rehearse interruptions at reservation, send, receipt, rename, seal and child creation. Check a single child, complete backups and no repeated paid work. A stopped preview alone supplies no transfer authority or proof of production behavior.
+
+## Adaptive follower policy
+
+The [sustained throughput contract](sustained-throughput.md) describes the optional local limit, reader health, stopped handoff and rollback. New groups use original filenames. Preserve earlier short-label maps and legacy recovery constraints only for the assignments that used them. Cache, ownership, review, existing retry grants and financial stops remain in force.

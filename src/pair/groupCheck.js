@@ -46,7 +46,7 @@ export async function checkGroup(ctx, g, index) {
   if(g.late) return buildGroup(g,ctx.map,ctx.text);
   const errors = [];
   const isolate = g.pending && !g.proof && g.legacy === 'fresh';
-  const wires = await buildGroup(g, ctx.map, ctx.text, ctx.plan.inv, isolate ? errors : undefined);
+  const wires = await buildGroup(g, ctx.map, ctx.text, ctx.plan.inv, isolate ? errors : undefined,ctx.performance?.record);
   if (!g.pending) return wires;
   const key = 'group-check-' + index;
   check(!ctx.j.get(key) && !ctx.j.get('1-' + index), 'Unexpected prior group activity.');
@@ -63,18 +63,18 @@ export async function checkGroup(ctx, g, index) {
 }
 
 // Limit local rendering independently of the transport window.
-export function localPreparations(render = checkGroup) {
-  let free = 4;
+export function localPreparations(render = checkGroup, slots = () => 4) {
+  let busy = 0;
   const waiting = [];
   return async function prepare(ctx, g, index, urgent = false) {
-    if (free) free--;
-    else await new Promise(resolve => urgent ? waiting.unshift(resolve) : waiting.push(resolve));
+    if (busy>=slots()) await new Promise(resolve => urgent ? waiting.unshift(resolve) : waiting.push(resolve));
+    else busy++;
     try {
       if (ctx.stop || ctx.signal?.aborted) return null;
       return await render(ctx, g, index);
     } finally {
-      if (waiting.length) waiting.shift()();
-      else free++;
+      busy--;
+      while(waiting.length && busy<slots()){busy++;waiting.shift()()}
     }
   };
 }

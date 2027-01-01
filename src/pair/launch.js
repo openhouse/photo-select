@@ -333,11 +333,14 @@ async function operate(doc, j, cmd, o, env) {
   const proposed = cmd === 'upgrade' && { plan:o.approve, launch:j.get('launch')?.digest,
     workers:positive(o.workers, MAX_PAIR_WORKERS), release:o.release };
   const recovery = o['service-recovery'] || o['transport-recovery'];
-  const recover = o['recover-held'] || o['recover-filename'] || o['routine-recovery'] ||
-    o['throughput-recovery'] || o['capacity-recovery'] || o['worker-recovery'] || o['level-recovery'];
+  if (proposed && o['throughput-policy']) proposed.adaptiveRecovery=true;
+  if (proposed && o['canonical-filenames']) proposed.canonicalFilenames = true;
+  const recover = proposed?.adaptiveRecovery || o['canonical-filenames'] || o['recover-held'] || o['recover-filename'] || o['routine-recovery'] ||
+    o['throughput-recovery'] || o['capacity-recovery'] || o['worker-recovery'] || o['deferral-recovery'] || o['backoff-recovery'] || o['desktop-recovery'] || o['overnight-recovery'] || o['daytime-recovery'] || o['level-recovery'] || o['scale-recovery'] || o['independent-recovery'] || (proposed && o['cache-recovery']);
+  if (proposed && (o['overnight-recovery'] || o['independent-recovery'])) proposed.newRetryLimit = positive(o['new-retry-limit']);
   const heldPass = recoveryUpgrade(doc, j, recover && proposed,
     o['stopped-tip'], o['review-copy'], o['recover-filename'], o['routine-recovery'],
-    o['throughput-recovery'], o['capacity-recovery'], o['worker-recovery'], o['level-recovery']);
+    o['throughput-recovery'], o['capacity-recovery'], o['worker-recovery'], o['deferral-recovery'], o['backoff-recovery'], o['desktop-recovery'], o['overnight-recovery'], o['daytime-recovery'], o['level-recovery'], o['scale-recovery'], proposed && o['cache-recovery'], o['independent-recovery']);
   const physical = heldPass || workingUpgrade(doc, j, o['working-root'] && proposed, o['stopped-tip'], o['working-root']);
   const service = !physical && serviceUpgrade(p.root, j, recovery && proposed, o['stopped-tip']);
   if (service && proposed) check(recovery, 'Recovery already installed.');
@@ -355,6 +358,15 @@ async function operate(doc, j, cmd, o, env) {
     const policy = checkUpgrade(doc,j,revision);
     p.policy = { ...policy, implementation:implementation() };
   } else check(!fs.existsSync(receiptFile),'Missing upgrade record.');
+  if(['run','resume'].includes(cmd) && o['throughput-policy']==='adaptive')
+    check(p.policy.throughputPolicy==='adaptive' && !o.replace, 'Review the adaptive plan or stopped upgrade first.');
+  if (['run','resume'].includes(cmd) && o['cache-recovery'])
+    check(p.policy.cacheRecovery === 'auto', 'Cache recovery needs a reviewed plan or stopped upgrade.');
+  if (p.policy.cacheRecovery && o.replace)
+    check(!o['cache-recovery'], 'Keep explicit replacements separate from cache checks.');
+  // The reviewed cache-only transition pins the original policy, source,
+  // launch and worker count. Only its in-memory runtime can advance.
+  if (revision?.directCache) p.runtime=runtimeDigest();
   await checkSources(doc, executionScan(doc, j, cmd, o, scan, revision));
   if (cmd === 'takeover') {
     check(o.approve === id, 'Review the takeover digest.');
@@ -387,18 +399,23 @@ async function operate(doc, j, cmd, o, env) {
   }
   if (cmd === 'upgrade') {
     const accepted=j.get('acceptance'), status=j.get('status');
-    check((heldPass || status?.state===(service?.stoppedTip ? 'reconcile' : service ? 'service' : 'paused')) && status.level===1 && !accepted.review &&
+    if (revision.directCache) {
+      check(status.level===revision.level && accepted.review && !accepted.owner &&
+        accepted.launchDigest===revision.launch && p.policy.schedule==='auto',
+        'Expected a stopped and approved v2 launch.');
+    } else check((heldPass || status?.state===(service?.stoppedTip ? 'reconcile' : service ? 'service' : 'paused')) &&
+      status.level === (heldPass?.cacheRecovery ? heldPass.level : heldPass?.scaleRecovery ? 2 : 1) && !accepted.review &&
       j.get('launch').verification===restoreVerified(doc,j,revision.reviewCopy) &&
       accepted.acceptedPerGroup===j.get('verification').hash &&
       accepted.launchDigest===ownerDigest(doc,j,digest([j.get('account').binding,'live']),
         accepted.owner,accepted.owner.reviewDigest,revision), 'Pause the approved live owner run first.');
     if (revision.filenameAttempt) restoreFilename(doc, j, revision, false);
     if (physical || service) {
-      const previewDigest = revision.levelRecovery && digest(['level-recovery-v1',revision]);
+      const previewDigest = (revision.levelRecovery || revision.cacheRecovery) && digest(['level-recovery-v1',revision]);
       if (previewDigest) {
         if (o['dry-run']) return {
           state:'upgrade-preview', ...revision, previewDigest, cumulative:j.used,
-          retries:j.get('retry-policy')?.limit ?? 0,
+          retries:revision.retryPolicy?.limit ?? j.get('retry-policy')?.limit ?? 0,
           next:'Review the existing caps, attempts and folder. Repeat with --accept-preview DIGEST instead of --dry-run.'
         };
         check(o['accept-preview'] === previewDigest, 'Review the stopped recovery preview first.');

@@ -61,6 +61,25 @@ export function verifyCorrection(ctx, key, role, lane) {
 
 // Capture a single historical snapshot before publishing either seal file.
 // Later settlement never changes this record, a past ballot or the live debit.
+// Only explicit, unserved Flex attempts can extend a routine retry.
+// A stopped predecessor release recorded its final server delay as blockedUntil.
+export function flexRefusal(a) {
+  return a.event === 'HTTP_429' && a.reason === 'flex_unavailable' && !a.flexStop &&
+    !a.rawHash && !a.responseId && a.micros == null && !a.repair &&
+    (Number.isSafeInteger(a.retryAt) || (a.retryAt === null && Number.isSafeInteger(a.blockedUntil) &&
+      a.blockedUntil >= a.time && a.blockedUntil - a.time <= 3600000));
+}
+
+// Only allow intermediate attempts on a fully bound, metered successor chain.
+function predecessor(lane,role,attempt) {
+  if (!lane.flexRetries) return [lane.routineFor,lane.replacementFor].includes(attempt);
+  const history = lane.attempts.slice(0,-1);
+  return role === 'luna' && Number.isSafeInteger(lane.flexRetries) && lane.flexRetries > 0 &&
+    history.length === 1 + lane.flexRetries && history.every(flexRefusal) &&
+    lane.routineFor === history[0].hash && lane.replacementFor === history.at(-1).hash &&
+    history.some(a => a.hash === attempt);
+}
+
 export function levelBilling(ctx, groups, closed) {
   const { j, level } = ctx;
   const key = 'level-billing-' + level;
@@ -80,7 +99,7 @@ export function levelBilling(ctx, groups, closed) {
         lane.left || lane.held || lane.adopted || a.micros != null ||
         !['uncertain','HTTP_408','HTTP_429','HTTP_402'].includes(a.event) && !/^HTTP_5\d\d$/.test(a.event) ||
         lane.reserve !== PAIR_PROFILE[item.role].reserveMicros || lane.wire.reserveMicros !== lane.reserve ||
-        ![lane.routineFor,lane.replacementFor].includes(a.hash) ||
+        !predecessor(lane,item.role,a.hash) ||
         byHash.has(a.hash) || !Number.isSafeInteger(last.micros) || last.micros <= 0 ||
         last.micros > lane.reserve || !sha(last.rawHash) || !sha(last.responseId)) return null;
     check(!fs.lstatSync(path.join(ctx.dir,'replies',a.hash+'.json'), {throwIfNoEntry:false}),

@@ -507,7 +507,7 @@ it('binds 2,000 workers to the drained capacity release without changing request
   expect(() => recoveryUpgrade(doc, after)).toThrow(/worker receipt/);
 }, 20000);
 
-it('previews a drained worker handoff and pins the reviewed recovery policy without refreshing authority', async () => {
+async function atDaytime() {
   const { j, root, doc, throughput } = await atThroughput();
   const capacity = { ...throughput, predecessor: digest(throughput), stoppedTip: j.hash, capacityRecovery: true,
     release: '7c4155b34b22737f36372038c8ffbef9228258829033e56776d5632e57035a41' };
@@ -517,12 +517,29 @@ it('previews a drained worker handoff and pins the reviewed recovery policy with
     workerRecovery:true, release:'933ed46a7215988695ebb7f5c9da3152e304cea3b8e284891685a91a29df6af3' };
   j.set('worker-upgrade',worker);
   put(path.join(root,'worker-upgrade.json'),worker);
-  const migrate = (...more) => main(['upgrade','--workspace',root,'--approve',doc.digest,'--workers','2000',
+  let link=worker;
+  for(const [step,workers,version] of [
+    ['deferral',2000,'19398b5b21e5d4832c6b7e200644dda91f4ce15b691431d37e5543a87427aed6'],
+    ['backoff',2000,'59d93ae8c19886326c51d91148b34e1202e87e401321c1e5c25f40c53654d949'],
+    ['desktop',10,'22e2451d66362b42079467033dcb6f6409026936717cacb5d814924327af4bdd'],
+    ['overnight',2000,'1ea9323e99251f17e3cfb66e5d054671329598574390c57fd9f830cc78af518c'],
+    ['daytime',10,'88058aec3bdef1571ae7bbcf50008b8e9fe2939f8c352a32d014424b0c2f3881'],
+  ]){
+    link={...link,workers,release:version,predecessor:digest(link),stoppedTip:j.hash,[step+'Recovery']:true};
+    if(step==='overnight')link.retryPolicy={plan:doc.digest,launch:worker.launch,limit:2};
+    j.set(step+'-upgrade',link);
+    put(path.join(root,step+'-upgrade.json'),link);
+  }
+  return {j,root,doc,link,worker};
+}
+it('previews a drained worker handoff and pins the reviewed recovery policy without refreshing authority', async () => {
+  const {j,root,doc,worker}=await atDaytime();
+  const migrate = (...more) => main(['upgrade','--workspace',root,'--approve',doc.digest,'--workers','10',
     '--release',release(),'--level-recovery','auto','--stopped-tip',j.hash,...more]);
   j.set('status',{level:1,state:'held'});
-  j.set('schedule',{level:1,active:{luna:0,meta:0},sending:{luna:1,meta:0}});
+  j.set('schedule',{level:1,sharedWorkers:10,active:{luna:0,meta:0},sending:{luna:1,meta:0}});
   await expect(migrate('--dry-run')).rejects.toThrow(/drain/i);
-  j.set('schedule',{level:1,active:{luna:0,meta:0},sending:{luna:0,meta:0}});
+  j.set('schedule',{level:1,sharedWorkers:10,active:{luna:0,meta:0},sending:{luna:0,meta:0}});
   const preview = await migrate('--dry-run');
   expect(preview.state).toBe('upgrade-preview');
   expect(preview.levelRecovery).toBe(true);
@@ -537,3 +554,47 @@ it('previews a drained worker handoff and pins the reviewed recovery policy with
   expect(open.get('launch')).toEqual(j.get('launch'));
   expect(readSafe(path.join(root,'worker-upgrade.json'))).toEqual(worker);
 },20000);
+
+it('requires the stopped canonical writer, preserves cumulative authority and installs adaptive only once',async()=>{
+  const {j,root,doc,link}=await atDaytime();
+  const {exposure}=await import('../src/pair/cacheRecovery.js');
+  const {installRecoveryUpgrade}=await import('../src/pair/speakerUpgrade.js');
+  const ballots=Array.from({length:31},(_,i)=>({
+    k:'2-'+i,r:i>=21&&i<24?'luna':'meta',action:i<24?'replace':'local',
+    attempt:digest('attempt'+i),request:digest('request'+i),expected:digest('expected'+i)
+  }));
+  let prior=link;
+  for(const [name,workers,version,extra] of [
+    ['level',10,'116bd8c7a9024ffcb475d6fc52ec29b947cb5fd45515aa7ca466575c2e092de2'],
+    ['scale',2000,'56326dfca89aa4415fbdb270b2613e28ea0245085b230653ac0fbeecd77ba6f0'],
+    ['cache',10,'74d8009ba9324a8e214c96566909a81755f46769d491d6cc638909d0da41ae0c',{cachePolicy:exposure(),level:2}],
+    ['boost',2000,'32d2c6aa49006167d38e8e0c1ac78cdced7b44b238ef0e348af8756a2620d5d7'],
+    ['independent',2000,'c169e30d773e4c495d2b3c115af4d39fc96957781c031efcdf4b74891cc8c961',{retryPolicy:{...link.retryPolicy,limit:4}}],
+    ['ballot',2000,'c652be3d6773a7689df60a24e7a6783472b48ae10cc37cd58de2cf45ae7c6282',{ballots}],
+    ['canonical',2000,'19cada0ecbefecb829d621f9118082a1bbac7f8c964bcfb861448b331f2deaf9',{canonicalFilenames:true}],
+  ]){
+    prior={...prior,workers,release:version,predecessor:digest(prior),stoppedTip:j.hash,[name+'Recovery']:true,...extra};
+    j.set(name+'-upgrade',prior);
+    put(path.join(root,name+'-upgrade.json'),prior);
+  }
+  const zero={luna:0,meta:0};
+  const schedule={level:2,mode:'auto',sharedWorkers:2000,active:zero,sending:zero};
+  j.set('status',{level:2,state:'paused',levelRecovery:'auto',cacheRecovery:'auto'});
+  j.set('schedule',{...schedule,sending:{luna:1,meta:0}});
+  const offer={plan:doc.digest,launch:prior.launch,workers:2000,release:release(),adaptiveRecovery:true};
+  const tip=j.hash;
+  expect(()=>recoveryUpgrade(doc,j,offer,tip)).toThrow(/drain/i);
+  j.set('schedule',schedule);
+  expect(()=>recoveryUpgrade(doc,j,offer,tip)).toThrow(/drain/i);
+  expect(()=>recoveryUpgrade(doc,j,{...offer,newRetryLimit:5},j.hash)).toThrow();
+  const used=structuredClone(j.used),retry=retryStatus(j);
+  const revision=recoveryUpgrade(doc,j,offer,j.hash);
+  expect(checkUpgrade(doc,j,revision)).toMatchObject({throughputPolicy:'adaptive',throughputFeatures:7,sharedWorkers:2000});
+  installRecoveryUpgrade(root,j,revision);
+  const installed=j.hash;
+  installRecoveryUpgrade(root,j,revision);
+  expect(j.hash).toEqual(installed);
+  expect(recoveryUpgrade(doc,j)).toEqual(revision);
+  expect(j.used).toEqual(used);
+  expect(retryStatus(j)).toEqual(retry);
+},30000);

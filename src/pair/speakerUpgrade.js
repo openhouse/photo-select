@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { check, digest } from '../core/anthropic.js';
+import { exposure } from './cacheRecovery.js';
 import { MAX_PAIR_WORKERS } from '../core/pairPolicy.js';
 import { readWire } from '../core/pairWire.js';
 import { roles } from '../core/pairedPlan.js';
@@ -15,22 +16,54 @@ export const release = () => digest(['pair-speakers-v1', runtimeDigest(), implem
 
 // Upgrade receipts are immutable even if fresh plans later allow larger pools.
 const upgradedWorkers = 2000;
+const desktopWorkers = 10;
 
 export function workerPolicy(policy, revision, plan, expectedRelease) {
   const n = revision.workers;
+  if(revision.adaptiveRecovery) check(revision.canonicalRecovery===true&&revision.adaptiveRecovery===true&&
+    revision.independentRecovery===true&&revision.throughputPolicy==='adaptive'&&revision.throughputFeatures===7,
+    'Expected the original filename release and unchanged independent readers.');
+  if (revision.independentRecovery) check(revision.boostRecovery === true &&
+    revision.independentRecovery === true, 'Expected the cache-enabled predecessor.');
+  if (revision.boostRecovery) check(revision.cacheRecovery === true && !revision.directCache &&
+    n === upgradedWorkers, 'Check the cache-enabled worker grant.');
+  if (revision.directCache) {
+    check(revision.cacheRecovery === true && n === policy.sharedWorkers && policy.schedule === 'auto' &&
+      revision.plan===plan && revision.release===expectedRelease &&
+      digest(revision.cachePolicy)===digest(exposure()), 'Changed direct cache upgrade.');
+    return {...policy,cacheRecovery:'auto',cachePolicy:exposure()};
+  }
+  if (revision.cacheRecovery) check(revision.scaleRecovery === true && revision.levelRecovery === true &&
+    revision.overnightRecovery === true && policy.schedule === 'auto' &&
+    digest(revision.cachePolicy) === digest(exposure()), 'Check the cache recovery grant.');
   check(
     revision.plan === plan &&
       revision.release === expectedRelease &&
       Number.isSafeInteger(n) &&
       n >= 1 &&
       n <= MAX_PAIR_WORKERS &&
-      (revision.workerRecovery === true ? n === upgradedWorkers : n <= 256),
+      (revision.overnightRecovery === true
+        ? revision.desktopRecovery === true && revision.workerRecovery === true &&
+          revision.backoffRecovery === true && n === (revision.boostRecovery === true ? upgradedWorkers :
+            revision.cacheRecovery === true ? desktopWorkers : revision.scaleRecovery === true
+            ? upgradedWorkers : revision.daytimeRecovery === true ? desktopWorkers : upgradedWorkers)
+        : revision.desktopRecovery === true
+        ? revision.workerRecovery === true && revision.backoffRecovery === true && n === desktopWorkers
+        : revision.workerRecovery === true ? n === upgradedWorkers : n <= 256),
     'Check the worker upgrade and release.'
   );
-  return { ...policy, sharedWorkers: n, workers: { luna: n, meta: n } };
+  return { ...policy, ...(revision.adaptiveRecovery&&{throughputPolicy:'adaptive',throughputFeatures:7}), ...(revision.independentRecovery && {independentReaders:true}),
+    ...(revision.cacheRecovery && {cacheRecovery:'auto',cachePolicy:exposure()}), sharedWorkers: n, workers: { luna: n, meta: n } };
 }
 
 export function checkUpgrade(doc, j, rev) {
+  if (rev.directCache) {
+    check(doc.plan.basis==='fresh' && doc.plan.version===2 && !j.get('speaker-upgrade') &&
+      rev.launch===j.get('launch')?.digest && rev.launch===j.get('acceptance')?.launchDigest &&
+      j.get('acceptance')?.review && doc.plan.policy.implementation===implementation(),
+      'Changed reviewed cache launch.');
+    return workerPolicy(doc.plan.policy,rev,doc.digest,release());
+  }
   const owner = j.get('acceptance')?.owner;
   check(
     doc.plan.version === 2 &&
@@ -411,8 +444,30 @@ const throughputRelease = '02c95c446bd99426b99a2905762da3d285797745b77156cc93a9c
 
 const capacityRelease = '7c4155b34b22737f36372038c8ffbef9228258829033e56776d5632e57035a41';
 
+const workerRelease = '933ed46a7215988695ebb7f5c9da3152e304cea3b8e284891685a91a29df6af3';
+
+const deferralRelease = '19398b5b21e5d4832c6b7e200644dda91f4ce15b691431d37e5543a87427aed6';
+
+const backoffRelease = '59d93ae8c19886326c51d91148b34e1202e87e401321c1e5c25f40c53654d949';
+
+const desktopRelease = '22e2451d66362b42079467033dcb6f6409026936717cacb5d814924327af4bdd';
+
+const overnightRelease = '1ea9323e99251f17e3cfb66e5d054671329598574390c57fd9f830cc78af518c';
+
 export function recoveryKey(revision) {
+  if (revision.adaptiveRecovery) return 'adaptive-upgrade';
+  if (revision.canonicalRecovery) return 'canonical-upgrade';
+  if (revision.ballotRecovery) return 'ballot-upgrade';
+  if (revision.independentRecovery) return 'independent-upgrade';
+  if (revision.boostRecovery) return 'boost-upgrade';
+  if (revision.cacheRecovery) return 'cache-upgrade';
+  if (revision.scaleRecovery) return 'scale-upgrade';
   if (revision.levelRecovery) return 'level-upgrade';
+  if (revision.daytimeRecovery) return 'daytime-upgrade';
+  if (revision.overnightRecovery) return 'overnight-upgrade';
+  if (revision.desktopRecovery) return 'desktop-upgrade';
+  if (revision.backoffRecovery) return 'backoff-upgrade';
+  if (revision.deferralRecovery) return 'deferral-upgrade';
   if (revision.workerRecovery) return 'worker-upgrade';
   if (revision.capacityRecovery) return 'capacity-upgrade';
   if (revision.throughputRecovery) return 'throughput-upgrade';
@@ -420,16 +475,47 @@ export function recoveryKey(revision) {
   return Object.hasOwn(revision, 'filenameAttempt') ? 'filename-upgrade' : 'recovery-upgrade';
 }
 
-export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filenameAttempt, routine, throughput, capacity, worker, level) {
+export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filenameAttempt, routine, throughput, capacity, worker, deferral, backoff, desktop, overnight, daytime, level, scale, cache, independent) {
+  // A regular reviewed v2 launch has no historical owner migration chain.
+  if (!j.get('speaker-upgrade') && (cache || j.get('cache-upgrade'))) {
+    const prior=j.get('launch'), old=j.get('cache-upgrade'), p=doc.plan;
+    const file=path.join(p.root,'cache-upgrade.json');
+    check((!proposal || cache) && prior && !j.get('level-upgrade') && !j.get('scale-upgrade') &&
+      [runtimeDigest(),'78072162eb1e34f31ecf1ed85c9f17bfe520a92e47c16106dfd151a5a5036fe5'].includes(p.runtime) &&
+      p.basis==='fresh' && p.policy.schedule==='auto' && j.get('acceptance')?.review &&
+      (!proposal || !p.policy.cacheRecovery), 'Use the original reviewed paired launch.');
+    const revision={plan:doc.digest, launch:prior.digest, workers:p.policy.sharedWorkers, release:release(),
+      stoppedTip:proposal?stoppedTip:old.stoppedTip, predecessor:digest(prior), working:prior.working??null,
+      cacheRecovery:true, directCache:true, cachePolicy:exposure(), level:proposal?j.get('status')?.level:old.level};
+    check(!old || digest(old)===digest(revision),'Changed cache receipt.');
+    if(fs.existsSync(file)) check(old && digest(readSafe(file))===digest(old),'Changed cache sidecar.');
+    else check(proposal,'Missing cache sidecar.');
+    if(proposal) checkDrained(doc,j,proposal,revision,'cache-upgrade',old);
+    return revision;
+  }
   // Only the last link can use the running release. Every earlier release must
   // match its pinned version, journal entry and private receipt on disk.
+  // A second --scale-recovery after the ten-worker cache handoff is a
+  // new receipt. Never rewrite the original scale grant or its cache successor.
+  const boost = scale && !!j.get('cache-upgrade');
   const chain = [
     ['routine', routine, routineRelease],
     ['throughput', throughput, throughputRelease],
     ['capacity', capacity, capacityRelease],
-    ['worker', worker, j.get('worker-upgrade')?.release === release() ? release() :
-      '933ed46a7215988695ebb7f5c9da3152e304cea3b8e284891685a91a29df6af3'],
-    ['level', level],
+    ['worker', worker, workerRelease],
+    ['deferral', deferral, deferralRelease],
+    ['backoff', backoff, backoffRelease],
+    ['desktop', desktop, desktopRelease],
+    ['overnight', overnight, overnightRelease],
+    ['daytime', daytime, '88058aec3bdef1571ae7bbcf50008b8e9fe2939f8c352a32d014424b0c2f3881'],
+    ['level', level, '116bd8c7a9024ffcb475d6fc52ec29b947cb5fd45515aa7ca466575c2e092de2'],
+    ['scale', scale && !boost, '56326dfca89aa4415fbdb270b2613e28ea0245085b230653ac0fbeecd77ba6f0'],
+    ['cache', cache, '74d8009ba9324a8e214c96566909a81755f46769d491d6cc638909d0da41ae0c'],
+    ['boost', boost, '32d2c6aa49006167d38e8e0c1ac78cdced7b44b238ef0e348af8756a2620d5d7'],
+    ['independent', independent, 'c169e30d773e4c495d2b3c115af4d39fc96957781c031efcdf4b74891cc8c961'],
+    ['ballot', !!proposal?.ballots, 'c652be3d6773a7689df60a24e7a6783472b48ae10cc37cd58de2cf45ae7c6282'],
+    ['canonical', !!proposal?.canonicalFilenames, '19cada0ecbefecb829d621f9118082a1bbac7f8c964bcfb861448b331f2deaf9'],
+    ['adaptive', !!proposal?.adaptiveRecovery],
   ];
   const last = chain.findLastIndex(([name, requested]) => requested || j.get(name + '-upgrade'));
   for (const [name] of chain.slice(last + 1))
@@ -456,9 +542,57 @@ function linkedUpgrade(doc, j, name, prior, version, proposal, stoppedTip) {
   const installed = j.get(key);
   check(!exists || installed, 'Orphaned ' + name + ' receipt.');
   // Preserve the exact historical worker grant until this explicit handoff.
-  const workers = name === 'worker' ? upgradedWorkers : prior.workers;
+  const workers = name === 'desktop' || name === 'daytime' || name === 'cache' ? desktopWorkers
+    : name === 'worker' || name === 'overnight' || name === 'scale' || name === 'boost' ? upgradedWorkers : prior.workers;
   const revision = { ...prior, workers, release: version, predecessor: digest(prior),
     stoppedTip: proposal ? stoppedTip : installed.stoppedTip, [name + 'Recovery']: true };
+  if(name==='adaptive'){
+    revision.level=proposal?j.get('status')?.level:installed.level;
+    check(prior.canonicalRecovery && prior.independentRecovery && Number.isSafeInteger(revision.level) &&
+      revision.level>=prior.level,'Missing canonical predecessor.');
+    revision.throughputPolicy='adaptive';
+    revision.throughputFeatures=7;
+  }
+  if (name === 'canonical') {
+    revision.level = proposal ? j.get('status')?.level : installed.level;
+    check(prior.ballotRecovery && Number.isSafeInteger(revision.level) && revision.level >= prior.level,
+      'Invalid original filename handoff.');
+    revision.canonicalFilenames = true;
+  }
+  if (name === 'ballot') {
+    const list = proposal?.ballots ?? installed?.ballots;
+    const count = (r, action) => list.filter(e => e.r === r && e.action === action).length;
+    check(prior.independentRecovery && prior.workers === upgradedWorkers && prior.level === 2 &&
+      Array.isArray(list) && list.length === 31 && new Set(list.map(e => e.k)).size === list.length &&
+      new Set(list.map(e => e.attempt)).size === list.length &&
+      list.every(e => /^2-[0-9]+$/.test(e.k) &&
+        [e.attempt,e.request,e.expected].every(x => typeof x === 'string' && /^[0-9a-f]{64}$/.test(x))) &&
+      count('meta','replace') === 21 && count('luna','replace') === 3 && count('meta','local') === 7,
+      'Check the individually reviewed readings.');
+    revision.ballots = list;
+  }
+  if (name === 'boost' || name === 'independent') {
+    const expected = name === 'boost' ? desktopWorkers : upgradedWorkers;
+    check(prior.workers === expected && prior.cacheRecovery && !prior.directCache &&
+      (name !== 'independent' || prior.boostRecovery === true), 'Unexpected cache-enabled predecessor.');
+    revision.level = proposal ? j.get('status')?.level : installed.level;
+    check(Number.isSafeInteger(revision.level) && revision.level >= prior.level, 'Invalid worker handoff level.');
+  }
+  if (name === 'cache') {
+    revision.cachePolicy = exposure();
+    revision.level = proposal ? j.get('status')?.level : installed.level;
+    check(prior.workers === upgradedWorkers && Number.isSafeInteger(revision.level) &&
+      revision.level > 0, 'Invalid cache predecessor.');
+  }
+  if (name === 'overnight' || name === 'independent') {
+    // Each grant is cumulative and binds to the previous limit at the stopped tip.
+    const old = name === 'independent' ? prior.retryPolicy : j.get('retry-policy');
+    const limit = 2 * old?.limit;
+    check(old?.plan === prior.plan && old?.launch === prior.launch &&
+      Number.isSafeInteger(old.limit) && old.limit > 0 && Number.isSafeInteger(limit) &&
+      limit <= doc.plan.policy.caps.total.requests, 'Check the original retry grant and request cap.');
+    revision.retryPolicy = { plan: prior.plan, launch: prior.launch, limit };
+  }
   check(typeof revision.stoppedTip === 'string' && /^[a-f0-9]{64}$/.test(revision.stoppedTip) &&
     (!installed || digest(installed) === digest(revision)), 'Changed ' + name + ' upgrade.');
   if (exists) check(digest(readSafe(file)) === digest(revision), 'Changed ' + name + ' receipt.');
@@ -470,14 +604,49 @@ function linkedUpgrade(doc, j, name, prior, version, proposal, stoppedTip) {
 function checkDrained(doc, j, proposal, revision, key, installed) {
   const { plan, launch, workers, release, stoppedTip, working } = revision;
   const status = j.get('status'), schedule = j.get('schedule');
-  const stops = ['paused', 'service', 'held'];
+  const scaling = key === 'scale-upgrade';
+  const caching = key === 'cache-upgrade';
+  const boosting = key === 'boost-upgrade';
+  const independent = key === 'independent-upgrade';
+  const ballot = key === 'ballot-upgrade';
+  const canonical = key === 'canonical-upgrade', adaptive = key === 'adaptive-upgrade';
+  const level = caching || boosting || independent || ballot || canonical || adaptive ? revision.level : scaling ? 2 : 1;
+  if (independent || ballot || canonical || adaptive) check(status?.state === 'paused' && status.levelRecovery === 'auto' &&
+    status.cacheRecovery === 'auto' && schedule?.mode === 'auto' && schedule.sharedWorkers === upgradedWorkers &&
+    roles.every(r => schedule.sending?.[r] === 0), 'Drain the cache-enabled worker pool first.');
+  if (boosting) check(status?.state === 'paused' && status.levelRecovery === 'auto' &&
+    status.cacheRecovery === 'auto' && schedule?.mode === 'auto' && schedule.sharedWorkers === desktopWorkers &&
+    roles.every(r => schedule.sending?.[r] === 0), 'Drain the ten-worker cache-enabled run before scaling.');
+  if (caching) check((revision.directCache ? schedule?.sharedWorkers===workers :
+    status?.levelRecovery==='auto' && schedule?.sharedWorkers===upgradedWorkers) &&
+    schedule.mode==='auto' && roles.every(r=>schedule.sending?.[r]===0), 'Drain the automatic paired run first.');
+  const stops = scaling || caching ? ['paused', 'cache'] : ['paused', 'service', 'held'];
+  if (scaling) check(status?.levelRecovery === 'auto' && schedule?.sharedWorkers === desktopWorkers &&
+    roles.every(r => schedule.sending?.[r] === 0), 'Drain the Level 2 run before scaling.');
   if (['routine-upgrade', 'throughput-upgrade', 'capacity-upgrade', 'level-upgrade'].includes(key))
     stops.push('reconcile', 'settlement-required');
-  checkDestination(doc, working);
-  check(digest(proposal) === digest({ plan, launch, workers, release }) &&
+  if (!revision.directCache || working) checkDestination(doc, working);
+  const expected = { plan, launch, workers, release };
+  if (adaptive) expected.adaptiveRecovery = true;
+  if (canonical) expected.canonicalFilenames = true;
+  if (ballot) expected.ballots = revision.ballots;
+  if (independent) expected.newRetryLimit = revision.retryPolicy.limit;
+  if (key === 'level-upgrade') check(schedule?.sharedWorkers === desktopWorkers &&
+    roles.every(r => schedule.sending?.[r] === 0), 'Drain the daytime run before level recovery.');
+  if (key === 'daytime-upgrade') {
+    // Preserve the overnight retry grant, including any retries already used.
+    check(schedule?.sharedWorkers === upgradedWorkers && roles.every(r => schedule.sending?.[r] === 0),
+      'Drain the overnight run before reducing the worker count.');
+  }
+  if (key === 'overnight-upgrade') {
+    expected.newRetryLimit = revision.retryPolicy.limit;
+    check(schedule?.sharedWorkers === desktopWorkers && roles.every(r => schedule.sending?.[r] === 0),
+      'Drain the ten-worker run before overnight recovery.');
+  }
+  check(digest(proposal) === digest(expected) &&
     j.hash === (installed ? digest([stoppedTip, key, revision]) : stoppedTip) &&
-    status?.level === 1 && stops.includes(status.state) &&
-    schedule?.level === 1 && roles.every(r => schedule.active?.[r] === 0 && !schedule.sending?.[r]),
+    status?.level === level && stops.includes(status.state) &&
+    schedule?.level === level && roles.every(r => schedule.active?.[r] === 0 && !schedule.sending?.[r]),
     'Pause and drain before approving recovery.');
   for (const [key, row] of j.rows)
     if (/^\d+-\d+$/.test(key))

@@ -278,3 +278,7 @@ It preserves the original plan, billing history, approval, requests and
 unsettled holds. No network requests occur during the upgrade. Only the
 normal authorized resume may send new work. Use the approved launch digest
 and original owner flags for that resume, without a replacement flag.
+
+## Automatic throughput
+
+See [adaptive preparation and reader health](sustained-throughput.md) for the opt-in scheduler, the five worker ceilings tested, queue memory bounds and stopped upgrade. Existing assignments determine request formatting for both providers. New assignments use the original filenames. A saved verified ballot is reused. An earlier short label remains bound to its own photographic group.

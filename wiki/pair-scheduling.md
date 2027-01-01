@@ -5,13 +5,15 @@ kind: method
 status: draft
 visibility: public-safe
 sensitivity: low
-last_reviewed: 2026-12-26
+last_reviewed: 2027-01-01
 canonical_path: wiki/pair-scheduling.md
 summary: Check an interrupted level, reuse verified groups and compare independent schedules.
-relations: [{type: uses_method, target: photo-select-paired-capacity, href: ../docs/specs/paired-capacity.md, context: Trace a funded group waiting for a second reader.}, {type: uses_method, target: photo-select-paired-throughput, href: ../docs/specs/paired-throughput.md, context: Measure the recovery limit.}, {type: related_to, target: photo-select-rfc-0027, href: ../docs/rfcs/0027-paired-throughput.md, context: Check how isolated failures affect the queues.}, {type: uses_method, target: photo-select-pair-recovery, href: pair-recovery.md, context: Check when a reader can try again.}, {type: uses_method, target: photo-select-pair-finder, href: pair-finder.md, context: Follow a joint decision into a working directory.}, {type: related_to, target: photo-select-rfc-0025, href: ../docs/rfcs/0025-one-command-selection.md, context: Start or resume a pair.}, {type: related_to, target: photo-select-rfc-0024, href: ../docs/rfcs/0024-luna-meta.md, context: Review the takeover.}, {type: uses_method, target: photo-select-multiround, href: multiround.md, context: Account for the first-cut asides.}, {type: related_to, target: photo-select-rfc-0021, href: ../docs/rfcs/0021-rolling-flex.md, context: Preserve Flex recovery and admission.}]
+relations: [{type: uses_method, target: photo-select-sustained-throughput, href: "../docs/specs/sustained-throughput.md", context: "Check the optional adaptive scheduler."}, {type: uses_method, target: photo-select-paired-capacity, href: ../docs/specs/paired-capacity.md, context: Trace a funded group waiting for a second reader.}, {type: uses_method, target: photo-select-paired-throughput, href: ../docs/specs/paired-throughput.md, context: Measure the recovery limit.}, {type: related_to, target: photo-select-rfc-0027, href: ../docs/rfcs/0027-paired-throughput.md, context: Check how isolated failures affect the queues.}, {type: uses_method, target: photo-select-pair-recovery, href: pair-recovery.md, context: Check when a reader can try again.}, {type: uses_method, target: photo-select-pair-finder, href: pair-finder.md, context: Follow a joint decision into a working directory.}, {type: related_to, target: photo-select-rfc-0025, href: ../docs/rfcs/0025-one-command-selection.md, context: Start or resume a pair.}, {type: related_to, target: photo-select-rfc-0024, href: ../docs/rfcs/0024-luna-meta.md, context: Review the takeover.}, {type: uses_method, target: photo-select-multiround, href: multiround.md, context: Account for the first-cut asides.}, {type: related_to, target: photo-select-rfc-0021, href: ../docs/rfcs/0021-rolling-flex.md, context: Preserve Flex recovery and admission.}]
 ---
 
 # Can Meta catch up with Luna?
+
+[Adaptive throughput](../docs/specs/sustained-throughput.md) controls local rendering separately from reader capacity. The pair can reuse a completed peer vote when one reader has already finished.
 
 [Revision 2](../docs/rfcs/0024-luna-meta.md) lets each reader finish independently. A new private policy selects this route. The [v1 group worker](../src/pair/runner.js) and [closed-level importer](../src/pair/adopt.js) remain available. For a running single-model project, start with a local observation. Only the stopped, locked project can establish reusable work.
 

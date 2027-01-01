@@ -109,6 +109,7 @@ function salvagePanel(wire, held) {
     const key = Object.hasOwn(value, alias) ? alias : 'decisions';
     if (Object.keys(value).some(k => k !== 'minutes' && k !== key) || !Array.isArray(value[key])) return null;
 
+    if (wire.canonicalFilenames && value[key].length !== files.length) return null;
     const votes = new Map(), warnings = [];
     if (key === alias) warnings.push('alternate decision label');
     const expected = new Set(files);
@@ -166,6 +167,7 @@ const twoIDs = /^([a-z0-9][a-z0-9-]*_(\d{11})_o)_\d{11}_o\.jpg$/;
 
 // Retain the original entry point so ordinary recovery stays unchanged.
 export function recoverUUID(wire, raw) {
+  if (wire.canonicalFilenames) return null;
   const held = heldPanel(wire, raw);
   if (!held) return null;
   try {
@@ -215,7 +217,7 @@ export function recoverUUID(wire, raw) {
 // Recheck the intact message against the spelling it actually returned. Only
 // the private coordinator may authorize this interpretation across attempts.
 export function damagedLabel(wire, raw) {
-  if (wire.labels || wire.files.length !== 10 || !consistentCompletion(wire, raw)) return null;
+  if (wire.labels || wire.canonicalFilenames || wire.files.length !== 10 || !consistentCompletion(wire, raw)) return null;
   const held = heldPanel(wire, raw);
   if (!held) return null;
   try {

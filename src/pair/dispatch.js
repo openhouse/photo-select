@@ -41,7 +41,7 @@ export class Lane {
   }
   async enter(wire, ctx) {
     while (!ctx.stop && !ctx.signal?.aborted && !this.gate.closed && !ctx.pauses?.[this.role]) {
-      const phase = this.gate.enter(wire, Date.now());
+      const phase = this.gate.enter(wire, (ctx.now ?? Date.now)());
       if (phase) return phase;
       await new Promise((resolve) => this.waiting.push(resolve));
     }
@@ -77,26 +77,50 @@ export function targeted(ctx, s) {
   return !!(s?.held && ctx.recoveryAttempts?.has(last(s)?.hash));
 }
 
-export function claim(ctx, key, group) {
+export function claim(ctx, key, group, reader, metaWire, lunaWire) {
   const old = ctx.j.get(key) ?? {};
   if (old.joined) return true;
   const prices = {};
+  if (ctx.independent) check(roles.includes(reader), 'Expected a single reader.');
   for (const r of roles) {
+    if (ctx.independent && r !== reader) continue;
     if (r === 'luna' && group.proof) continue;
+    if (r === 'meta' && ctx.deferMeta) continue;
+    if (old[r]?.deferred) {
+      if (reader === r) prices[r] = PAIR_PROFILE[r].reserveMicros;
+      continue;
+    }
     if (!old[r] || targeted(ctx, old[r]) || (old[r].held && last(old[r]).hash === ctx.replace))
       prices[r] = PAIR_PROFILE[r].reserveMicros;
   }
   if (Object.keys(prices).length === 0) return true;
-  const once = roles.some(r => targeted(ctx, old[r]));
+  const once = Object.keys(prices).some(r => targeted(ctx, old[r]));
   const slots = reserve(ctx.j.used, ctx.plan.policy.caps, prices, !once);
   if (!slots) return false;
   const row = { ...old };
+  const peer = reader === 'luna' ? 'meta' : 'luna';
+  if ((ctx.independent || ctx.deferMeta) && !old[peer] && !(peer === 'luna' && group.proof)) {
+    // Freeze both inputs in one write, without funding the unsent peer.
+    const wire = peer === 'meta' ? metaWire : lunaWire;
+    check(wire?.role === peer && (!ctx.deferMeta || peer === 'meta'), 'Missing deferred request.');
+    row[peer] = { deferred: true, left: 0, attempts: [], reserve: PAIR_PROFILE[peer].reserveMicros,
+      wire: metadata(wire) };
+    if (ctx.independent) check((reader === 'luna' ? lunaWire : metaWire)?.role === reader,
+      'Missing selected request.');
+  }
   for (const r of Object.keys(prices)) {
     const s = old[r];
     row[r] = { left: slots[r].requests, reserve: prices[r], attempts: s?.attempts ?? [] };
-    if (s) {
+    if (ctx.independent && !s) row[r].wire = metadata(r === 'luna' ? lunaWire : metaWire);
+    if (s?.deferred) {
+      // The first dispatch must match the input frozen by the earlier reader.
+      check((ctx.independent || r === 'meta') && s.wire?.role === r && !s.left && !s.attempts.length &&
+        !s.receipt && !s.held && s.reserve === prices[r], 'Changed deferred request.');
+      row[r].wire = s.wire;
+    } else if (s) {
       check(s.reserve === prices[r], 'Prior charge reservation changed.');
       if (s.routineFor) row[r].routineFor = s.routineFor;
+      if (s.flexRetries) row[r].flexRetries = s.flexRetries;
       row[r].replacementFor = last(s).hash;
       if (s.wire) row[r].wire = s.wire;
     }
@@ -178,6 +202,7 @@ function record(ctx, key, r, raw, late = false) {
         };
     }
   });
+  if (!late) ctx.cache?.[r]?.result(last(ctx.j.get(key)[r]), key);
   if (!success && s.adopted) throw Error('Invalid adopted receipt.');
   return meter;
 }
@@ -206,7 +231,9 @@ function fail(ctx, key, r, why, transport, disposition, reason) {
     if (ctx.routine) last(x).retryAt = disposition?.until ?? null;
     if (disposition?.isolated) last(x).isolated = true;
     if (disposition?.blockedUntil) last(x).blockedUntil = disposition.blockedUntil;
+    if (disposition?.phase === 'stopped' && reason === 'flex_unavailable') last(x).flexStop = true;
   });
+  ctx.cache?.[r]?.result(last(ctx.j.get(key)[r]), key);
 }
 
 // Only accept an intact saved reply before the successor has a send intent.
@@ -351,6 +378,7 @@ async function checkedFetch(fetcher, url, init, mark, flex) {
 }
 
 export async function dispatch(ctx, key, r, wire) {
+  check(!ctx.deferMeta || r !== 'meta', 'Meta is deferred for this resume.');
   const lane = ctx.lanes[r];
   while (true) {
     const s = ctx.j.get(key)[r];
@@ -358,6 +386,7 @@ export async function dispatch(ctx, key, r, wire) {
     const phase = await lane.enter(wire, ctx);
     if (!phase) return;
     let result, interrupted = true, isolated = false;
+    const preflightStart=performance.now();
     try {
       await verifyEdition(
         ctx.plan.inv,
@@ -380,15 +409,21 @@ export async function dispatch(ctx, key, r, wire) {
         !fs.existsSync(file) && (!s.wire || digest(s.wire) === digest(metadata(wire))),
         'Unbound reply or different retry bytes.'
       );
+      const cache = ctx.cache?.[r]?.intent(key,s,wire,phase);
+      if (cache === false) return;
       update(ctx, key, r, (x) => {
         x.wire = metadata(wire);
         x.left--;
-        x.attempts.push({ hash, phase, repair: !!x.repair, time: Date.now() });
+        x.attempts.push({ hash, phase, repair: !!x.repair, time: Date.now(), ...(cache && { cache }) });
         delete x.repair;
       });
+      ctx.cache?.[r]?.sent(last(ctx.j.get(key)[r]),key);
       let raw, inflight, stage = 'preflight';
       const mark = ctx.onService ? value => { stage = value; } : null;
       const flex = !!ctx.onService && r === 'luna' && wire.request.service_tier === 'flex';
+      const sendStart=performance.now();
+      ctx.performance?.record('preflight',sendStart-preflightStart);
+      ctx.performance?.sent();
       lane.sending++;
       try {
         ctx.onSending?.(r);
@@ -410,12 +445,13 @@ export async function dispatch(ctx, key, r, wire) {
           disposition, e.reason);
         return;
       } finally {
+        ctx.performance?.record(r,performance.now()-sendStart);
         inflight = lane.sending--;
       }
       put(file, raw);
       result = record(ctx, key, r, raw);
       interrupted = false;
-      if (ctx.j.get(key)[r].receipt && !ctx.stop && !ctx.pauses?.[r] && phase !== 'seed')
+      if (ctx.j.get(key)[r].receipt && !ctx.stop && !ctx.pauses?.[r] && phase !== 'seed' && cache?.step !== 'probe')
         ctx.onVerified?.(r, inflight);
     } catch (e) {
       ctx.stop = 'reconcile';

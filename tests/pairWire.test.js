@@ -1,6 +1,9 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { PAIR_PROFILE, createWire, readWire, sendWire } from '../src/pair/wire.js';
 import { digest } from '../src/core/anthropic.js';
+import { readReceipt, recoveredReply } from '../src/core/pairReceipt.js';
+import { filenameMode } from '../src/core/pairLabels.js';
+import { main } from '../src/pair/cli.js';
 
 afterEach(() => vi.restoreAllMocks());
 const context = 'One quiet meeting. '.repeat(350);
@@ -260,4 +263,75 @@ it('holds ambiguous, partial, invented or unsafe aliases and still checks all vo
     const raw = reply('luna', JSON.stringify({ ...value(), minutes: [alias], ...patch }));
     expect(() => readWire(wire, raw)).toThrow(expect.objectContaining({ code: 'INVALID_REPLY' }));
   }
+});
+
+const originals = ['20261215T001234567890Z-DSCF0123 - Meeting “Étage”.JPG',
+  '20261215T001234567891Z-DSCF0123 - Meeting “Étage”.JPG', 'P01.jpg',
+  'Econo Lodge #1.jpg', 'A & B.jpg', 'keep all.jpg', 'DSC 1.jpg', 'dsc 1.jpg', '2.jpg', '3.jpg'];
+const photos = { ...group, canonicalFilenames: true, items: group.items.map((item, i) => ({ ...item, filename: originals[i],
+  id: digest(originals[i]), hash: digest(i), preparedHash: digest(i+1) })) };
+
+it.each(['luna', 'meta'])('preserves semantic names without trusting generated labels on %s', async role => {
+  const w = await make(role, { group: photos });
+  const legacy = await make(role, { group: { ...photos, canonicalFilenames: false, shortLabels: 2 } });
+  expect(w.labels).toBeUndefined();
+  expect(w.canonicalFilenames).toBe(true);
+  expect(w.cacheKey).toBe(legacy.cacheKey);
+  const input = w.request.input ?? w.request.messages;
+  const system = role === 'luna' ? input[0].content.map(c => c.text).join('') : input[0].content;
+  expect(system).toContain('filenames as data');
+  expect(system).not.toContain('P02.jpg');
+  const content = input[1].content;
+  expect(originals.map((_, i) => JSON.parse(content[2 + i * 2].text).filename)).toEqual(originals);
+  expect(originals.map((_, i) => content[3 + i * 2].image_url?.url ?? content[3 + i * 2].image_url))
+    .toEqual(photos.items.map(item => item.dataUrl));
+  for (const file of originals) expect(content[0].text).toContain(file);
+  if (role === 'luna') {
+    const properties = w.request.text.format.schema.properties.decisions.items.properties;
+    expect(properties.filename.enum).toEqual(originals);
+    expect(properties.reason.enum).toBeUndefined();
+    expect(legacy.request.text.format.schema.properties.decisions.items.properties.filename.enum).toBeUndefined();
+    const tail = await make(role, { group: { ...photos, items: photos.items.slice(0, 1) } });
+    expect(tail.request.text.format.schema.properties.decisions.items.properties.filename.enum).toEqual(originals.slice(0, 1));
+  }
+  const data = value();
+  data.decisions.forEach((row, i) => { row.filename = originals[i]; });
+  const raw = votes => reply(role, JSON.stringify({ ...data, decisions: votes }));
+  const ambiguous = reply(role, JSON.stringify(data).replace('"filename":', '"filename":"wrong.jpg","filename":'));
+  expect(() => readReceipt(w, ambiguous, {})).toThrow();
+  expect(recoveredReply(w, ambiguous)).toBeNull();
+  expect(readReceipt(w, raw([...data.decisions].reverse()), {}).decisions.map(d => d.filename).sort())
+    .toEqual([...originals].sort());
+  for (const votes of [data.decisions.slice(1), [...data.decisions, data.decisions[0]],
+    [{...data.decisions[0], filename: 'P02.jpg'}, ...data.decisions.slice(1)],
+    [data.decisions[1], ...data.decisions.slice(1)]]) {
+    expect(() => readReceipt(w, raw(votes), {})).toThrow();
+    expect(recoveredReply(w, raw(votes))).toBeNull();
+  }
+});
+
+it('replays the assigned format for both readers, including an unsent partner', async () => {
+  const old = { ...photos, canonicalFilenames: false };
+  const a = await make('luna', { group: { ...old, shortLabels: 2 } });
+  const b = await make('meta', { group: photos });
+  for (const role of ['luna', 'meta']) {
+    const mode = filenameMode({ luna: { wire: a }, meta: { attempts: [] } }, 2);
+    const replay = await make(role, { group: { ...old, ...mode } });
+    expect(replay.requestHash).toBe((await make(role, { group: { ...old, shortLabels: 2 } })).requestHash);
+    expect(filenameMode({ [role]: { wire: b } }, 2)).toEqual({ canonicalFilenames: true });
+  }
+  expect(filenameMode(undefined, 2)).toEqual({ canonicalFilenames: true });
+  expect(filenameMode({ meta: {wire:{files: originals}} }, 2)).toEqual({});
+  expect(() => filenameMode({ luna:{wire:a}, meta:{wire:b} }, 2)).toThrow();
+  expect(() => filenameMode({ luna:{wire:a} }, 3)).toThrow();
+  expect(() => filenameMode({ luna:{attempts:[{}]} }, 2)).toThrow();
+});
+
+it('requires a separate stopped-tip upgrade without a retry grant', async () => {
+  const cmd = ['upgrade','--workspace','/missing','--approve','p','--workers','2000','--release','r','--canonical-filenames'];
+  await expect(main(cmd)).rejects.toThrow(/stopped tip/);
+  const stopped = [...cmd,'--stopped-tip',digest('stopped')];
+  await expect(main([...stopped,'--cache-recovery','auto'])).rejects.toThrow(/exactly one/);
+  await expect(main([...stopped,'--new-retry-limit','500'])).rejects.toThrow(/retry limit/);
+  await expect(main([...stopped,'--accept-preview',digest('preview'),'--dry-run'])).rejects.toThrow(/preview/);
 });

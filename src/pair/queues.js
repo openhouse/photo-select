@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { pipeline } from './performance.js';
+import { ServiceHealth } from '../core/serviceHealth.js';
 import os from 'node:os';
 import { getHeapStatistics } from 'node:v8';
 import { check } from '../core/anthropic.js';
@@ -10,6 +12,7 @@ import { recoverReader } from './routine.js';
 import { fits } from '../core/pairPolicy.js';
 import { localPreparations } from './groupCheck.js';
 import { buildGroup } from './plan.js';
+import { cacheRecovery, firstRead } from './cacheRecovery.js';
 
 const peer = (r) => (r === 'luna' ? 'meta' : 'luna');
 const each = (fn) => Object.fromEntries(roles.map((r) => [r, fn(r)]));
@@ -25,7 +28,7 @@ function pressure(root, reserveBytes = 64 * 1024 ** 2) {
 }
 
 // No worker owns a group while waiting on another provider. The journal
-// owns both reservations. Queues contain indices, never prepared requests.
+// owns every reservation. Queues contain indices, never prepared requests.
 export async function runQueues(ctx, groups, { join, keyFor }) {
   const {
     j,
@@ -39,17 +42,29 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     verified = zero();
   const replacements = each(() => []),
     funded = each(() => []),
+    pending = each(() => []),
     single = each(() => []),
     fresh = [];
-  // A fresh admission also promises work to the other reader. Count that
-  // promise during per-group preparation, before the atomic double claim.
+  // In independent mode the peer has a pinned input and zero liability
+  // until its own admission. Legacy double claims retain their lead bound.
+  const independent = ctx.independent === true;
+  const prepareFirst = independent || ctx.perGroup || ctx.deferMeta;
+  const fitsReader = (i,r) => fits(groups[i], policy, policy.caps, j.used, ctx.deferMeta,
+    independent ? r : undefined);
   const wide = policy.sharedWorkers > 256;
+  const mask=independent && ctx.recoverService && !ctx.classic &&
+    policy.throughputPolicy==='adaptive' ? (policy.throughputFeatures??7) : 0;
+  const perf=ctx.performance=mask ? pipeline(ctx,mask,now) : undefined;
+  const saved = j.get('schedule');
+  const sameLevel=saved?.level===level;
+  const soft=each(r=>new ServiceHealth(sameLevel?saved?.serviceHealth?.[r]:null));
+  const softLimit=r=>mask&2?soft[r].limit:null;
   // A full pool can run ahead. Avoid reserving a second large pool of
   // unsent requests against the same budget just because slots are free.
-  const advanceLimit = ctx.recoverService && policy.schedule === 'auto'
+  const advanceLimit = !independent && !ctx.deferMeta && ctx.recoverService && policy.schedule === 'auto'
     ? Math.min(2 * policy.sharedWorkers, Math.max(512, policy.sharedWorkers)) : null;
   const staged = zero();
-  const waiting = r => funded[r].length + staged[r];
+  const waiting = r => funded[r].length + staged[r] + pending[r].length;
   const canAdvance = r => advanceLimit === null || waiting(peer(r)) < advanceLimit;
   const joined = new Set();
   let eligible = 0,
@@ -58,8 +73,10 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
   const recovery = {}, health = each(() => new ReaderHealth());
   const delayed = each(() => new Map());
   let changed = false;
+  // Reset per level. Historical intents are reconciled before any new admission.
+  ctx.cache = {};
   const started = new Set();
-  ctx.onSending = wide ? r => {
+  ctx.onSending = wide || perf ? r => {
     if (!started.has(r)) {
       started.add(r);
       changed = true;
@@ -74,20 +91,24 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     ctx.onVerified = (r, inflight) => {
       const h = health[r], prior = h.limit;
       h.verified(now(), inflight, policy.workers[r]);
+      if(mask&2)soft[r].ok(now(),inflight);
       if (h.limit !== prior) {
         delete recovery[r];
         changed = true;
       }
     };
     ctx.onService = (r, error, phase) => {
-      if (ctx.pauses[r] && ctx.pauses[r] !== 'service') return;
+      if (ctx.pauses[r] && ctx.pauses[r] !== 'service' && !ctx.cache[r]?.paused()) return;
       const time = now();
       changed = true;
-      if (!ctx.pauses[r] && health[r].isolate(time, phase, error))
+      if (!ctx.pauses[r] && (mask&2 ?
+        health[r].limit!==1 && soft[r].failure(time,phase,error,ctx.lanes[r].sending) :
+        health[r].isolate(time, phase, error)))
         return { isolated: true, until: time + 30000 };
-      ctx.pauses[r] = 'service';
+      if (!ctx.pauses[r]) ctx.pauses[r] = 'service';
+      const flex = r === 'luna' && error.status === 429 && error.reason === 'flex_unavailable';
       recovery[r] = cooldown(recovery[r], time, error.retryAfter, error.retryAfterMs,
-        error.reason === 'flex_unavailable' ? Math.random() : undefined);
+        flex ? Math.random() : undefined, flex && !!ctx.routine?.limit);
       return recovery[r];
     };
   }
@@ -97,6 +118,10 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     if (ctx.stop || ctx.signal?.aborted) return Infinity;
     let deadline = Infinity;
     for (const r of roles) {
+      if (ctx.cache[r]?.paused()) {
+        deadline = Math.min(deadline, ctx.cache[r].deadline());
+        continue;
+      }
       if (!ctx.pauses[r]) {
         for (const due of delayed[r].values()) deadline = Math.min(deadline, due);
       } else if (recovery[r]?.phase === 'cooldown' && !active[r] && backlog[r])
@@ -119,11 +144,13 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       recovery[r].until = Math.max(recovery[r].until, pause);
     }
   }
+  let tracking=false;
   async function file(i) {
     if (!joined.has(i) && join(ctx, key(i), groups[i], i)) {
       // Claim synchronously: both readers can acknowledge in one turn.
       joined.add(i);
       if (ctx.physical) await ctx.physical.fileGroup(i, j.get(key(i)).joined);
+      if(tracking)perf?.filed(groups[i].ids.length);
     }
   }
   // A pilot always keeps the original level indices. Never charge or reconcile
@@ -134,14 +161,15 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     reconcile(ctx, key(i));
     if (ctx.recoveryAttempts?.size) recoverHeld(ctx, key(i), g);
     for (const r of roles) {
+      if (ctx.deferMeta && r === 'meta') continue;
       recoverReader(ctx, key(i), g, r);
       retryDeadline(i, r);
     }
     await file(i);
     if (joined.has(i)) continue;
     // The repair manifest pins both request hashes before this group is
-    // eligible. Fund both readers together, even during one-sided catch-up.
-    if (g.reviewCopy && !j.get(key(i))) claim(ctx, key(i), g);
+    // eligible. Only legacy double claims fund both readers up front.
+    if (!independent && !ctx.deferMeta && g.reviewCopy && !j.get(key(i))) claim(ctx, key(i), g);
     const row = j.get(key(i));
     if (!row) {
       if (g.proof) single.meta.push(i);
@@ -155,7 +183,11 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     for (const r of roles) {
       const s = row[r];
       if (s.receipt || s.adopted) continue;
-      if (targeted(ctx, s)) {
+      if (s.deferred) {
+        check((independent || r === 'meta') && !s.left && !s.attempts.length &&
+          !s.held && s.wire?.role === r, 'Unexpected deferred reader.');
+        (independent ? pending[r] : single[r]).push(i);
+      } else if (targeted(ctx, s)) {
         replacements[r].push(i);
       } else if (s.held) {
         if (!ctx.replace || s.attempts.at(-1)?.hash !== ctx.replace) {
@@ -175,41 +207,87 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       backlog[r]++;
     }
   }
+  const prior = saved?.level === level && saved.recovery?.luna;
+  if (prior?.flexSince != null && ['cooldown','probe'].includes(prior.phase) && backlog.luna &&
+      recovery.luna?.phase !== 'stopped' && (!ctx.pauses.luna || ctx.pauses.luna === 'service')) {
+    // A pause/restart must not reset the backoff or open a full reader pool.
+    recovery.luna = { ...prior, phase:'cooldown', until:Math.max(prior.until, recovery.luna?.until ?? 0) };
+    ctx.pauses.luna = 'service';
+  }
+  if(mask&2 && sameLevel)for(const role of roles){
+    const previous=saved.recovery?.[role];
+    if(previous?.phase==='cooldown' && backlog[role] && recovery[role]?.phase!=='stopped' &&
+       (!ctx.pauses[role] || ctx.pauses[role]==='service')){
+      recovery[role]={...previous,until:Math.max(previous.until,recovery[role]?.until??0)};
+      ctx.pauses[role]='service';
+    }
+  }
+  if (ctx.autoCache) {
+    const c = cacheRecovery(ctx,'luna',now,()=>{ changed=true; });
+    ctx.cache.luna = c;
+    c.restore();
+  }
+  if (ctx.deferMeta && backlog.meta) ctx.pauses.meta = 'deferred';
   // A restored deadline gates only future admissions. If no work could be
   // funded for this reader, report the outstanding hold instead of an outage.
   for (const r of roles) if (!backlog[r] && recovery[r]?.phase === 'cooldown') {
     delete ctx.pauses[r];
     delete recovery[r];
   }
-  for (const list of [fresh, ...Object.values(replacements), ...Object.values(funded), ...Object.values(single)]) list.reverse();
+  for (const list of [fresh, ...Object.values(pending), ...Object.values(replacements), ...Object.values(funded), ...Object.values(single)]) list.reverse();
 
   // Stable partition of restored reservations. Prefer groups that can
   // reach Finder now. A saved vote on either side is never submitted again.
-  if (advanceLimit !== null) for (const r of roles) {
-    const ready = i => Number(!!j.get(key(i))[peer(r)]?.receipt);
+  const priority = new Set(j.get('ballot-upgrade')?.ballots?.map(e => e.k));
+  if (independent || advanceLimit !== null) for (const r of roles) {
+    const ready = i => Number(!!j.get(key(i))[peer(r)]?.receipt) + (priority.has(key(i)) ? 2 : 0);
     funded[r].sort((a, b) => ready(a) - ready(b));
   }
 
   function enqueuePeer(r, i) {
-    if (advanceLimit === null) funded[peer(r)].push(i);
+    if (independent) pending[peer(r)].unshift(i);
+    else if (advanceLimit === null) funded[peer(r)].push(i);
     else funded[peer(r)].unshift(i);
   }
 
   function take(r) {
+    const cache = ctx.cache[r];
+    if (cache?.checking()) {
+      const list = funded[r];
+      for (const paired of [true,false]) {
+        const pos = list.findLastIndex(i => {
+          const row = j.get(key(i));
+          return firstRead(row[r]) && !!row[peer(r)].receipt === paired;
+        });
+        if (pos>=0) return list.splice(pos,1)[0];
+      }
+      // An unfunded peer is still an ordinary first read. Claim after preparation.
+      if (pending[r].length)
+        return fitsReader(pending[r].at(-1),r) ? pending[r].pop() : undefined;
+      // Never borrow a repair, retry, or replacement as a cache check.
+      if (!fresh.length || !canAdvance(r)) return;
+      const i=fresh.at(-1);
+      if (!fitsReader(i,r)) return;
+      if (!prepareFirst) {
+        if (!claim(ctx,key(i),groups[i],r)) return;
+        enqueuePeer(r,i);
+      }
+      return fresh.pop();
+    }
     // Admit previously held readers before claiming new groups. Never
     // starve already funded work if the remaining cap cannot cover a retry.
     const prior = replacements[r].at(-1);
-    if (prior !== undefined && claim(ctx, key(prior), groups[prior])) return replacements[r].pop();
+    if (prior !== undefined && claim(ctx, key(prior), groups[prior], r)) return replacements[r].pop();
     if (funded[r].length) return funded[r].pop();
     // A single-role claim is always cheaper than a new pair. If we cannot
     // admit it, the peer can still finish any previously funded work.
-    const list = single[r].length ? single[r] : fresh;
+    const list = pending[r].length ? pending[r] : single[r].length ? single[r] : fresh;
     if (list === fresh && !canAdvance(r)) return;
     const i = list.at(-1);
     // Give one worker sole ownership of preparation. Fund neither reader until both hashes are durable.
-    if (ctx.perGroup && i !== undefined && !j.get(key(i)))
-      return fits(groups[i], policy, policy.caps, j.used) ? list.pop() : undefined;
-    if (i === undefined || !claim(ctx, key(i), groups[i])) return;
+    if (prepareFirst && i !== undefined && (list === pending[r] || !j.get(key(i))))
+      return fitsReader(i,r) ? list.pop() : undefined;
+    if (i === undefined || !claim(ctx, key(i), groups[i], r)) return;
     list.pop();
     if (list === fresh) enqueuePeer(r, i);
     return i;
@@ -217,7 +295,37 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
 
   let cold = false;
   const preparing = new Map(), recent = new Map();
-  const local = localPreparations(ctx.perGroup ? undefined : (_, g) => buildGroup(g, ctx.map, ctx.text));
+  const local = localPreparations(ctx.perGroup ? undefined :
+    (_, g) => buildGroup(g, ctx.map, ctx.text,undefined,undefined,perf?.record),
+    perf ? ()=>perf.limit : undefined);
+  const build=(i,urgent,speculative=false)=>perf?
+    perf.build(groups[i],()=>local(ctx,groups[i],i,urgent),speculative):local(ctx,groups[i],i,urgent);
+  async function acquire(i,urgent){
+    const cached=perf?.queue.has(i) ? await perf.queue.take(i) : undefined;
+    if(cached)return cached;
+    return build(i,urgent);
+  }
+  // Look ahead without popping a task, funding a request, or changing a
+  // checkpoint. Only the demand path can admit a group to either transport.
+  function prefetch(){
+    if(!perf?.queue.target || ctx.stop || ctx.signal?.aborted)return;
+    const q=perf.queue;
+    let room=Math.min(perf.limit-perf.active,q.target-q.ready.size-q.pending.size);
+    if(room<=0)return;
+    const seen=new Set();
+    for(const role of [turn,peer(turn)]){
+      if(ctx.pauses[role]||!backlog[role]||ctx.cache[role]?.checking())continue;
+      for(const list of [funded[role],pending[role],single[role],fresh]){
+        for(let n=list.length-1;n>=0 && n>=list.length-32;n--){
+          const i=list[n],g=groups[i];
+          if(seen.has(i)||g.pending||g.proof||g.imageHold||preparing.has(i)||q.has(i)||
+             !perf.available(g))continue;
+          seen.add(i);
+          if(q.stage(i,perf.estimate(g),()=>build(i,false,true)) && --room<=0)return;
+        }
+      }
+    }
+  }
   function prepare(i, urgent) {
     if (recent.has(i)) {
       const pair = recent.get(i);
@@ -228,7 +336,7 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       const g = groups[i];
       preparing.set(
         i,
-        local(ctx, g, i, urgent)
+        acquire(i,urgent)
           .then((wires) => {
             if (!wires) return null;
             if (g.hashes)
@@ -249,10 +357,12 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
   async function work(i, r) {
     const g = groups[i],
       id = key(i);
-    const first = ctx.perGroup && !j.get(id);
+    const first = prepareFirst && !j.get(id);
+    const deferred = independent && j.get(id)?.[r]?.deferred;
+    const source = deferred ? pending[r] : g.proof ? single[r] : fresh;
     const urgent = recovery[r]?.phase === 'probe' ||
       (r === 'luna' && !cold && ctx.lanes.luna.gate.phase !== 'reader');
-    const companion = first && !g.proof;
+    const companion = first && !g.proof && !ctx.deferMeta;
     if (companion) staged[peer(r)]++;
     let wires;
     try {
@@ -264,24 +374,27 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     if (first && g.imageHold) {
       eligible--;
       backlog.meta--;
+      if (ctx.deferMeta && !backlog.meta) delete ctx.pauses.meta;
       backlog.luna--;
       ctx.progress?.({ level, imageHold: i + 1, heldPhotos: g.ids.length });
       return;
     }
     if (ctx.perGroup) check(wires && !g.pending && g.hashes && !g.imageHold, 'Incomplete group verification.');
-    if (first && ctx.pauses[r]) {
-      (g.proof ? single[r] : fresh).push(i);
-      return;
-    }
-    if (first) {
-      if (!claim(ctx, id, g)) {
-        (g.proof ? single.meta : fresh).push(i);
+    if (first || deferred) {
+      // A competing preparation may have used the last slot. Recheck
+      // synchronously at the journal write and requeue only this reader.
+      if (ctx.pauses[r] || !claim(ctx, id, g, r, wires.meta, wires.luna)) {
+        source.push(i);
         return;
       }
-      if (!g.proof) {
+      if (companion) {
         // A lagging peer can rebuild against the saved hashes after bounded eviction.
-        if (recent.size >= 6) recent.delete(recent.keys().next().value);
-        recent.set(i, wires);
+        if(perf){
+          if(perf.queue.target && perf.available(g)) perf.queue.stage(i,perf.estimate(g),()=>wires);
+        }else{
+          if (recent.size >= 6) recent.delete(recent.keys().next().value);
+          recent.set(i, wires);
+        }
         enqueuePeer(r, i);
         wake?.();
       }
@@ -368,6 +481,7 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       measured[r] ? 'measured-limits' : rates[r] ? 'observed-run' : 'insufficient'
     );
     const blocked =
+      ctx.cache.luna?.paused() ||
       held ||
       ctx.stop ||
       ctx.signal?.aborted ||
@@ -393,8 +507,14 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       pauses: { ...ctx.pauses },
       recovery: { ...recovery },
       recoveryLimit: each(r => health[r].limit ?? null),
+      ...(mask&2 ? {serviceHealth:each(r=>soft[r].snapshot())} : {}),
+      ...(perf && {performance:{...perf.snapshot(),health:each(r=>ctx.pauses[r]?'paused':
+        recovery[r]?.phase??(softLimit(r)?'degraded':health[r].limit?'recovering':'healthy')),
+        serviceLimit:each(softLimit)}}),
       deferred: each(r => delayed[r].size),
-      ...(ctx.autoLevel && { nextWake: Number.isFinite(nextCheck()) ? nextCheck() : null }),
+      ...(ctx.autoCache && { cache:{luna:ctx.cache.luna.snapshot(backlog.luna)} }),
+      ...((ctx.autoLevel || ctx.autoCache) && { nextWake: Number.isFinite(nextCheck()) ? nextCheck() : null }),
+      ...(independent && { independentReaders:true, unfunded:each(r => pending[r].length) }),
       advanceLimit,
       waiting: each(waiting),
       draining: ctx.stop ?? null,
@@ -417,6 +537,15 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
         delayed[r].delete(i);
         funded[r].push(i);
       }
+      const cache = ctx.cache[r];
+      if (cache?.paused()) {
+        cache.tick(active[r],backlog[r],recovery[r],()=>{
+          ctx.lanes[r] = new Lane(r,policy.workers[r]);
+          health[r].probe();
+          if (recovery[r]) recovery[r] = {...recovery[r],phase:'probe'};
+        });
+        if (cache.paused()) continue;
+      }
       const step = recovery[r];
       if (!step) continue;
       if (ctx.pauses[r] && ctx.pauses[r] !== 'service') {
@@ -436,13 +565,15 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
         changed = true;
       }
     }
-    const demand = each((r) => (ctx.pauses[r] ? 0 : Math.min(backlog[r] - delayed[r].size, health[r].limit ?? Infinity)));
+    perf?.tick(stress);
+    const demand = each((r) => (ctx.pauses[r] ? 0 : Math.min(backlog[r] - delayed[r].size, health[r].limit ?? Infinity, softLimit(r)??Infinity)));
     // Lend capacity to the reader that can close existing pairs. A cap on
     // first claims must never block a funded peer, a single or a replacement.
     for (const r of roles) if (!canAdvance(r)) {
       const existing = active[r] + replacements[r].length + funded[r].length + single[r].length;
       demand[r] = Math.min(demand[r], existing);
     }
+    if (ctx.cache.luna?.checking()) demand.luna = Math.min(1, backlog.luna);
     if (!cold && ctx.lanes.luna.gate.phase !== 'reader') demand.luna = Math.min(demand.luna, 1);
     const baseline = allocation(policy, demand, turn, !!stress);
     // A donor's in-flight work may outlive the slot transfer. Start the
@@ -458,14 +589,23 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     // Under memory pressure let existing calls drain. Keep one slot for
     // progress if the runtime retains its previous resident high-water mark.
     const shared = wide && stress === 'memory' ? 1 : stress ? Math.max(1, Math.floor(policy.sharedWorkers / 2)) : policy.sharedWorkers;
+    let starved=false;
     while (running() < shared) {
       const r = turn;
       let next,
         blocked = false;
       for (const role of [r, peer(r)]) {
-        if (active[role] >= limits[role]) continue;
+        if (active[role] >= limits[role] || ctx.pauses[role] ||
+            (active[role] && ctx.cache[role]?.checking())) continue;
         // Bound undispatched work independently of HTTP concurrency.
-        if (wide && active[role] - ctx.lanes[role].sending >= 4) continue;
+        if (perf ? running()-ctx.lanes.luna.sending-ctx.lanes.meta.sending>=perf.limit :
+            wide && active[role] - ctx.lanes[role].sending >= 4) {
+          starved=true;continue;
+        }
+        if(perf && running()){
+          const i=replacements[role].at(-1)??funded[role].at(-1)??pending[role].at(-1)??single[role].at(-1)??fresh.at(-1);
+          if(i!==undefined&&!perf.canStart(i,groups[i])){starved=true;continue;}
+        }
         next = take(role);
         if (next !== undefined) {
           start(next, role);
@@ -480,6 +620,8 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       else if (next === undefined) break;
     }
     settling = roles.some((r) => active[r] !== limits[r]);
+    perf?.waiting(starved);
+    if(!stress && running()&&!starved)prefetch();
   }
   // Other lanes may have released reservations or left a late saved reply.
   // Revisit only blocked groups. Loop again only if a new slot was funded.
@@ -508,6 +650,9 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
 
   // A single completion notification avoids accumulating Promise.race handlers
   // on one slow request as thousands of faster requests settle.
+  tracking=true;
+  perf?.start();
+  try {
   for (;;) {
     try {
       if (ctx.inspectIntake) await ctx.inspectIntake();
@@ -519,6 +664,8 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
     const deadline = nextCheck();
     if (!running() && deadline === Infinity) {
       if (await recoverTail()) continue;
+      for (const r of roles) if (!ctx.stop && !ctx.signal?.aborted && ctx.cache[r]?.checking() && backlog[r])
+        ctx.cache[r].hold(fresh.length ? 'insufficient budget or lead limit' : 'no eligible first reading');
       break;
     }
     await new Promise((resolve) => {
@@ -534,11 +681,17 @@ export async function runQueues(ctx, groups, { join, keyFor }) {
       }
     });
   }
+  } finally {await perf?.close()}
   if (failure) throw failure;
   publish(true);
   if (ctx.signal?.aborted) return 'paused';
   if (ctx.stop) return ctx.stop;
+  if (ctx.deferMeta) {
+    if (ctx.pauses.luna) return ctx.pauses.luna;
+    if (fresh.length || pending.luna.length || replacements.luna.length || single.luna.length) return 'budget';
+    if (backlog.meta) return 'meta-deferred';
+  }
   const pause = Object.values(ctx.pauses)[0];
   if (pause) return pause;
-  if (joined.size !== eligible) return fresh.length || roles.some((r) => single[r].length || replacements[r].length) ? 'budget' : 'held';
+  if (joined.size !== eligible) return fresh.length || roles.some((r) => pending[r].length || single[r].length || replacements[r].length) ? 'budget' : 'held';
 }

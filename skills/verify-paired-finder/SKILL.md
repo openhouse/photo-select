@@ -35,3 +35,7 @@ Follow [paired recovery](../../docs/specs/paired-recovery.md). Check warnings ag
 4. Compare the completed refresh against votes at that exact journal offset. Count unique both, Luna only and Meta only IDs in keep. Require neither in aside. Exclude open groups. Verify the archive and both folders have independent inodes. Inspect a sample by digest and check every filename against its bucket. In a moving selection allow for subsequent verified groups.
 5. Verify the complete seal, parent keep set and successor order before claiming a handoff. A held group blocks the level seal. Stopping the Finder process leaves the paying job alone. Resume with the original pair of paths. Never repair a conflict by overwriting the original, deleting an owner marker or resending a model request.
 6. Run `npm run evals:finder` after code changes. Report synthetic checks, observed live counts, file coverage, seal status and any pending review separately.
+
+## Verify a throughput handoff
+
+Separate the initial archive check from new curation. Save the paused count, confirm the [scheduler policy](../../docs/specs/sustained-throughput.md), and sample a newly joined group against its physical keep and aside files. Reuse verified ballots on either side. Queue occupancy, completed local rendering and provider sends do not prove a file move. A held group must stay out of the next level. Check that a mixed completed cut advances only after all required evidence and physical files agree.

@@ -218,7 +218,7 @@ export async function scanIntake({ ctx, source, items, approve, peopleFile, disc
       check(digest(extra) === digest(proposed), 'Intake order or roster changed.');
       const map = new Map(pending.map((x) => [x.id, x]));
       for (const g of extra) {
-        if (ctx.autoLevel) g.shortLabels = level;
+        g.canonicalFilenames = true;
         const wires = await buildGroup(g, map, ctx.text);
         g.late = true;
         g.hashes = roles.map((r) => wires[r].requestHash);

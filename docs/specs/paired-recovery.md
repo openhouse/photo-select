@@ -75,3 +75,7 @@ Run `npm run evals:paired-recovery` from the checkout with its pinned Node versi
 ## Optional level recovery
 
 [Automatic level recovery](paired-level-recovery.md) separates a missing vote from a missing price. A paired Finder run with the mode pinned may seal a fully verified cut while carrying a superseded attempt at its original maximum charge. Any unresolved vote, unknown bound or disputed identity keeps the level open. Other modes retain the settlement gate.
+
+## Adaptive follower policy
+
+The [sustained throughput contract](sustained-throughput.md) describes the optional local limit, reader health, stopped handoff and rollback. New groups use original filenames. Preserve earlier short-label maps and legacy recovery constraints only for the assignments that used them. Cache, ownership, review, existing retry grants and financial stops remain in force.

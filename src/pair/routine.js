@@ -6,12 +6,34 @@ import { check, digest } from '../core/anthropic.js';
 import { reserve, roles } from '../core/pairedPlan.js';
 import { PAIR_PROFILE } from '../core/pairWire.js';
 import { ballotWire } from '../core/pairLabels.js';
-import { eligibleLabel, corroborate } from './levelRecovery.js';
+import { eligibleLabel, corroborate, flexRefusal } from './levelRecovery.js';
 import { localBallot, retryableBallot } from './localBallot.js';
 import { readSafe } from './journal.js';
 
+function effectiveRetryPolicy(j) {
+  const prior = j.get('retry-policy');
+  const overnight = j.get('overnight-upgrade');
+  const independent = j.get('independent-upgrade');
+  if (!overnight) {
+    check(!independent, 'Missing predecessor retry grant.');
+    return prior;
+  }
+  const next = overnight.retryPolicy;
+  check(overnight.overnightRecovery === true && prior && next &&
+    next.launch === prior.launch && next.plan === prior.plan &&
+    next.limit === prior.limit * 2, 'Review the overnight retry grant.');
+  if (!independent) return next;
+  const current = independent.retryPolicy;
+  const boost = j.get('boost-upgrade');
+  check(independent.independentRecovery === true && boost?.boostRecovery === true &&
+    independent.predecessor === digest(boost) && digest(boost.retryPolicy) === digest(next) &&
+    current?.launch === next.launch && current.plan === next.plan &&
+    current.limit === next.limit * 2, 'Review the independent reader retry grant.');
+  return current;
+}
+
 export function retryStatus(j) {
-  const limit = j.get('retry-policy')?.limit ?? 0;
+  const limit = effectiveRetryPolicy(j)?.limit ?? 0;
   let used = 0;
   for (const [key, row] of j.rows) {
     if (!/^\d+-\d+$/.test(key)) continue;
@@ -25,7 +47,20 @@ export function retryStatus(j) {
               (s.lateRecovered && !s.left && !s.held && s.receipt?.hash === s.routineFor)),
           'Incomplete retry reservation.'
         );
-        used++;
+        const extra = s.flexRetries ?? 0;
+        check(Number.isSafeInteger(extra) && extra >= 0 && (!extra || (r === 'luna' &&
+          s.attempts.length + s.left >= 2 + extra &&
+          s.attempts.slice(0, 1 + extra).every(flexRefusal))), 'Invalid Flex reservations.');
+        used += 1 + extra;
+        if (s.reviewedReplacement) {
+          const permission = j.get('ballot-upgrade')?.ballots?.find(e => e.k === key && e.r === r);
+          check(!extra && permission?.action === 'replace' && permission.request === s.wire.requestHash &&
+            s.replacementFor === permission.attempt && s.attempts[1]?.hash === permission.attempt &&
+            ((s.attempts.length === 2 && s.left === 1 && !s.receipt && !s.held) ||
+              (s.attempts.length === 3 && s.left === 0 && s.attempts[2].hash === permission.expected)),
+            'Check the one-time reader reservation.');
+          used++;
+        }
       }
   }
   check(Number.isSafeInteger(limit) && limit >= used, 'Review the paired retry limit.');
@@ -35,7 +70,7 @@ export function retryStatus(j) {
 export function bindRetries(ctx, requested) {
   const { j, plan } = ctx;
   const launch = j.get('launch')?.digest;
-  const prior = j.get('retry-policy');
+  const prior = effectiveRetryPolicy(j);
   const budget = retryStatus(j);
   if (requested !== undefined || prior) {
     const limit = requested ?? budget.limit;
@@ -54,13 +89,20 @@ export function bindRetries(ctx, requested) {
 const filename = (ctx, hash) => path.join(ctx.dir, 'replies', hash + '.json');
 
 export function checkPredecessor(ctx, s) {
-  if (!s.routineFor || s.attempts.length !== 1) return;
-  const a = s.attempts[0],
-    file = filename(ctx, a.hash);
-  check(
-    a.rawHash ? digest(readSafe(file)) === a.rawHash : !fs.lstatSync(file, { throwIfNoEntry: false }),
-    'Changed or late response before retry. Reconcile before sending.'
-  );
+  if (!s.routineFor || s.attempts.length !== (s.reviewedReplacement ? 2 : 1 + (s.flexRetries ?? 0))) return;
+  for (const a of s.attempts) {
+    const file = filename(ctx, a.hash);
+    check(a.rawHash ? digest(readSafe(file)) === a.rawHash : !fs.lstatSync(file, { throwIfNoEntry: false }),
+      'Changed or late response before retry. Reconcile before sending.');
+  }
+}
+
+export function repeatFlex(s, r) {
+  return !s.reviewedReplacement && r === 'luna' && s.held === 'HTTP_429' && s.attempts.length > 0 &&
+    s.attempts.every(flexRefusal) && (s.attempts.length === 1
+      ? !s.routineFor && !s.replacementFor
+      : s.routineFor === s.attempts[0].hash && s.replacementFor === s.attempts.at(-2).hash &&
+        s.attempts.length === 2 + (s.flexRetries ?? 0));
 }
 
 // Old 408 and server error records contain a definite status. Older untyped
@@ -87,7 +129,8 @@ export function recoverReader(ctx, key, g, r) {
     w = s.wire;
   if (!a || ctx.recoveryAttempts?.has(a.hash)) return false;
   const invalid = s.held === 'invalid' && a.rawHash && a.micros > 0;
-  if (!invalid && !missingAttempt(a)) return false;
+  const flex = repeatFlex(s, r);
+  if (!flex && !invalid && !missingAttempt(a)) return false;
   check(
     !s.left &&
       !s.receipt &&
@@ -127,12 +170,11 @@ export function recoverReader(ctx, key, g, r) {
     if (!retryableBallot(ballotWire(w), raw) && !eligibleLabel(ctx,w,raw)) return false;
   }
   if (
+    s.reviewedReplacement ||
     ctx.stop ||
     ctx.signal?.aborted ||
     routine.used >= routine.limit ||
-    s.attempts.length !== 1 ||
-    s.replacementFor ||
-    s.routineFor ||
+    (!flex && (s.attempts.length !== 1 || s.replacementFor || s.routineFor)) ||
     a.repair
   )
     return false;
@@ -142,7 +184,8 @@ export function recoverReader(ctx, key, g, r) {
     reserve: s.reserve,
     left: 1,
     attempts: s.attempts,
-    routineFor: a.hash,
+    routineFor: s.routineFor ?? a.hash,
+    ...(flex && s.attempts.length > 1 && { flexRetries: s.attempts.length - 1 }),
     replacementFor: a.hash,
   };
   checkPredecessor(ctx, successor);

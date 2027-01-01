@@ -10,7 +10,7 @@ import { compareShortcut } from '../core/pairShortcut.js';
 import { exclusive, Journal, put, readSafe } from './journal.js';
 import { loadPlan, verifyText } from './plan.js';
 import { verifyEdition } from './inputs.js';
-import { retryStatus, missingAttempt } from './routine.js';
+import { retryStatus, missingAttempt, repeatFlex } from './routine.js';
 import { checkOwner, unresolvedAttempts } from './ownership.js';
 
 const exists = (f) => !!fs.lstatSync(f, { throwIfNoEntry: false });
@@ -111,6 +111,11 @@ async function inspect(doc, requested, recheck = true) {
       let heldGroups = 0;
       for (const row of j.rows.values()) if (row.luna?.held || row.meta?.held) heldGroups++;
       const approved = new Set(pass?.attempts);
+      for (const e of pass?.ballots ?? []) {
+        const s = j.get(e.k)?.[e.r];
+        if (e.action === 'replace' && s?.reviewedReplacement && s.replacementFor === e.attempt)
+          approved.add(e.attempt);
+      }
       const retries = retryStatus(j);
       check(!requested || ((!retries.limit || retries.limit === requested) &&
         requested <= doc.plan.policy.caps.total.requests), 'Check the saved retry limit.');
@@ -131,6 +136,12 @@ async function inspect(doc, requested, recheck = true) {
               lane.replacementFor === lane.attempts[0]?.hash && lane.attempts.length === 2)
             approved.add(lane.replacementFor);
           const local = (!a.event || (autoLevel && missingAttempt(a))) && exists(path.join(root,level,'replies',a.hash+'.json'));
+          if (r === 'luna' && lane.flexRetries)
+            for (const prior of lane.attempts.slice(1, 1 + lane.flexRetries)) approved.add(prior.hash);
+          if (available && repeatFlex(lane, r)) {
+            transient = true;
+            approved.add(a.hash);
+          }
           if ((available || (autoLevel && local)) && lane.attempts.length === 1 && missingAttempt(a))
             transient = true;
           if (local || (available && lane.attempts.length === 1 && (!a.event || missingAttempt(a))))
@@ -145,7 +156,7 @@ async function inspect(doc, requested, recheck = true) {
         };
       if (state === 'complete') return { state, autoLevel, workingRoot:physical?.working?.path ?? launch?.working?.path,
         billingPending:pending.length };
-      if (state && !['started', 'paused', 'pilot-complete'].includes(state) &&
+      if (state && !['started', 'paused', 'meta-deferred', 'pilot-complete'].includes(state) &&
           !(launch && state === 'held' && (available || autoLevel)) &&
           !(launch && state === 'service' && transient) &&
           !(launch && state === 'settlement-required' && (!pending.length || autoLevel)) &&
@@ -195,7 +206,7 @@ export async function resolveProject(o, prepare, base) {
       put(pointer(home), { workspace: root, digest: plan.digest });
     }
     const doc = loadPlan(root);
-    const revision = ['level', 'worker', 'capacity', 'throughput', 'routine', 'filename', 'recovery', 'working', 'transport', 'service', 'speaker']
+    const revision = ['canonical', 'ballot', 'independent', 'boost', 'cache', 'scale', 'level', 'daytime', 'overnight', 'desktop', 'backoff', 'deferral', 'worker', 'capacity', 'throughput', 'routine', 'filename', 'recovery', 'working', 'transport', 'service', 'speaker']
       .map(name => path.join(root, name + '-upgrade.json')).find(exists);
     if (revision) doc.plan.policy = workerPolicy(doc.plan.policy, readSafe(revision), doc.digest, release());
     compareShortcut(o, doc);

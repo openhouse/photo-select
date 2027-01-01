@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import sharp from 'sharp';
+import {legacyGroups} from './helpers/legacyPair.js';
 import { runQueues } from '../src/pair/queues.js';
 import { ALLOCATION_DEFAULTS } from '../src/core/pairAllocation.js';
 import { Lane } from '../src/pair/dispatch.js';
@@ -474,6 +475,7 @@ function routine(ctx, limit = 1) {
 
 it('recovers a previously held, intact vote without another request or rewriting its evidence', async () => {
   const { ctx, run, calls } = await fixture({photos:10});
+  await legacyGroups(ctx.plan);
   ctx.intercept = (r, a) => {
     if (r === 'meta') {
       const message = a.choices[0].message, result = JSON.parse(message.content);
@@ -901,4 +903,104 @@ it('keeps a first 402 from fanning out across a 2,000-slot pool',async()=>{
   expect(await run()).toBe('service');
   expect(count('meta')).toBe(1);
   expect(ctx.j.get('schedule').active).toEqual({luna:0,meta:0});
+});
+
+it.each(['luna','meta'])('lets %s finish the whole level without reserving the idle reader', async fast => {
+  const {ctx, run, count, joined} = await fixture({ photos:74, budget:12 });
+  ctx.independent = ctx.recoverService = true;
+  const slow = fast === 'luna' ? 'meta' : 'luna';
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  ctx.intercept = role => role === slow ? wait : null;
+  const work = run();
+  try {
+    await vi.waitFor(() => expect(count(fast)).toBe(8), { timeout:5000, interval:10 });
+    expect(joined.size).toBe(0);
+    expect(count(slow)).toBe(1);
+    expect(ctx.j.used[slow].requests).toBe(2);
+    const delayed = [...ctx.j.rows.values()].filter(x => x[slow]?.deferred);
+    expect(delayed.length).toBe(7);
+    for (const row of delayed)
+      expect(row[slow]).toMatchObject({left:0,attempts:[],wire:{role:slow,requestHash:expect.any(String)}});
+  } finally {
+    release();
+    await work;
+  }
+  expect(joined.size).toBe(8);
+  expect(count(slow)).toBe(8);
+  expect(ctx.j.get('schedule')).toMatchObject({independentReaders:true,advanceLimit:null,waiting:{luna:0,meta:0}});
+});
+
+it.each(['luna','meta'])('saves exact peer bytes and resumes only %s when its cap allows', async slow => {
+  const {ctx,run,joined,count} = await fixture();
+  ctx.independent = true;
+  const fast = slow === 'luna' ? 'meta' : 'luna';
+  const cap = ctx.plan.policy.caps[slow], original = cap.requests;
+  cap.requests = 1;
+  expect(await run()).toBe('budget');
+  expect(ctx.j.used[slow]).toEqual({micros:0,requests:0});
+  expect(count(fast)).toBe(4);
+  expect(joined.size).toBe(0);
+  const hashes = ctx.plan.groups.map((_,i) => ctx.j.get('1-'+i)[slow].wire.requestHash);
+  cap.requests = original;
+  expect(await run()).toBeUndefined();
+  expect(joined.size).toBe(4);
+  expect(count(fast)).toBe(4);
+  expect(count(slow)).toBe(4);
+  expect(ctx.plan.groups.map((_,i) => ctx.j.get('1-'+i)[slow].wire.requestHash)).toEqual(hashes);
+});
+
+it('finishes an old funded pair at the cap after switching to independent readers', async () => {
+  const {ctx,run,count,joined} = await fixture({sharedWorkers:1});
+  const stop = new AbortController();
+  ctx.signal = stop.signal;
+  ctx.intercept = () => { stop.abort(); };
+  expect(await run()).toBe('paused');
+  const before = ctx.j.used.meta.requests;
+  expect(before).toBe(2);
+  ctx.independent = true;
+  ctx.plan.policy.caps.total.requests = before + ctx.j.used.luna.requests;
+  ctx.signal = null;
+  ctx.intercept = null;
+  expect(await run()).toBe('budget');
+  expect(count('luna')).toBe(1);
+  expect(count('meta')).toBe(1);
+  expect(joined.size).toBe(1);
+});
+
+it('refuses a changed deferred Luna input before a second provider can be charged', async () => {
+  const {ctx,run,count} = await fixture({photos:10});
+  ctx.independent = true;
+  const cap = ctx.plan.policy.caps.luna, original = cap.requests;
+  cap.requests = 1;
+  expect(await run()).toBe('budget');
+  const row = structuredClone(ctx.j.get('1-0'));
+  row.luna.wire.requestHash = 'a'.repeat(64);
+  ctx.j.set('1-0',row);
+  cap.requests = original;
+  await expect(run()).rejects.toThrow(/different retry bytes|deferred request/);
+  expect(count('luna')).toBe(0);
+  expect(count('meta')).toBe(1);
+});
+
+it('counts retries across both upgrades and rejects a reset or a changed predecessor', async () => {
+  const {digest} = await import('../src/core/anthropic.js');
+  const {bindRetries} = await import('../src/pair/routine.js');
+  const j = new Map();
+  j.rows = j;
+  const base = {plan:'p',launch:'l',limit:1000};
+  const overnight = {overnightRecovery:true,retryPolicy:{...base,limit:2000}};
+  const boost = {...overnight,boostRecovery:true};
+  const grant = {...boost,independentRecovery:true,predecessor:digest(boost),retryPolicy:{...base,limit:4000}};
+  j.set('launch',{digest:'l'});
+  j.set('retry-policy',base);
+  j.set('overnight-upgrade',overnight);
+  j.set('boost-upgrade',boost);
+  j.set('independent-upgrade',grant);
+  j.set('2-0',{luna:{routineFor:'original',attempts:[{hash:'original'}],left:1}});
+  const ctx = {id:'p',j,plan:{policy:{caps:{total:{requests:140000}}}}};
+  expect(bindRetries(ctx,4000)).toEqual({limit:4000,used:1});
+  expect(()=>bindRetries(ctx,2000)).toThrow();
+  j.set('boost-upgrade',{...boost,workers:99});
+  expect(()=>bindRetries(ctx,4000)).toThrow();
 });

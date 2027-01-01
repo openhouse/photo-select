@@ -24,12 +24,14 @@ photo-select pair plan --dir DIR --workspace NEW --basis fresh|adopt-luna
   [--budget-usd USD --request-limit N --luna-account LABEL --meta-account LABEL]
   [--luna-workers N] [--meta-workers N] [--luna-budget-usd USD] [--meta-budget-usd USD]
   [--luna-request-limit N] [--meta-request-limit N]
-Fresh recursive v2 Finder plans may use --level-recovery auto. Supply --working-root on run.
+Use --throughput-policy adaptive on automatic v2 plans or during a reviewed upgrade. Resume with classic to disable tuning.
+Full v2 automatic plans may use --cache-recovery auto. A resume can request manual holds with --cache-recovery manual.\nFresh recursive v2 Finder plans may use --level-recovery auto. Supply --working-root on run.
 photo-select pair status --workspace DIR
-photo-select pair upgrade --workspace DIR --approve PLAN_DIGEST --release RELEASE_DIGEST --workers N [--service-recovery | --transport-recovery --stopped-tip HASH | --working-root DIR --stopped-tip HASH | --recover-held --stopped-tip HASH [--review-copy SHA256] | --recover-filename ATTEMPT --stopped-tip HASH | --routine-recovery --stopped-tip HASH | --throughput-recovery --stopped-tip HASH | --capacity-recovery --stopped-tip HASH | --worker-recovery --stopped-tip HASH | --level-recovery auto --stopped-tip HASH [--accept-preview DIGEST]] [--dry-run]
+photo-select pair upgrade --workspace DIR --approve PLAN_DIGEST --release RELEASE_DIGEST --workers N [--service-recovery | --transport-recovery --stopped-tip HASH | --working-root DIR --stopped-tip HASH | --recover-held --stopped-tip HASH [--review-copy SHA256] | --recover-filename ATTEMPT --stopped-tip HASH | --routine-recovery --stopped-tip HASH | --throughput-recovery --stopped-tip HASH | --capacity-recovery --stopped-tip HASH | --worker-recovery --stopped-tip HASH | --deferral-recovery --stopped-tip HASH | --backoff-recovery --stopped-tip HASH | --desktop-recovery --stopped-tip HASH | --overnight-recovery --stopped-tip HASH --new-retry-limit N | --daytime-recovery --stopped-tip HASH | --level-recovery auto --stopped-tip HASH [--accept-preview DIGEST] | --scale-recovery --stopped-tip HASH [--accept-preview DIGEST] | --canonical-filenames --stopped-tip HASH [--accept-preview DIGEST] | --independent-recovery --new-retry-limit N --stopped-tip HASH [--accept-preview DIGEST] | --cache-recovery auto --stopped-tip HASH [--accept-preview DIGEST]] [--dry-run]
 photo-select pair run|resume --workspace DIR --approve DIGEST --accept-private-inputs
   --accept-retention --allow-cold --allow-repair --confirm-editorial-review
   [--working-root ABSOLUTE_SIBLING] [--retry-limit N (v2 only) | --replace ATTEMPT (resume only)]
+  [--defer-meta] (v2 resume only; resume without it to catch up)
   [--intake-people-file FILE] [--approve-intake DIGEST] (resume only)
 For a per-group v2 plan only, explicit owner authorization can replace --review FILE and
 --confirm-editorial-review with --skip-editorial-review PLAN_DIGEST on approve, run and resume.
@@ -59,6 +61,7 @@ function options(cmd, args) {
         'workspace',
         'policy',
         'level-recovery',
+        'cache-recovery', 'throughput-policy', 'throughput-features',
         'schedule',
         ...paths,
         'basis',
@@ -77,10 +80,10 @@ function options(cmd, args) {
       ],
       ['no-people', 'no-recurse'],
     ],
-    upgrade: [['workspace','approve','workers','release','stopped-tip','working-root','review-copy','recover-filename','level-recovery','accept-preview'],['service-recovery','transport-recovery','recover-held','routine-recovery','throughput-recovery','capacity-recovery','worker-recovery','dry-run']],
+    upgrade: [['workspace','approve','workers','release','stopped-tip','working-root','review-copy','recover-filename','new-retry-limit','level-recovery','cache-recovery','throughput-policy','accept-preview'],['service-recovery','transport-recovery','recover-held','routine-recovery','throughput-recovery','capacity-recovery','worker-recovery','deferral-recovery','backoff-recovery','desktop-recovery','overnight-recovery','daytime-recovery','scale-recovery','independent-recovery','canonical-filenames','dry-run']],
     status: [['workspace'], []],
-    run: [['workspace', 'approve', 'skip-editorial-review', 'working-root', 'retry-limit'], consent],
-    resume: [['workspace', 'approve', 'replace', 'skip-editorial-review', 'working-root', 'approve-intake', 'intake-people-file', 'retry-limit'], consent],
+    run: [['workspace', 'approve', 'skip-editorial-review', 'working-root', 'cache-recovery', 'throughput-policy', 'retry-limit'], consent],
+    resume: [['workspace', 'approve', 'replace', 'skip-editorial-review', 'working-root', 'approve-intake', 'intake-people-file', 'cache-recovery', 'throughput-policy', 'retry-limit'], [...consent, 'defer-meta']],
   }[cmd] ?? [[], []];
   check(strings.length, 'Unknown paired command. Use pair --help.');
   const kinds = Object.fromEntries([
@@ -93,17 +96,24 @@ function options(cmd, args) {
     'Duplicate or empty option.'
   );
   check(cmd === 'audit' ? values.dir : values.workspace, 'Specify the directory or workspace.');
+  if (values['throughput-policy']) check(values['throughput-policy']==='adaptive' ||
+    (cmd!=='upgrade'&&values['throughput-policy']==='classic'),'Use --throughput-policy adaptive or classic. Upgrades require adaptive.');
+  if (values['cache-recovery']) check(values['cache-recovery']==='auto' ||
+    (cmd==='resume' && values['cache-recovery']==='manual'), 'Use --cache-recovery auto for automatic paired selection.');
   if (values['level-recovery']) check(values['level-recovery']==='auto', 'Use --level-recovery auto.');
   if (cmd === 'upgrade') {
     check(values.approve && values.release && values.workers,
       'Specify the original plan, reviewed release and worker count.');
-    if (values['accept-preview']) check(values['level-recovery'] && !values['dry-run'] &&
+    if (values['accept-preview']) check((values['throughput-policy'] || values['level-recovery'] || values['scale-recovery'] || values['independent-recovery'] || values['canonical-filenames'] || values['cache-recovery']) && !values['dry-run'] &&
       /^[0-9a-f]{64}$/.test(values['accept-preview']), 'Use the exact recovery preview digest.');
-    const stopped = ['transport-recovery', 'working-root', 'recover-held', 'recover-filename', 'routine-recovery', 'throughput-recovery', 'capacity-recovery', 'worker-recovery', 'level-recovery']
+    const stopped = ['transport-recovery', 'working-root', 'recover-held', 'recover-filename', 'routine-recovery', 'throughput-recovery', 'capacity-recovery', 'worker-recovery', 'deferral-recovery','backoff-recovery','desktop-recovery','overnight-recovery','daytime-recovery','level-recovery','scale-recovery','independent-recovery','canonical-filenames','cache-recovery','throughput-policy']
       .filter(key => values[key]);
     check(stopped.length === Number(!!values['stopped-tip']) && !(stopped.length && values['service-recovery']),
       'Specify exactly one recovery and its stopped tip.');
+    check(!!(values['overnight-recovery'] || values['independent-recovery']) === !!values['new-retry-limit'],
+      'Specify the new cumulative retry limit only for overnight or independent recovery.');
   }
+  check(!values['defer-meta'] || !values.replace, 'Use a direct replacement separately from --defer-meta.');
   if (values['retry-limit']) {
     check(!values.replace && !values['approve-intake'] && !values['intake-people-file'],
       'Use --retry-limit separately from replacement and intake.');
@@ -140,6 +150,9 @@ export async function main([cmd, ...args], env = {}) {
   const { status, execute } = await import('./runner.js');
   if (cmd === 'status') return status(doc);
   if (doc.plan.version === 2) return (await import('./launch.js')).v2Command(doc, cmd, o, env);
+  check(!o['throughput-policy'],'Adaptive preparation requires paired v2.');
+  check(!o['cache-recovery'], 'Cache recovery requires paired v2.');
+  check(!o['defer-meta'], 'Use --defer-meta only with a v2 resume.');
   check(!o.retryLimit, 'Use --retry-limit only with a v2 run or resume.');
   check(!o['working-root'] && !o['approve-intake'] && !o['intake-people-file'], 'Physical selection requires v2.');
   check(!o['skip-editorial-review'], 'Direct owner authorization requires v2 per-group verification.');

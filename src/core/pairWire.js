@@ -64,12 +64,15 @@ export function packet(group, prompt, prefix) {
 
 // The two services see identical developer instructions and ordered user blocks.
 // Only transport fields and decoding constraints differ.
-export function pairRequest(role, p, prefixTokens) {
+export function pairRequest(role, p, prefixTokens, canonical = false) {
   const s = profile(role);
   if (role === 'meta') {
     validateRoute(s, 'api.meta.ai');
     return encode(p, s);
   }
+  const ballot = schema();
+  // Replace the entire property. The base schema shares its string descriptor.
+  if (canonical) ballot.properties.decisions.items.properties.filename = { type: 'string', enum: [...p.files] };
   const guard = instructions(p);
   const fields = buildCacheableResponsesPrompt({
     model: s.model,
@@ -87,7 +90,7 @@ export function pairRequest(role, p, prefixTokens) {
     store: false,
     reasoning: { effort: s.effort },
     max_output_tokens: s.max,
-    text: { format: { type: 'json_schema', name: 'curation', strict: true, schema: schema() } },
+    text: { format: { type: 'json_schema', name: 'curation', strict: true, schema: ballot } },
   };
 }
 

@@ -208,11 +208,17 @@ async function checkImageReview(launchDigest) {
       backlogPhotos: 0, readers: { luna: { queuedPhotos: 0 }, meta: { queuedPhotos: 0 } } });
     for (const file of ['level-001/seal.json', 'level-001/votes/3.json', 'level-002/order.json'])
       await expect(readFile(path.join(root, 'work', file))).rejects.toMatchObject({ code: 'ENOENT' });
-    if (result.verificationMode === 'per-group') {
+    if (result.verificationMode === 'per-group')
       expect(result).toMatchObject({ checkedGroups: 6, pendingPhotos: 0, pendingGroups: 0 });
-      // With concurrent preparation the shorter group may send first. The exact order WITHIN each group is fixed.
-      for (const lane of [sent.luna, sent.meta]) expect(lane.map(digest).sort()).toEqual(eligible.map(digest).sort());
-    } else expect(sent).toEqual({ luna: eligible, meta: eligible });
+    expect(result.schedule).toMatchObject({ independentReaders:true, advanceLimit:null });
+    // The original pilot stays in sequence. Independent readers may dispatch
+    // the shorter remaining group first. Hash each ordered group separately.
+    for (const lane of [sent.luna, sent.meta]) {
+      expect(lane.slice(0, groups.length)).toEqual(groups);
+      expect(lane.slice(groups.length).map(digest).sort()).toEqual(
+        eligible.slice(groups.length).map(digest).sort()
+      );
+    }
   }
 }
 

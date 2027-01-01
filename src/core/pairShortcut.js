@@ -17,7 +17,7 @@ const required = [
   'context',
 ];
 const options = Object.fromEntries([
-  ...[...required, 'curators', 'provider', 'schedule', 'workspace', 'people-file', 'review', 'retry-limit', 'level-recovery'].map((name) => [
+  ...[...required, 'curators', 'provider', 'schedule', 'workspace', 'people-file', 'review', 'retry-limit', 'level-recovery', 'cache-recovery','throughput-policy'].map((name) => [
     name,
     { type: 'string' },
   ]),
@@ -86,12 +86,17 @@ export function parseShortcut(argv) {
   check(['auto', 'lend', 'fixed'].includes(schedule), 'Use --schedule auto, lend or fixed.');
   check(!(v['people-file'] && v['no-people']), 'Cannot combine --people-file and --no-people.');
   micros(v['budget-usd']);
+  if(v['throughput-policy'])check(schedule==='auto'&&['classic','adaptive'].includes(v['throughput-policy']),'Use --throughput-policy adaptive or classic with --schedule auto.');
+  if (v['cache-recovery'] !== undefined) check(v['cache-recovery'] === 'auto' && schedule === 'auto',
+    'Use --cache-recovery auto with --schedule auto.');
   if (v['level-recovery'] !== undefined) check(v['level-recovery'] === 'auto', 'Use --level-recovery auto.');
   const limit = v['retry-limit'];
   check(limit === undefined || (/^[1-9]\d*$/.test(limit) && Number(limit) <= 140000),
     'Use --retry-limit with a positive number of requests up to 140000.');
   const result = {
     dir: v.dir,
+    ...(v['throughput-policy']&&{throughputPolicy:v['throughput-policy']}),
+    ...(v['cache-recovery'] && {cacheRecovery:'auto'}),
     ...(v['level-recovery'] && {levelRecovery:'auto'}),
     ...(limit && { retryLimit: Number(limit) }),
     model: v.model,
@@ -136,6 +141,8 @@ export function compareShortcut(o, { plan }) {
       (!o.peopleFile || o.peopleFile === inv.peopleFile),
     'People settings changed.'
   );
+  check(o.throughputPolicy!=='adaptive'||policy.throughputPolicy==='adaptive','Review the adaptive plan or stopped upgrade first.');
+  check(!o.cacheRecovery || policy.cacheRecovery === 'auto', 'Review a stopped cache recovery upgrade first.');
   check(o.workers === policy.sharedWorkers && o.schedule === policy.schedule, 'Workers or schedule changed.');
   check(micros(o.budgetUsd) === policy.caps.total.micros, 'Total budget differs from the saved plan.');
   return true;

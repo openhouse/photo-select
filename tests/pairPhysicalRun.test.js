@@ -6,6 +6,7 @@ import sharp from 'sharp';
 import { reply } from './helpers/pairReply.js';
 import { folder } from '../src/pair/journal.js';
 import { planPair, loadPlan } from '../src/pair/plan.js';
+import {legacyGroups} from './helpers/legacyPair.js';
 import { execute } from '../src/pair/runner.js';
 import { ALLOCATION_DEFAULTS } from '../src/core/pairAllocation.js';
 
@@ -19,7 +20,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   fs.rmSync(base, { recursive: true, force: true });
 });
-async function setup(count = 13, clock = {}, special = null) {
+async function setup(count = 13, clock = {}, special = null, adaptive=false) {
   base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pair-physical-')));
   vi.stubEnv('PHOTO_SELECT_PEOPLE_DIR', path.join(base, 'people'));
   const dir = folder(base, 'source'),
@@ -47,10 +48,12 @@ async function setup(count = 13, clock = {}, special = null) {
   async function run(answer, opts = {}) {
     const doc = loadPlan(workspace);
     doc.plan.version = 2;
+    if(special) await legacyGroups(doc.plan);
     doc.plan.pilot = [];
     Object.assign(doc.plan.policy, {
       rounds: 1,
       target: 10,
+      ...(adaptive&&{throughputPolicy:'adaptive',throughputFeatures:7}),
       sharedWorkers: 2,
       workers: { luna: 1, meta: 1 },
       allocation: ALLOCATION_DEFAULTS,
@@ -281,7 +284,7 @@ test.each([true, false])('auto carries superseded exposure across a real child l
   expect(result.billing.pending).toBe(1);
   expect(result.retries.used).toBe(1);
   expect(log).toHaveLength(5);
-  expect(log.at(-1)).toEqual(['P01.jpg','P02.jpg']);
+  expect(log.at(-1).slice().sort()).toEqual(jpgs(root+'/_keep/_level-002'));
   expect(jpgs(root + '/_keep/_level-002')).toHaveLength(2);
   const seal = () => JSON.parse(fs.readFileSync(workspace + '/level-001/seal.json'));
   expect(seal().billing.open).toHaveLength(1);
@@ -399,8 +402,26 @@ test.each(['level-001/luna.json', 'level-001/seal.json', 'level-002/order.json']
     expect(result).toMatchObject({state:'complete',level:2,billing:{pending:1},retries:{used:1}});
     expect(after.get('1-0')).toEqual(before.get('1-0'));
     expect(after.get('level-billing-1')).toEqual(saved);
-    expect(log.slice(3)).toEqual([['P01.jpg','P02.jpg'],['P01.jpg','P02.jpg']]);
+    expect(log.slice(3)).toEqual([log[3],log[3]]);
+    expect(log[3].slice().sort()).toEqual(jpgs(root+'/_keep/_level-002'));
     expect(jpgs(root+'/_keep/_level-002')).toEqual(jpgs(root+'/_keep/_keep'));
     expect(fs.existsSync(workspace+'/level-003')).toBe(false);
   }, 25000
 );
+
+test('adaptive queue drains on interrupt, rebuilds from the journal, and classic rollback reuses the votes',async()=>{
+  const controller=new AbortController();
+  const env={signal:controller.signal};
+  const {run,root,log,workspace}=await setup(21,env,null,true);
+  const paused=await run((luna,files)=>{controller.abort();return uniform(luna,files,'keep')});
+  expect(paused.state).toBe('paused');
+  expect(paused.schedule?.sending).toEqual({luna:0,meta:0});
+  expect(paused.schedule.performance.retained).toBe(0);
+  env.signal=new AbortController().signal;
+  const result=await run((luna,files)=>uniform(luna,files,'keep'));
+  expect(result.state).toBe('complete');
+  expect(log.length).toBe(6);
+  expect(jpgs(root+'/_keep')).toEqual(jpgs(root+'/_level-001'));
+  await run(()=>{throw Error('Duplicate reading')},{'throughput-policy':'classic'});
+  expect(log.length).toBe(6);
+},60000);
