@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none';form-action 'none'">
+<title>Photo Select · Photograph recall versus cost · 500 matched photographs</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5ef;color:#132e2b;font:16px/1.45 system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1320px;margin:auto;padding:24px 30px 44px}
+header,.bar,nav,.key{display:flex;align-items:center;gap:10px 20px;justify-content:space-between;flex-wrap:wrap}
+header{font:600 12px ui-monospace,monospace;letter-spacing:.09em;text-transform:uppercase;border-bottom:1.6px solid #173633;padding-bottom:12px}
+h1,h2{font:normal clamp(2.3rem,4.3vw,3.65rem)/1.07 Georgia,serif;letter-spacing:-.042em;margin:20px 0 7px}
+h2{font-size:30px;margin:20px 0 9px}
+p{max-width:96ch;margin:5px 0 14px}.sub{color:#35534d;font-size:17px}.key{justify-content:flex-start;gap:9px 32px;padding:4px 0 13px;font-weight:620;font-size:15px}
+.key span{display:inline-flex;align-items:center;gap:7px}
+nav{padding:10px 0 16px;font-size:14px}
+button,select{font:inherit;color:inherit;border:1px solid #a5b5ae;border-radius:5px;background:white;cursor:pointer;padding:.43rem .7rem}
+select{max-width:100%}button:focus-visible,select:focus-visible,summary:focus-visible,.plotScroll:focus-visible{outline:3px solid #de7724;outline-offset:2px}
+input{accent-color:#075c4b}nav label{cursor:pointer}nav>div{display:flex;gap:8px 18px;flex-wrap:wrap;align-items:center}
+figure{margin:0;background:#fff;border:1px solid #cbd5d0;border-radius:6px;overflow:hidden}
+.plotScroll{overflow-x:auto;overscroll-behavior-x:contain}
+svg{display:block;font-family:system-ui,-apple-system,sans-serif}
+#chart{width:100%;min-width:940px}
+svg [data-i]{cursor:pointer;outline:none}
+svg [data-i] .ring{opacity:0}svg [data-i].on .ring,svg [data-i]:focus-visible .ring{opacity:1}
+.call{font-weight:640}
+#readout{display:grid;grid-template-columns:1.75fr 1.55fr 1fr 1fr 1fr;gap:14px;align-items:stretch;background:#123f3a;color:white;padding:12px 20px}
+#readout span{display:block;font:520 11px/1.6 ui-monospace,monospace;letter-spacing:.06em;text-transform:uppercase;color:#c6e6db}
+#readout b{font-weight:590;font-size:16px}#readout div{padding-left:13px;border-left:1px solid #51736b}
+#readout div:first-child{padding-left:0;border:0}
+#zooms{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin-top:10px}
+.zoom{background:white;border:1px solid #cbd5d0;border-radius:6px;overflow:hidden}
+.zoom svg{width:100%}
+#subhead{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:0 16px;margin-top:15px}
+#subhead h2{margin:0;font-size:25px}#subhead span,.note{font-size:14px;color:#47625a}
+.note{max-width:100%;margin:13px 0 0;line-height:1.58}
+#numbers{padding-top:16px;margin-top:20px;border-top:1px solid #b5c4bb}
+#numbers h2{margin:0}.tablewrap{overflow:auto;max-height:72vh;border:1px solid #cdd8d1;border-radius:5px}table{background:white;width:100%;border-spacing:0;font-size:14px;text-align:right;white-space:nowrap}
+th,td{padding:.55rem .84rem;border-bottom:1px solid #d7e1da}thead th{color:#243e3a;position:sticky;top:0;background:#e1eae4;z-index:2;font-weight:650}
+th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:#edf3ef;z-index:1}
+thead th:first-child{z-index:4;background:#dde9e1}
+td button{border:0;background:transparent;padding:0;display:flex;align-items:center;gap:10px;font-weight:620;text-decoration:underline;text-underline-offset:3px}
+tr.on td,tr:hover td{background:#dfebe3}
+footer{color:#4e635f;font-size:14px;margin:20px 0}
+#tip{display:none}#tooltip{z-index:10;pointer-events:none;position:fixed;padding:.65rem .86rem;background:#102f2d;color:white;border-radius:5px;max-width:290px;font-size:14px;box-shadow:0 4px 14px #0002}#tooltip[hidden]{display:none}
+@media(max-width:900px){#readout{grid-template-columns:repeat(3,1fr)}#readout div:first-child{grid-column:span 2}#zooms{grid-template-columns:1fr}.zoom{display:grid;justify-items:center}.zoom svg{max-width:480px}#tip{display:block;font-size:13px;color:#46605b}.key{gap:8px 18px}main{padding:18px 3%}#readout b{font-size:14px}.sub{font-size:1rem}}
+@media(max-width:520px){header{font-size:10px}.key{display:grid;grid-template-columns:1fr 1fr;font-size:13px}nav>div{gap:9px 12px}#readout{gap:10px;padding:10px}#readout span{font-size:10px}#readout div{padding-left:6px}#readout b{font-size:13px}#numbers th,#numbers td{font-size:13px;padding:7px}.bar{gap:12px}#subhead h2{margin-bottom:4px}}
+@media print{*{print-color-adjust:exact}nav,#readout,#tip,#tooltip{display:none!important}main{padding:0}#chart{min-width:0}#zooms{grid-template-columns:repeat(3,1fr)}#numbers{break-before:page}.tablewrap{max-height:none}table{font-size:11px}.plotScroll{overflow:visible}}
+.sampleNote{font-size:14px;margin:0 0 8px;color:#36564e}#mode{font-weight:600}
+#legend{gap:9px 24px}#legend .guide{font-weight:500;font-size:14px}#legend .guide:first-of-type{margin-left:auto}
+#readout{grid-template-columns:1.55fr 1.25fr .9fr 1fr .9fr}
+@media(max-width:900px){#readout{grid-template-columns:repeat(3,1fr)}nav label{max-width:100%}#mode{max-width:100%}}
+@media(max-width:600px){#readout b{font-size:12px}.key{gap:5px}#legend{gap:5px}#legend .guide{font-size:12px}nav div{max-width:100%}}
+[hidden]{display:none!important}
+
+#zooms {display:block;overflow-x:auto;border-radius:5px;border:1px solid #c9d8d2;margin-top:10px}
+#zooms table{min-width:805px;table-layout:fixed;border-spacing:1px;font-size:14px;text-align:center}
+#zooms th,#zooms td{padding:0;border:none;text-align:center}
+#zooms th:first-child{width:15%;text-align:left;padding-left:16px}
+#zooms th{height:30px}#zooms .empty{color:#879893;background:#f3f5f3}
+#zooms button{width:100%;height:100%;padding:5px 2px;display:block;border:0;border-radius:0;background:none;text-align:center;color:inherit}
+#zooms b,#zooms small{display:block;font-size:15px;line-height:1.28}#zooms small{font-size:12.5px}
+#zooms button.on,#zooms button:focus-visible{outline:2px solid currentColor;outline-offset:-4px}
+#chart g.on text{text-decoration:underline}
+@media print{#zooms table{min-width:0}#zooms th:first-child{padding:3px}#zooms b,#zooms button small{font-size:11px}#zooms button{padding:2px}#zooms{overflow:visible}}
+
+#zooms td button{text-decoration:none;font-weight:500}
+#zooms td button b{font-weight:680}
+#zooms td button small{font-size:13px}
+#zooms td button:hover{outline:2px solid currentColor;outline-offset:-4px}
+#intro{max-width:none}#zooms td.partial{background:#f0ede5;color:#46544f}
+#zooms td.partial b{font-weight:600;font-size:13px}
+#zooms td.partial small{font-size:12px}
+#legend{gap:8px 22px}
+#zooms th:first-child{width:16.5%}
+@media(max-width:850px){#zooms th:first-child{width:170px}}
+@media(max-width:600px){#legend{gap:6px 10px}}
+
+.call {stroke:white;stroke-width:3.3px;stroke-linejoin:round;paint-order:stroke fill;}
+#legend {display:grid;grid-template-columns:repeat(6,max-content);gap:9px 25px}
+#legend span:nth-child(7){grid-column:1}
+#legend span{width:max-content}
+#legend span:nth-child(n+7){grid-column:auto}
+#legend {display:flex;align-items:center;flex-wrap:wrap;padding:3px 0 13px;gap:7px 26px}
+#legend .newLine {flex-basis:100%;height:0;margin:0 0 -6px}
+#zooms th:first-child{width:17.3%}
+#zooms th:first-child .modelName{display:inline-flex;vertical-align:middle;align-items:center;gap:7px}
+#zooms th:first-child{padding-left:13px}
+#zooms td button{padding:5px 0}
+#intro{line-height:1.4}
+#costInfo{font-size:14px;line-height:1.45}
+#legend span{max-width:100%}
+#chart{min-width:1080px}
+@media(max-width:960px){#legend {gap:7px 15px}#legend .newLine{display:none}#zooms th:first-child{width:190px}}
+@media(max-width:580px){#legend{display:grid;grid-template-columns:1fr 1fr;column-gap:4px;row-gap:7px}#legend span{font-size:12px;gap:3px}nav label{width:100%}#zooms th:first-child{width:158px;padding-left:5px;font-size:12px}}
+html.static main{padding:22px 29px 24px;width:1280px;max-width:1280px}
+html.static :is(#sensitivity,nav,#readout,#tip,#numbers,footer,#tooltip){display:none!important}
+html.static #zooms button.on {outline:none}
+html.static #chart g.on text{text-decoration:none}
+html.static #printarea {width:1222px}
+html.static #zooms table{min-width:805px;font-size:14px}
+html.static #zooms td button b{font-size:15px}
+html.static #zooms td button small{font-size:13px}
+html.static #zooms th:first-child{padding-left:13px}
+html.static h1{font-size:55px}
+html.static #legend{font-size:15px}
+@media print{html.static #zooms button{padding:5px 0}html.static #printarea{break-inside:avoid}}
+html.static #zooms button{outline:none!important}#zooms .duo td:nth-child(6){box-shadow:inset 0 0 0 2px #163931}#intro{max-width:none}
+#zooms table.duo{min-width:1100px;border-spacing:1px;font-size:14px;background:#e2e8e5}
+#zooms .duo tbody td{background:#f8faf8;color:#16352e;font-weight:500;height:46px}
+#zooms .duo thead tr:first-child th{background:#d7e4dc;font-size:15px;height:35px}
+#zooms .duo thead tr:first-child th:last-child{background:#dbe3eb}
+#zooms .duo thead tr:nth-child(2) th{background:#eef3ef}
+#zooms .duo thead tr:nth-child(2) th:nth-child(n+7){background:#f0f4f8}
+#zooms .duo tbody th{background:#f0f5f1}#zooms .duo tbody td:nth-child(7){border-left:2px solid #f6f5ef}
+#zooms .duo td .hot{padding:12px 0}
+#costInfo{font-size:15px}
+#zooms .duo .hot.on{outline:none}
+#zooms .duo .hot:focus-visible{outline:2px solid currentColor}
+@media(max-width:650px){#legend span{font-size:11.5px}#legend span svg{width:15px}#readout{grid-template-columns:repeat(2,minmax(0,1fr))}main{padding:14px 12px}#legend{width:100%}#mode{max-width:100%}#picker{max-width:100%}#legend span{display:inline-flex}#legend .newLine{display:none}}
+#chart .call {paint-order:stroke; stroke:white;stroke-width:3.2px;stroke-linejoin:round}
+#chart .call.focusin {font-weight:780}
+#zooms .larger {font-weight:800}
+#zooms button:has(.larger) {box-shadow:inset 0 0 0 2px #153d38,inset 0 0 0 3px #fff9}
+#chart .point.on .ring{stroke-width:3.2px}
+</style></head>
+<body><main><div id="printarea">
+<header><span>Photo Select &nbsp; / &nbsp; Model study</span><span><span id="stageLabel">Expanded samples</span></span></header>
+<h1>Photograph recall versus cost</h1>
+<p class="sub" id="intro"></p>
+<div id="legend" class="key"></div>
+<nav><div><label>View &nbsp;<select id="mode">
+<option value="update" selected>All 44 · 500 updated / 160 original</option>
+<option value="matched">Same 500 · 10 settings</option>
+<option value="all">Same 160 · 44 settings</option></select></label><label><input type="checkbox" id="frontier" checked> Show cost–recall frontier</label></div><div><label for="picker">Inspect a point</label><select id="picker"></select></div></nav>
+<p id="tip">Swipe across the plot or use the point selector to inspect every setting.</p>
+<figure>
+<div class="plotScroll" aria-label="Scrollable scatter plot" tabindex="0"><svg id="chart" preserveAspectRatio="xMidYMid meet" viewBox="0 0 1240 813" role="group" aria-label="Recall against Astra 6.3 max versus estimated base cost per 40 scored photographs. Each setting has its own keyboard label."></svg></div>
+<figcaption id="readout" aria-live="polite"></figcaption></figure>
+<div id="subhead"><h2>Recall by reasoning effort</h2><span>Base USD per 40 photos under each score · — no result in this view</span></div>
+<div id="zooms"></div>
+<p class="note" id="costInfo"></p>
+</div>
+<section id="numbers"><div class="bar"><h2><span id="rowsTitle"></span></h2><div class="bar"><select id="order" aria-label="Sort settings"><option value="original">By model</option><option value="usd">Lowest cost first</option><option value="recall">Highest recall first</option></select><button id="csv">Download CSV</button></div></div>
+<p class="note" style="margin-bottom:12px">Choose a row to locate its point. Each group contains ten photographs. The frontier compares candidates on the same photographs. In the updated view, it uses only the 500-photo sample. A setting is on the frontier if none costs less with equal or better recall and none earns higher recall for the same cost. The reference is shown separately.</p>
+<div class="tablewrap"><table><thead><tr><th>Setting</th><th>Photos</th><th>Recall</th><th>Recovered</th><th>Extra keeps</th><th>USD per 40</th><th>Total USD</th><th>Route</th><th>Frontier</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<section id="sensitivity"><h2>All 510 photographs</h2><p>This table restores all ten photographs to the comparison. The missing Sonnet Low decision concerns a photograph Astra Max kept. The two endpoints treat it as either set aside or kept. __ROBUST__</p><div class="tablewrap"><table><thead><tr><th>Setting</th><th>Verified</th><th>Recovered</th><th>Recall</th><th>Kept</th><th>USD per 40</th><th>Frontier</th></tr></thead><tbody>__SENSITIVITY__</tbody></table></div><p>The five new settings cost an estimated $__COST__ in total for 175 additional requests. The costs per 40 include earlier measured requests on the original sample. The study verified photograph decisions independently of the simulated discussion. __HOLDS__ additional discussions failed a dialogue check but supplied ten verifiable decisions each.</p></section><footer>Photo Select · December 23, 2026 · 540 photographs in the original archive sample. The expanded comparison uses 50 groups of ten with complete decisions for all ten settings. Within each group the models used the same ordered images, source text, starting curators and frozen metadata. The OpenAI, Xiaomi and Anthropic routes keep their original formats.<br><br>One Luna group had no confirmed receipt and two MiMo groups returned one incorrect filename apiece. One Sonnet Low decision was missing. The chart omits that group of ten for every setting. The five newly tested settings reuse the first 160 photographs and add 350 more. The model choices drew on those early results, so the table separates the two samples. The new experiment checked photo decisions separately from dialogue quality. It counted every metered response against the budget, including any rejected for analysis. Base cost reflects actual cache reads and writes at the study rates. Final charges may differ. Higher recall measures closer agreement with a single Astra Max selection.</footer>
+<div id="tooltip" role="status" hidden></div>
+<script>
+const detail=__POINTS__; const source=detail.points;let d=[],efficient=[],selected=-1,view='same';
+const $=id=>document.getElementById(id),fm=r=>r.arm[0],name=r=>r.model+' · '+r.effort+(r.flag?'*':''),rate=r=>100*r.tp/r.ref,pct=r=>rate(r).toFixed(1)+'%',money=r=>'$'+r.usd.toFixed(r.usd<1?4:3);
+const styles={M:['#a14017','Astra 6.3'],K:['#2849ae','Sol 6.2'],L:['#057862','Terra 6.1'],J:['#8241a1','Luna 6'],N:['#a21d58','MiMo Flash 2.6'],P:['#725527','MiMo Pro 2.6'],H:['#14647e','Claude Haiku 5.5'],S:['#be2944','Claude Sonnet 5.6'],O:['#006130','Claude Opus 5.6'],F:['#9c5600','Claude Fable 5.2']};
+const col=r=>styles[fm(r)][0],index=k=>d.findIndex(a=>a.arm===k);
+const glyph=k=>({O:'<path fill-rule="evenodd" d="M-8,0 A8,8,0,1,0,8,0 A8,8,0,1,0,-8,0 M-2.45,0 A2.45,2.45,0,1,0,2.45,0 A2.45,2.45,0,1,0,-2.45,0"/>',F:'<path d="M0 -10 2.8 -3.5 9.4 -3.1 4.25 1.7 5.9 8.1 0 4.7 -5.9 8.1 -4.25 1.7 -9.4 -3.1 -2.8 -3.5Z"/>',S:'<path d="M-9 -6.5H9L0 9Z"/>',H:'<path d="M0 -8.7L8.3 -2.7L5.1 7H-5.1L-8.3 -2.7Z"/>',M:'<path d="M0 -9L9 0L0 9L-9 0Z"/>',K:'<circle r="7.3"/>',L:'<rect x="-6.8" y="-6.8" width="13.6" height="13.6" rx="1.4"/>',J:'<path d="M0 -9L8.6 6.3H-8.6Z"/>',N:'<path d="M-8 0L-4 -7H4L8 0L4 7H-4Z"/>',P:'<path d="M-8 -3H-3V-8H3V-3H8V3H3V8H-3V3H-8Z"/>'})[k];
+const icon=k=>'<svg width="19" height="19" viewBox="-10 -10 20 20" fill="'+styles[k][0]+'" aria-hidden="true">'+glyph(k)+'</svg>';
+function legend(){
+ const ks=Object.keys(styles).filter(k=>d.some(r=>fm(r)===k));
+ $('legend').innerHTML=ks.map((k,j)=>(k==='H'&&j===6?'<i class="newLine"></i>':'')+'<span>'+icon(k)+styles[k][1]+'</span>').join('')
+}
+const text=(x,y,label,anchor='start',fill='#405954',size=14,weight=500,cl='')=>'<text x="'+x+'" y="'+y+'" text-anchor="'+anchor+'" fill="'+fill+'" font-size="'+size+'" font-weight="'+weight+'" class="'+cl+'">'+label+'</text>';
+const path=(line,color='#d8e1dc',width=1,more='')=>'<path d="'+line+'" fill="none" stroke="'+color+'" stroke-width="'+width+'" '+more+'/>';
+const summary=r=>name(r)+' · '+pct(r)+' · '+r.tp+'/'+r.ref+' · N = '+r.n+' · '+money(r)+' / 40';
+function dot(r,x,y,detail=false){
+ const color=col(r),g=fm(r),open=false;
+ return '<g class="point" transform="translate('+x+' '+y+')" role="button" tabindex="0" aria-label="'+summary(r)+'" data-i="'+d.indexOf(r)+'"><circle class="ring" r="12" fill="none" stroke="'+color+'" stroke-width="1.8"/><g fill="'+(open?'white':color)+'" stroke="'+(open?color:'white')+'" stroke-width="'+(open?2:1.3)+'">'+glyph(g)+'</g><circle r="'+(detail?10:9.5)+'" fill="transparent"/></g>';
+}
+function label(r){
+ const short=({M:'Astra',K:'Sol',L:'Terra',J:'Luna',N:'MiMo Flash',P:'MiMo Pro',S:'Sonnet',H:'Haiku',O:'Opus',F:'Fable'})[fm(r)];
+ return (r.arm==='M-max'?'Astra max · reference':short+(r.effort==='default'?'':' '+r.effort))+(r.flag?'*':'');
+}
+const overlay=()=>$("mode").value==="update";
+const compact=()=>view==='matched';
+const px=r=>76+1120*Math.log(r.usd/.04)/Math.log((compact()?10:24)/.04);
+const bottom=()=>compact()?75:55;
+const ht=()=>compact()?475:692;
+const py=r=>49+ht()*(1-r.tp/r.ref)*100/(100-bottom());
+function shade(t){
+ const stops=[[55,[255,213,173]],[65,[255,237,191]],[71,[232,235,196]],[77,[200,231,208]],[83,[133,203,189]],[84.7,[29,121,134]],[87,[20,105,123]],[92,[17,79,106]],[100,[18,39,77]]];
+ const i=Math.max(1,stops.findIndex(z=>z[0]>=t)),[v,c]=stops[i-1],[w,q]=stops[i];
+ return 'rgb('+c.map((p,j)=>Math.round(p+(q[j]-p)*(t-v)/(w-v))).join(',')+')'
+}
+function draw(){
+ const h=ht(),end=49+h;
+ $('chart').setAttribute('viewBox','0 0 1240 '+(h+122));
+ let out=text(21,25,'Recall against Astra 6.3 max','start','#183e38',16,670);
+ for(let v=bottom();v<=100;v+=5){
+ const y=49+h*(100-v)/(100-bottom());
+ out+=path('M76 '+y+'H1196',v===bottom()?'#778e87':'#d6dfdb')+text(62,y+5,v+'%','end','#304d48',15,550);
+ }
+ for(const t of compact()?[.05,.075,.1,.15,.25,.5,.75,1,1.5,2,3,5,7.5,10]:[.05,.075,.1,.15,.25,.5,1,2,3,5,10,15,20]){
+ const x=px({usd:t});
+ out+=path('M'+x+' 49V'+end,'#e5ebe7',1,'stroke-dasharray="3 4"')+path('M'+x+' '+end+'v5','#758c87')+text(x,end+24,'$'+t,'middle');
+ }
+ out+=text(636,end+56,'Estimated base cost per 40 scored photographs · USD · logarithmic scale','middle','#183e38',16,640);
+ let lines=[];
+ if($('frontier').checked&&efficient.length){
+ let steps='M'+px(efficient[0])+' '+py(efficient[0]);
+ for(const r of efficient.slice(1))steps+='H'+px(r)+'V'+py(r);
+ out+=path(steps,'#52746a',1.9,'stroke-dasharray="5 5"')+text(1196,24,overlay()?'Dashed steps · 500-photo frontier':'Dashed steps · cost–recall frontier','end','#37594f',13,540)
+ }
+ if(overlay())out+=text(447,25,'Ringed symbols · 500 photos     /     Other symbols · 160 photos','start','#37594f',14,600);
+ const dots=d.map(r=>({x:px(r),y:py(r),r}));
+ const labels=[];
+ const offsets={
+ 'M-max':[16,0],'M-medium':[-8,-32,'end'],'M':[17,0],'M-low':[-11,-24,'end'],'M-high':[20,22,'middle'],
+ 'O-low':[0,-46,'middle'],'O-medium':[-17,0,'end'],'O-xhigh':[0,-38,'middle'],'O-high':[-36,-6,'end'],'O-max':[34,-9],
+ 'F-low':[21,-21],'F-medium':[-13,-50,'middle'],'F-high':[16,28],'F-xhigh':[17,0],'F-max':[17,0],
+ 'K-low':[4,28,'middle'],'K':[18,0],'K-max':[-14,7,'end'],'K-medium':[12,-41,'middle'],'K-high':[10,29,'middle'],
+ 'L-max':[-67,-9,'end'],'L':[-16,0,'end'],'L-high':[17,0],'L-none':[-2,29,'middle'],'L-low':[-16,0,'end'],'L-medium':[16,0],
+ 'S-low':[-16,-4,'end'],'S-medium':[-16,3,'end'],'S-high':[-17,0,'end'],'S-xhigh':[-17,0,'end'],'S-max':[17,0],
+ 'J-max':[16,0],'J-none':[16,0],'J-low':[-16,0,'end'],'J':[-16,0,'end'],'J-medium':[22,-12],'J-high':[31,23],
+ 'N':[-16,0,'end'],'P':[0,-30,'middle'],
+ 'H-low':[17,0],'H-medium':[-17,0,'end'],'H-high':[-17,0,'end'],'H-max':[-17,0,'end'],'H-xhigh':[15,0]};
+ if(compact())Object.assign(offsets,{'J-max':[17,-17],'M-max':[-18,1,'end'],'O-xhigh':[18,-15],'K-max':[17,2],'N':[17,14]});
+ if(overlay())Object.assign(offsets,{"M-max":[21,0],"J-max":[22,-15],"N":[21,19],"K-max":[-8,-97,"middle"],"O-xhigh":[-27,-77,"middle"],"O-medium":[-22,-14,"end"],"O-low":[14,-34],"F-medium":[-41,67,"end"],"K-high":[15,31,"middle"],"L-max":[-25,-8,"end"],"S-medium":[-67,-24,"end"],"O-high":[-25,-4,"end"]});
+ if(overlay())Object.assign(offsets,{"M-low": [-58, -16, "end"], "M-medium": [-23, -36, "end"], "O-low": [22, -78], "K-max": [28, -93], "O-xhigh": [-31, -62, "middle"], "F-medium": [-19, 64, "end"], "S-low": [-23, 0, "end"], "S-high": [-26, 12, "end"], "L": [-16, 0, "end"], "O-medium": [-22, -15, "end"], "P": [-12, -28, "middle"]});
+ if(compact())Object.assign(offsets,{"O-low": [28, -57], "O-xhigh": [-18, -60, "end"], "O-medium": [-20, 3, "end"], "S-low": [-22, 17, "end"], "J-max": [18, -19], "M-medium": [-22, -25, "end"]});
+ for (const {r,x,y} of dots){
+ const [dx,dy,align='start',custom]=offsets[r.arm],title=label(r)+(compact()?' · '+pct(r):'');
+ const endX=x+dx+(align==='middle'?0:align==='start'?-4:4);
+ const endY=y+dy+(dy>10?-9:dy< -10?9:0);
+ if(custom)lines.push(path(custom,col(r),1.2));
+ else if(Math.abs(dy)>8||Math.abs(dx)>20)lines.push(path('M'+x+' '+y+' L'+endX+' '+endY,col(r),1.2));
+ labels.push('<g data-i="'+d.indexOf(r)+'">'+text(x+dx,y+dy+5.25,title,align,col(r),compact()||overlay()&&r.n===500?17:15,650,overlay()&&r.n===500?'call focusin':'call')+'</g>');
+ }
+ if(overlay())for(const r of d)if(r.n===500)out+='<circle cx="'+px(r)+'" cy="'+py(r)+'" r="12" fill="white" stroke="'+col(r)+'" stroke-width="2.2"/>';
+ out+=lines.join('')+labels.join('');
+ for(const r of d)out+=dot(r,px(r),py(r));
+ $('chart').innerHTML=out;
+}
+function mainTable(){
+ const usd=v=>'$'+v.toFixed(v<1?3:2);
+ const cell=(z,i,button=false)=>'<td style="background:'+shade(rate(z))+';color:'+(rate(z)>=84.7?'#fff':'#142d2b')+'">'+(button?'<button aria-label="'+summary(z)+'" class="hot" data-i="'+i+'"><b>'+pct(z)+'</b></button>':'<b>'+pct(z)+'</b>')+'</td>';
+ const body=d.slice().sort((a,b)=>a.usd-b.usd).map(r=>{
+ const i=d.indexOf(r);
+ return '<tr><th scope="row"><span class="modelName">'+icon(fm(r))+r.model+'</span></th><td>'+r.effort+'</td><td>'+usd(r.usd)+'</td>'+cell(r.same,i)+cell(r.second,i)+cell(r,i,true)+'<td>'+r.tp+' / '+r.ref+'</td><td>'+r.kept+'</td><td>'+r.extra+'</td><td>'+(r.arm==='M-max'?'Reference':efficient.includes(r)?'<b>Yes</b>':'—')+'</td></tr>'
+ }).join('');
+ $('zooms').innerHTML='<table class="duo"><colgroup><col style="width:17%"><col style="width:8%"><col style="width:9%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:7%"><col style="width:8%"><col style="width:11%"></colgroup><thead><tr><th>Model</th><th>Effort</th><th>USD / 40</th><th>First 160</th><th>Next 340</th><th>All 500</th><th>Recovered</th><th>Kept</th><th>Extra</th><th>Frontier</th></tr></thead><tbody>'+body+'</tbody></table>';
+}
+function zooms(){
+ if(compact()){mainTable();return}
+ const effort=['none','low','medium','high','xhigh','max','default'];
+ const models=Object.keys(styles).filter(k=>d.some(r=>fm(r)===k));
+ $('zooms').innerHTML='<table aria-label="Recall and base cost by reasoning effort"><thead><tr><th>Model</th>'+effort.map(e=>'<th>'+e+'</th>').join('')+'</tr></thead><tbody>'+models.map(k=>'<tr><th scope="row"><span class="modelName">'+icon(k)+styles[k][1]+'</span></th>'+effort.map(e=>{
+ const r=d.find(r=>fm(r)===k&&r.effort===e);
+ if(!r)return '<td class="empty">—</td>';
+ const t=rate(r),color=shade(t);
+ return '<td style="background:'+color+';color:'+(t>=84.7?'#fff':'#142d2b')+'"><button aria-label="'+summary(r)+'" data-i="'+d.indexOf(r)+'"><b>'+pct(r)+(r.flag?'*':'')+'</b> <small>$'+r.usd.toFixed(r.usd<1?3:2)+'</small>'+(overlay()?'<small class="'+(overlay()&&r.n===500?'larger':'')+'">N = '+r.n+'</small>':'')+'</button></td>';
+ }).join('')+'</tr>').join('')+'</tbody></table>'
+}
+
+function listing(){
+ const rows=[...d];
+ if($('order').value==='usd')rows.sort((a,b)=>a.usd-b.usd);
+ if($('order').value==='recall')rows.sort((a,b)=>rate(b)-rate(a)||a.usd-b.usd);
+ $('rows').innerHTML=rows.map(r=>'<tr data-i="'+d.indexOf(r)+'"><td><button>'+icon(fm(r))+name(r)+'</button></td><td>'+r.n+'</td><td>'+pct(r)+'</td><td>'+r.tp+' / '+r.ref+'</td><td>'+(r.kept-r.tp)+'</td><td>'+r.usd.toFixed(5)+'</td><td>'+r.total.toFixed(5)+'</td><td>'+r.route+'</td><td>'+(r.arm==='M-max'?'Reference':overlay()&&r.n!==500?'n/a':efficient.includes(r)?'Yes':'—')+'</td></tr>').join('')
+}
+function show(i){
+ const r=d[i];selected=i;$('picker').value=String(i);
+ document.querySelectorAll('[data-i]').forEach(el=>el.classList.toggle('on',Number(el.dataset.i)===i));
+ $('readout').innerHTML=[['Selected setting',name(r)],['Recall',pct(r)+' · '+r.tp+'/'+r.ref],['USD per 40',money(r)],['Photos',r.n],['Extra keeps',r.kept-r.tp]].map(([k,v])=>'<div><span>'+k+'</span><b>'+v+'</b></div>').join('');
+}
+function focusPoint(i,jump){
+ show(i);const a=document.querySelector('.plotScroll'),chart=$('chart');
+ a.scrollLeft=Math.max(0,px(d[i])*chart.getBoundingClientRect().width/1240-a.clientWidth/2);
+ if(jump)chart.scrollIntoView({block:'center'})
+}
+function loadSample(){
+ const prev=d[selected]?.arm||'O-xhigh',scope=$('mode').value;
+ view=scope==='matched'?'matched':'same';
+ d=source.filter(r=>!compact()||r.matched).map(r=>({...r,...r[view],total:r[view].usd,usd:r[view].usd*40/r[view].n}));
+ if(overlay())d=d.map(r=>r.matched?{...r,...r.matched,total:r.matched.usd,usd:r.matched.usd*40/r.matched.n}:r);
+ $('subhead').querySelector('h2').textContent=compact()?'Recall by sample and cost':'Recall by reasoning effort';
+ const eligible=d.filter(r=>r.arm!=='M-max'&&(!overlay()||r.n===500));
+ efficient=eligible.filter(a=>!eligible.some(b=>b.usd<=a.usd&&b.tp>=a.tp&&(b.usd<a.usd||b.tp>a.tp))).sort((a,b)=>a.usd-b.usd);
+ $('stageLabel').textContent=(compact()?'500 matched photographs':'Same 160 photographs');
+ $('intro').textContent=compact()?'Ten settings scored the same 500 photographs. Astra max kept 304. The table separates the first 160 photos from the next 340.':d.length+' settings on the same 160 photos. Astra max kept 105. Each additional match changes recall by 0.95 percentage points.';
+ $('subhead').querySelector('span').textContent=compact()?'Sorted by estimated base cost · shading shows recall':'Base USD per 40 photos under each score · — no result in this view';
+ $('rowsTitle').textContent=d.length+' plotted settings';
+ $('costInfo').innerHTML=compact()?'<b>Recall</b> measures how many Astra max picks each setting recovered. Extra counts the photographs it kept outside that reference. The dashed frontier excludes Astra Max, the reference for every score. Costs include observed cache use. One Sonnet Low decision was missing. The chart omits that group of ten for every setting. __ROBUST__':'<b>Recall</b> measures the share of Astra max picks recovered. Dashed steps show the highest recall at each cost among candidates. The reference is excluded.'+(d.some(x=>x.flag)?'<br>* Photo decisions verified separately from speaker labels.':'');
+ if(overlay()){
+ $('stageLabel').textContent='500 matched  /  160 original';
+ $('intro').textContent='Ten settings share 500 photographs and 304 Astra picks. The other 34 show the original 160 photographs and 105 Astra picks.';
+ $('subhead').querySelector('span').textContent='Recall · estimated USD per 40 photos · sample size';
+ $('costInfo').innerHTML='<b>Recall</b> is the share of Astra max picks recovered on the same photographs. The dashed frontier compares the nine challengers on 500 photographs. Astra max scores 100% by definition. Costs reflect observed cache use.<br>One Sonnet Low decision was missing. The chart omits that group of ten for every setting.<br>* Four pilot Haiku discussions had unexpected speaker labels. All 160 decisions were verified for each setting.';
+ }
+ $('picker').innerHTML=d.map((r,i)=>'<option value="'+i+'">'+name(r)+(overlay()?"  ·  "+r.n+" photos":"")+'</option>').join('');
+ selected=index(prev)>=0?index(prev):Math.max(0,d.findIndex(x=>x.arm!=='M-max'));
+ legend();draw();zooms();listing();focusPoint(selected,false)
+}
+$('mode').onchange=loadSample;
+$('picker').onchange=e=>focusPoint(Number(e.target.value),false);
+$('order').onchange=()=>{listing();show(selected)};
+for(const h of ['frontier'])$(h).onchange=()=>{draw();focusPoint(selected,false)};
+for(const container of ['chart','zooms','rows']){
+ const el=$(container);const get=t=>t.target.closest('[data-i]');
+ el.addEventListener('click',e=>{const t=get(e);if(t)focusPoint(Number(t.dataset.i),container!=='chart')});
+ el.addEventListener('focusin',e=>{const t=get(e);if(t)show(Number(t.dataset.i))});
+ if(container!=='chart')continue;
+ el.addEventListener('keydown',e=>{const t=get(e);if(t&&(e.key==='Enter'||e.key===' ')){e.preventDefault();focusPoint(Number(t.dataset.i),false)}});
+ el.addEventListener('pointermove',e=>{
+  const t=get(e),tip=$('tooltip');if(!t||e.pointerType==='touch'){tip.hidden=true;return}
+  const idx=Number(t.dataset.i);if(selected!==idx)show(idx);tip.textContent=summary(d[idx]);tip.hidden=false;
+  tip.style.left=Math.min(innerWidth-tip.offsetWidth-10,e.clientX+16)+'px';
+  tip.style.top=(e.clientY>80?e.clientY-tip.offsetHeight-14:e.clientY+14)+'px'
+ });
+ el.addEventListener('pointerleave',()=>{$('tooltip').hidden=true})
+}
+$('csv').onclick=()=>{
+ const lines=['sample,model,effort,route,photos,total_base_USD,base_USD_per_40,reference_keeps,recovered,recall_percent,extra_keeps,review_count,self_comparison,frontier,status'];
+ for(const r of d)lines.push([overlay()?'matched'+r.n:view,r.model,r.effort,r.route,r.n,r.total,r.usd,r.ref,r.tp,rate(r).toFixed(5),r.kept-r.tp,r.kept,r.arm==='M-max',r.arm==='M-max'||overlay()&&r.n!==500?'':efficient.includes(r),r.dialogueHolds?'decisions only':r.arm==='M-max'?'reference':'complete'].join(','));
+ const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([lines.join('\r\n')],{type:'text/csv'}));link.download='Recall vs cost - '+$('mode').value+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),3000)
+};
+loadSample()
+</script></body></html>

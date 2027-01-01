@@ -1,0 +1,14 @@
+{
+  "asOf": "2026-12-22T12:12:00Z",
+  "scope": "Generated text only. Billed cached tokens on follow-ups. Initial writes excluded. Pending groups excluded.",
+  "prefixTokens": 543032,
+  "columns": ["single", "paired row 1 if Batch", "paired row 2 if Batch"],
+  "trials": [
+    {"model":"gpt-6.3-astra","route":"batch","billedPrefix":543056,"completed":[[543056,543056,543056],[543056,543056,543056],[0,543056,543056]]},
+    {"model":"gpt-6.2-sol","route":"batch","billedPrefix":543066,"completed":[[0,543066,543066],[0,543066,543066],[543066,543066,0]]},
+    {"model":"gpt-6.1-terra","route":"batch","billedPrefix":543056,"completed":[[543056,543056,543056],[543056,543056,0],[543056,0,543056]]},
+    {"model":"gpt-6-luna","route":"batch","completed":null,"status":"pending"},
+    {"model":"gpt-6.1-terra","route":"flex","billedPrefix":543056,"completed":[[543056],[543056],[543056]]},
+    {"model":"gpt-6-luna","route":"flex","billedPrefix":543056,"completed":[[543056],[543056],[543056]]}
+  ]
+}

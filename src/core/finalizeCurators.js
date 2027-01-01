@@ -73,9 +73,8 @@ export function finalizeCurators(
     const counts = new Map();
     const lastIdx = new Map();
     photos.forEach((p, idx) => {
-      for (const person of p.people || []) {
-        const c = canonical(person);
-        if (!c) continue;
+      for (const c of new Set((p.people || []).filter(n=>!isPlaceholder(n)).map(canonical))) {
+        if (!c || isPlaceholder(c)) continue;
         counts.set(c, (counts.get(c) || 0) + 1);
         lastIdx.set(c, idx);
       }
@@ -105,7 +104,7 @@ export function finalizeCurators(
   const cliSet = new Set(cliCurators.map(String));
   const counts = new Map(); // name -> {count, lastIdx}
   photos.forEach((p, idx) => {
-    for (const raw of p?.people || []) {
+    for (const raw of new Set(p?.people || [])) {
       if (!raw || isPlaceholder(raw)) continue;
       const name = String(raw);
       const info = counts.get(name) || { count: 0, lastIdx: -1 };

@@ -1,5 +1,6 @@
+import { materialize } from './storage/materialize.js';
 import fs from 'node:fs/promises';
-import { constants, createReadStream } from 'node:fs';
+import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
@@ -15,6 +16,10 @@ import { LiveKnowledgeProvider } from './providers/knowledge.js';
 import { knowledgeError, sha256 } from './core/knowledgeLive.js';
 const exec=promisify(execFile);
 const codeRoot=fileURLToPath(new URL('..',import.meta.url));
+export function encodeCurationImage(file) {
+  return sharp(file).rotate().resize({width:1600, height:1600, fit:'inside', withoutEnlargement:true})
+    .jpeg({quality:75}).toBuffer();
+}
 export async function loadLiveProfile(value) {
   if(value===true || value===undefined) return {};
   const text=await fs.readFile(path.resolve(value),'utf8');
@@ -70,7 +75,7 @@ export async function preparePrivateRun({source,base,researchOnly=false,copyImag
         if(!item.isFile() || !/\.(?:jpe?g|png|tiff?|heic|heif|webp)$/i.test(item.name))continue;
         const from=path.join(directory,item.name),filename=path.relative(source,from);
         const to=copyImages?path.join(images,item.name):from;
-        if(copyImages){await fs.copyFile(from,to,constants.COPYFILE_FICLONE);await fs.chmod(to,0o600);}
+        if(copyImages){await materialize(from,to,{role:"knowledge-working-copy"});await fs.chmod(to,0o600);}
         corpus.push({filename,filename_sha256:sha256(filename),sha256:await hashFile(to)});
       }
       directory=!copyImages&&entries.some(x=>x.name==='_keep'&&x.isDirectory())?path.join(directory,'_keep'):null;
@@ -114,7 +119,7 @@ export async function startLiveKnowledge({profile={},source,brief,model,discover
     await exec('git',['-C',run.root,'-c','user.name=Photo Select','-c','user.email=photo-select@localhost','-c','commit.gpgsign=false','commit','--quiet','-m',`Record curation ${saved.length} with source receipt`]);
   };
   const provider=new LiveKnowledgeProvider({context,respond,save,assertCurrent:()=>github.assertCurrent(),
-    encodeImage:file=>sharp(file).rotate().resize({width:1600,height:1600,fit:'inside',withoutEnlargement:true}).jpeg({quality:75}).toBuffer(),
+    encodeImage:encodeCurationImage,
     assertDirectory:async dir=>{const actual=await fs.realpath(dir);if(actual!==run.images&&!actual.startsWith(run.images+path.sep)) throw knowledgeError('Curation output escaped the private run.');}
   });
   return {...run,context,provider};

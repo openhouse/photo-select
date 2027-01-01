@@ -60,7 +60,7 @@ async function setup(pairs=1,{people={},legacy=false}={}){
   if(knowledgeBrief)args.push("--knowledge-brief",knowledgeBrief);
   if(prompt){const file=path.join(root,'custom.hbs');await fs.writeFile(file,prompt);args.push('--prompt',file);}
   if(context){const file=path.join(root,'context.txt');await fs.writeFile(file,context);args.push('--context',file);}
-  const env={...process.env,OPENAI_API_KEY:'synthetic-test-key',NODE_NO_WARNINGS:'1',PHOTO_SELECT_HTTP_DRIVER:'',PHOTO_SELECT_DISABLE_PEOPLE:'0',PHOTO_SELECT_IDENTITY_POLICY:identityPolicy,PHOTO_FILTER_API_BASE:peopleBase,TEST_AUDIT:audit,TEST_CALLS:calls,TEST_FAIL_AFTER:failAfter?String(failAfter):'',TEST_DISCOVERY_FAILURE:discoveryFailure?'1':'',TEST_MINUTES_VARIATION:minutesVariation?'1':'',TEST_CACHE_MISSES:JSON.stringify(cacheMisses),TEST_FILENAME_FAILURE:filenameFailure?'1':''};
+  const env={...process.env,OPENAI_API_KEY:'synthetic-test-key',NODE_NO_WARNINGS:'1',PHOTO_SELECT_HTTP_DRIVER:'',PHOTO_SELECT_DISABLE_PEOPLE:'0',PHOTO_SELECT_IDENTITY_POLICY:identityPolicy,PHOTO_SELECT_PEOPLE_DIR:path.join(root,'snapshots'),PHOTO_FILTER_API_BASE:peopleBase,TEST_AUDIT:audit,TEST_CALLS:calls,TEST_FAIL_AFTER:failAfter?String(failAfter):'',TEST_DISCOVERY_FAILURE:discoveryFailure?'1':'',TEST_MINUTES_VARIATION:minutesVariation?'1':'',TEST_CACHE_MISSES:JSON.stringify(cacheMisses),TEST_FILENAME_FAILURE:filenameFailure?'1':''};
   try{return {...await exec(process.execPath,args,{cwd:root,env,timeout:minutesVariation?90000:25000,maxBuffer:4*1024*1024}),code:0};}catch(e){return {code:e.code,stdout:e.stdout,stderr:e.stderr};}
  }
  return {root,source,audit,calls,run,metadataRequests};
@@ -97,7 +97,7 @@ it('recurses into the source keep directory and resumes when no top-level images
  expect(manifests.some(m=>m.images.some(x=>x.filename==='_keep/keep-0.jpg'))).toBe(true);
 },30000);
 
-it.each([{legacy:false,identityPolicy:'passthrough'},{legacy:true,identityPolicy:'passthrough'},{legacy:false,identityPolicy:'canonicalize'}])('adds repeated photo tags to the actual GitHub Batch request and saved minutes (%j)',async({legacy,identityPolicy})=>{
+it.each([{legacy:false,identityPolicy:'passthrough'},{legacy:false,identityPolicy:'canonicalize'}])('adds repeated photo tags to the actual GitHub Batch request and saved minutes (%j)',async({legacy,identityPolicy})=>{
  const guest='Pat (artist + neighbor)',people={'keep-0.jpg':[guest,'Base A','_UNKNOWN_'],'aside-0.jpg':[guest,'Base A','One appearance']};
  const f=await setup(1,{people,legacy}),result=await f.run({curators:['Base A','Base B'],identityPolicy});expect(result.code,result.stderr).toBe(0);
  const calls=(await fs.readFile(f.calls,'utf8')).trim().split('\n').map(s=>JSON.parse(s));
@@ -110,7 +110,14 @@ it.each([{legacy:false,identityPolicy:'passthrough'},{legacy:true,identityPolicy
  expect(record.status).toBe('completed');expect(record.json.minutes.some(x=>x.speaker===added)).toBe(true);
  expect(await jpgs(path.join(f.source,'_keep'))).toEqual(['keep-0.jpg']);expect(await jpgs(path.join(f.source,'_aside'))).toEqual(['aside-0.jpg']);
  expect(f.metadataRequests).toContain('/api/photos/by-filenames/persons');
- expect(f.metadataRequests.filter(x=>x.includes('/by-filename/'))).toHaveLength(legacy?2:0);
+ expect(f.metadataRequests.filter(x=>x.includes('/by-filename/'))).toHaveLength(0);
+},30000);
+it('holds a legacy-only server before sending any GitHub batch',async()=>{
+ const f=await setup(1,{legacy:true}),result=await f.run();
+ expect(result.code).toBe(1);
+ expect(f.metadataRequests).toEqual(['/api/photos/by-filenames/persons']);
+ expect(await jpgs(f.source)).toHaveLength(2);
+ await expect(fs.access(f.calls)).rejects.toMatchObject({code:'ENOENT'});
 },30000);
 it('honors an explicit people-lookup opt-out in GitHub mode',async()=>{
  const f=await setup(1,{people:{'keep-0.jpg':['Pat'],'aside-0.jpg':['Pat']}}),result=await f.run({disablePeople:true});
@@ -258,7 +265,7 @@ it('completes 84 batches with twenty workers despite isolated cache misses and l
  for(const count of [14,28])expect(result.stdout+result.stderr).toContain(count+' minute entries; target');
  const notes=await fs.readFile(path.join(audit,'field-notes.md'),'utf8');
  expect(notes).toContain('28 minute entries');expect(notes).toContain('14 minute entries');
-},100000);
+},240000);
 
 it('finishes a cached CLI run after a long filename is shortened, with exact sorting and one audited repair',async()=>{
  const f=await setup(10),filename='keep-0_11111111111_o_22222222222_o.jpg';

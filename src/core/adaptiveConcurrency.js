@@ -95,7 +95,7 @@ export class AdaptiveConcurrencyController {
       ...this.metrics,
     };
   }
-  async #waitToStart(cacheKey) {
+  async waitToStart(cacheKey) {
     const blockedFor = this.blockedUntilMs - this.now();
     if (blockedFor > 0) await this.sleep(blockedFor);
     if (!cacheKey || !this.cacheKeyIntervalMs) return;
@@ -117,7 +117,7 @@ export class AdaptiveConcurrencyController {
         if (pumping) return;
         pumping = true;
         while (!firstError && next < items.length && active < this.targetConcurrency) {
-          await this.#waitToStart(cacheKey);
+          await this.waitToStart(cacheKey);
           if (firstError) break;
           const index = next++;
           active += 1; this.inFlight += 1; this.metrics.launched += 1;

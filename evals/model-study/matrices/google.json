@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "settings": [
+    {
+      "provider": "google",
+      "model": "gemini-helium",
+      "transport": "batch",
+      "efforts": [
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "replicates": 1
+    },
+    {
+      "provider": "google",
+      "model": "gemini-4-neon",
+      "transport": "batch",
+      "efforts": [
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "replicates": 1
+    }
+  ]
+}

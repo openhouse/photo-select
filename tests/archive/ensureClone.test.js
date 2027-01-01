@@ -54,7 +54,8 @@ describe("ensureClone", () => {
     await ensureClone(src, dest, { manifest, root });
     await new Promise((resolve) => setTimeout(resolve, 20));
     await fs.writeFile(src, "data-c-updated");
-    const result = await ensureClone(src, dest, { manifest, root });
+    await expect(ensureClone(src, dest, { manifest, root })).rejects.toMatchObject({code:"ERENDITIONCONFLICT"});
+    const result = await ensureClone(src, dest, { manifest, root, force:true });
     expect(result).toBe("refreshed");
   });
 

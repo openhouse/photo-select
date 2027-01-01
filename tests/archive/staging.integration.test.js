@@ -48,9 +48,7 @@ describe("ensureArchiveLevel integration", () => {
     expect(stagedLog.trim().split("\n").filter(Boolean).length).toBe(files.length);
     await expect(fs.stat(path.join(levelDir, ".ok"))).resolves.toBeTruthy();
 
-    const cloneSpy = vi.spyOn(fsx, "cloneIfMissing").mockImplementation(async () => {
-      throw new Error("clone should not be called on resume");
-    });
+    const cloneSpy = vi.spyOn(fsx, "cloneIfMissing");
 
     const second = await ensureArchiveLevel({
       levelDir,
@@ -60,12 +58,12 @@ describe("ensureArchiveLevel integration", () => {
     });
     expect(second.skipped).toBe(files.length);
     expect(second.created).toBe(0);
-    expect(cloneSpy).not.toHaveBeenCalled();
+    expect(cloneSpy).toHaveBeenCalledTimes(files.length);
 
     const runData = JSON.parse(
       await fs.readFile(path.join(levelDir, ".run.json"), "utf8")
     );
-    expect(runData.cloned).toBeGreaterThanOrEqual(files.length);
+    expect(runData.cloned + runData.copied).toBe(files.length);
   });
 
   it("appends late files after .ok exists", async () => {

@@ -1,0 +1,16 @@
+{
+  "status": "pass",
+  "scope": "synthetic historical Photo Filter export",
+  "legacyStatus": "needs-prep",
+  "untrackedCloneHeldOnExport": true,
+  "untrackedCloneHeldOnRefresh": true,
+  "staleDestinationReceiptHeld": true,
+  "unaffectedSiblingReused": true,
+  "privateBytesOnVerifiedReplacements": 0,
+  "filterRevision": "724b9906bc9d861e27bf1ad3e00eb6c442fd7afd",
+  "codeSha256": {
+    "photo-select": "f698aa40cc053e81e7aa0d07f139667dcef9cd555ed1de3d04804d3426aeca2c",
+    "photo-filter": "71c8dde91e23bdffa1985df54187ae58887b4d5a1c8338a6846986c634dffa4b"
+  },
+  "probeSha256": "0542938529fb6bee732ad78c666d8b164c52848890b412bbd2f9b58a6dac9e48"
+}

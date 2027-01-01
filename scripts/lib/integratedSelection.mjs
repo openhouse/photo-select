@@ -1,5 +1,5 @@
-import { readFile, writeFile, readdir, lstat, realpath, mkdir, rm, copyFile, utimes } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { readFile, writeFile, readdir, lstat, realpath, mkdir, rm } from 'node:fs/promises';
+import { materialize, photoFileSha256 } from '../../src/storage/materialize.js';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { planIntegratedSelection, isIntegrationImage, integrationGameStatus, planIntermediateSelection } from '../../src/core/planIntegratedSelection.js';
@@ -18,7 +18,7 @@ async function inventory(directory, rows) {
   for (const row of rows) {
     const file = path.join(directory, row.filename); const stat = await lstat(file);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Image must be regular, not a symlink: ' + row.filename);
-    if (stat.size !== row.bytes || hash(await readFile(file)) !== row.sha256) throw new Error('Image changed from frozen hash: ' + row.filename);
+    if (stat.size !== row.bytes || await photoFileSha256(file) !== row.sha256) throw new Error('Image changed from frozen hash: ' + row.filename);
   }
 }
 async function copiedInventory(directory, photos, sourceDirectory) {
@@ -26,8 +26,18 @@ async function copiedInventory(directory, photos, sourceDirectory) {
   for (const photo of photos) {
     const source = await lstat(path.join(sourceDirectory(photo), photo.filename));
     const copy = await lstat(path.join(directory, photo.filename));
-    // copyFile + Date-based utimes preserves mtime to millisecond precision.
+    // Accept the timestamp precision supported by older permitted copies.
     if (Math.abs(copy.mtimeMs - source.mtimeMs) > 1) throw new Error('Copy modification time differs from its source: ' + photo.filename);
+  }
+}
+async function materializeSelections(photos, output, sourceDirectory, role) {
+  // Scope parallel work to one batch so all writers have settled before rollback.
+  for (let offset = 0; offset < photos.length; offset += 8) {
+    const results = await Promise.allSettled(photos.slice(offset, offset + 8).map(photo =>
+      materialize(path.join(sourceDirectory(photo), photo.filename), path.join(output, photo.filename), {role})
+    ));
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
   }
 }
 async function inputs(config, output) {
@@ -67,13 +77,9 @@ export async function buildIntegration(config, output) {
   let created = false;
   try {
     await mkdir(output); created = true;
-    for (const photo of plan.photos) {
-      const directory = photo.inherited ? config.previous.directory : photo.witnesses[0].directory;
-      const source = path.join(directory, photo.filename); const target = path.join(output, photo.filename);
-      await copyFile(source, target, constants.COPYFILE_EXCL);
-      const stat = await lstat(source); await utimes(target, stat.atime, stat.mtime);
-    }
-    await copiedInventory(output, plan.photos, photo => photo.inherited ? config.previous.directory : photo.witnesses[0].directory);
+    const sourceDirectory = photo => photo.inherited ? config.previous.directory : photo.witnesses[0].directory;
+    await materializeSelections(plan.photos, output, sourceDirectory, 'integrated-selection');
+    await copiedInventory(output, plan.photos, sourceDirectory);
     await inputs(config, output);
     const report = { schemaVersion: 2, output, ...plan, configuration: config, configurationSha256: hash(JSON.stringify(config)) };
     await writeFile(receiptPath, JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
@@ -127,13 +133,9 @@ export async function buildIntermediateSelection(config, output) {
   let created = false;
   try {
     await mkdir(output); created = true;
-    for (const photo of plan.photos) {
-      const source = path.join(photo.inherited ? config.lower.directory : config.upper.directory, photo.filename);
-      const target = path.join(output, photo.filename);
-      await copyFile(source, target, constants.COPYFILE_EXCL);
-      const stat = await lstat(source); await utimes(target, stat.atime, stat.mtime);
-    }
-    await copiedInventory(output, plan.photos, photo => photo.inherited ? config.lower.directory : config.upper.directory);
+    const sourceDirectory = photo => photo.inherited ? config.lower.directory : config.upper.directory;
+    await materializeSelections(plan.photos, output, sourceDirectory, 'intermediate-selection');
+    await copiedInventory(output, plan.photos, sourceDirectory);
     await intermediateInputs(config, output);
     const report = { schemaVersion: 1, kind: 'intermediate-selection', output, ...plan, configuration: config, configurationSha256: hash(JSON.stringify(config)) };
     await writeFile(receiptPath, JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
