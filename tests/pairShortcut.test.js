@@ -279,6 +279,11 @@ it('allows corrected limits after an unsuccessful local plan without creating a 
 
 it('pins original filenames and rolls into a backed-up Finder child', async () => {
   args.push('--level-recovery','auto');
+  const capture = env.fetcher, directed = [];
+  env.fetcher = (url,init) => {
+    if (init.body.includes('archival clue')) directed.push(url);
+    return capture(url,init);
+  };
   expect(await run('--preflight')).toMatchObject({
     state:'fresh',levelRecovery:'auto',workingRoot:dir+' — Photo Select',
   });
@@ -294,6 +299,7 @@ it('pins original filenames and rolls into a backed-up Finder child', async () =
   expect(end.state).toBe('complete');
   expect(sent.every(x=>x.files.every(f=>fs.existsSync(path.join(dir,f))))).toBe(true);
   expect(end.level).toBeGreaterThan(1);
+  expect(directed).toHaveLength(0);
   expect(fs.readdirSync(end.workingRoot+'/_level-001')).toHaveLength(37);
   expect(fs.readdirSync(end.workingRoot+'/_keep/_level-002').every(x=>/^\d+\.jpg$/.test(x))).toBe(true);
   const count=sent.length;
@@ -325,6 +331,7 @@ it('resumes a saved late ballot with no replacement grant after a service stop',
   const row=[...j.rows.values()].find(row=>row.meta?.held==='HTTP_504');
   const {attempts,wire}=row.meta;
   expect(wire.canonicalFilenames).toBe(true);
+  expect(wire.filenameEdition).toBe(2);
   const files=wire.files;
   put(path.join(hold.workspace,'level-001','replies',attempts[0].hash+'.json'),await reply(false,files).json());
   const atStop=sent.length;

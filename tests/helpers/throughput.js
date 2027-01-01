@@ -12,7 +12,7 @@ import { reply } from './pairReply.js';
 
 // The only transport is this local recorder. Group identities come from the plan,
 // never from the order in which parallel calls happen to arrive.
-export async function synthetic(run) {
+export async function synthetic(run, { fresh = false } = {}) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pair-rfc31-')));
   try {
     const dir = folder(base, 'input'), workspace = path.join(base, 'work');
@@ -31,7 +31,9 @@ export async function synthetic(run) {
     const groups=makeGroups(plan.inv.items,plan.policy,1);
     if (!groups[0].roster.includes('Guest Three')) throw Error('Missing guest');
     for(const [i,g] of groups.entries()){
-      Object.assign(g,i===1?{shortLabels:1}:{canonicalFilenames:true});
+      Object.assign(g,i===1?{shortLabels:1}:fresh
+        ? {canonicalFilenames:plan.groups[i].canonicalFilenames,filenameEdition:plan.groups[i].filenameEdition}
+        : {canonicalFilenames:true});
       const pair=await buildGroup(g,map,text);
       g.hashes=[pair.luna.requestHash,pair.meta.requestHash];
     }

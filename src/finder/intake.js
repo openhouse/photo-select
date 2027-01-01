@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { SUPPORTED_EXTENSIONS } from '../config.js';
 import { check, digest } from '../core/anthropic.js';
+import { plainFilenames } from '../core/pairLabels.js';
 import { makeGroups, roles } from '../core/pairedPlan.js';
 import { assertDistinct, isDigest } from '../core/peopleSnapshot.js';
 import { renderSurrogate } from '../imagePreprocessor.js';
@@ -218,7 +219,7 @@ export async function scanIntake({ ctx, source, items, approve, peopleFile, disc
       check(digest(extra) === digest(proposed), 'Intake order or roster changed.');
       const map = new Map(pending.map((x) => [x.id, x]));
       for (const g of extra) {
-        g.canonicalFilenames = true;
+        Object.assign(g, plainFilenames);
         const wires = await buildGroup(g, map, ctx.text);
         g.late = true;
         g.hashes = roles.map((r) => wires[r].requestHash);

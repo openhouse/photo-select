@@ -555,7 +555,7 @@ it('previews a drained worker handoff and pins the reviewed recovery policy with
   expect(readSafe(path.join(root,'worker-upgrade.json'))).toEqual(worker);
 },20000);
 
-it.each([false,true,'successor'])('installs adaptive once and preserves authority with a hardware upgrade %s',async hardware=>{
+it.each([false,true,'successor','plain'])('installs adaptive once and preserves authority with a hardware upgrade %s',async hardware=>{
   const {j,root,doc,link}=await atDaytime();
   const {exposure}=await import('../src/pair/cacheRecovery.js');
   const {installRecoveryUpgrade}=await import('../src/pair/speakerUpgrade.js');
@@ -598,13 +598,23 @@ it.each([false,true,'successor'])('installs adaptive once and preserves authorit
     expect(()=>recoveryUpgrade(doc,j,{...next,resourceProfile:'invalid'},j.hash)).toThrow();
     expect(()=>recoveryUpgrade(doc,j,{...next,workers:10},j.hash)).toThrow();
     revision=recoveryUpgrade(doc,j,next,j.hash);
-    if(hardware==='successor'){
+    if(hardware==='successor'||hardware==='plain'){
       const predecessor={...revision,release:'8974f1bc0d84c948b743270e5e11cbdb50abce755bf22af08f43e766ccdfca6f'};
       installRecoveryUpgrade(root,j,predecessor);
       expect(()=>recoveryUpgrade(doc,j,{...next,resourceProfile:'intensive'},j.hash)).toThrow();
       revision=recoveryUpgrade(doc,j,next,j.hash);
       expect(revision.predecessor).toBe(digest(predecessor));
       expect(readSafe(path.join(root,'hardware-upgrade.json'))).toEqual(predecessor);
+      if(hardware==='plain'){
+        const profile={...revision,release:'e051d1888889f8a542ed0a43d17649df82a7a0a7a3a4236bd08a20338c270401'};
+        installRecoveryUpgrade(root,j,profile);
+        const change={plan:doc.digest,launch:prior.launch,workers:2000,release:release(),plainFilenames:true};
+        expect(()=>recoveryUpgrade(doc,j,change,tip)).toThrow();
+        expect(()=>recoveryUpgrade(doc,j,{...change,workers:10},j.hash)).toThrow();
+        revision=recoveryUpgrade(doc,j,change,j.hash);
+        expect(revision).toMatchObject({plainRecovery:true,predecessor:digest(profile),retryPolicy:profile.retryPolicy});
+        expect(readSafe(path.join(root,'profile-upgrade.json'))).toEqual(profile);
+      }
     }else expect(revision.predecessor).toEqual(digest(baseline));
     expect(checkUpgrade(doc,j,revision)).toMatchObject({resourceProfile:'balanced',sharedWorkers:2000});
   }

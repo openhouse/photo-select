@@ -457,6 +457,7 @@ const desktopRelease = '22e2451d66362b42079467033dcb6f6409026936717cacb5d8149243
 const overnightRelease = '1ea9323e99251f17e3cfb66e5d054671329598574390c57fd9f830cc78af518c';
 
 export function recoveryKey(revision) {
+  if (revision.plainRecovery) return 'plain-upgrade';
   if (revision.profileRecovery) return 'profile-upgrade';
   if (revision.hardwareRecovery) return 'hardware-upgrade';
   if (revision.adaptiveRecovery) return 'adaptive-upgrade';
@@ -525,7 +526,8 @@ export function recoveryUpgrade(doc, j, proposal, stoppedTip, reviewCopy, filena
     ['canonical', !!proposal?.canonicalFilenames, '19cada0ecbefecb829d621f9118082a1bbac7f8c964bcfb861448b331f2deaf9'],
     ['adaptive', !!proposal?.adaptiveRecovery, '7bf9fc7234602e9877b4c5f79347c7601f8ef9842b5854937b0ca26ac5d35749'],
     ['hardware', !correcting && !!proposal?.hardwareRecovery, firstHardware],
-    ['profile', correcting && !!proposal?.hardwareRecovery],
+    ['profile', correcting && !!proposal?.hardwareRecovery, 'e051d1888889f8a542ed0a43d17649df82a7a0a7a3a4236bd08a20338c270401'],
+    ['plain', !!proposal?.plainFilenames],
   ];
   const last = chain.findLastIndex(([name, requested]) => requested || j.get(name + '-upgrade'));
   for (const [name] of chain.slice(last + 1))
@@ -556,6 +558,11 @@ function linkedUpgrade(doc, j, name, prior, version, proposal, stoppedTip) {
     : name === 'worker' || name === 'overnight' || name === 'scale' || name === 'boost' ? upgradedWorkers : prior.workers;
   const revision = { ...prior, workers, release: version, predecessor: digest(prior),
     stoppedTip: proposal ? stoppedTip : installed.stoppedTip, [name + 'Recovery']: true };
+  if (name === 'plain') {
+    revision.level = proposal ? j.get('status')?.level : installed.level;
+    check(prior.profileRecovery && prior.canonicalFilenames && Number.isSafeInteger(revision.level) &&
+      revision.level >= prior.level, 'Expected the reviewed profile and original names.');
+  }
   if(name==='profile'){
     check(prior.hardwareRecovery && prior.adaptiveRecovery &&
       (!proposal || proposal.resourceProfile===prior.resourceProfile),
@@ -631,8 +638,9 @@ function checkDrained(doc, j, proposal, revision, key, installed) {
   const independent = key === 'independent-upgrade';
   const ballot = key === 'ballot-upgrade';
   const canonical = key === 'canonical-upgrade', adaptive = key === 'adaptive-upgrade', hardware = key === 'hardware-upgrade' || key === 'profile-upgrade';
-  const level = caching || boosting || independent || ballot || canonical || adaptive || hardware ? revision.level : scaling ? 2 : 1;
-  if (independent || ballot || canonical || adaptive || hardware) check(status?.state === 'paused' && status.levelRecovery === 'auto' &&
+  const automatic = independent || ballot || canonical || adaptive || hardware || key === 'plain-upgrade';
+  const level = caching || boosting || automatic ? revision.level : scaling ? 2 : 1;
+  if (automatic) check(status?.state === 'paused' && status.levelRecovery === 'auto' &&
     status.cacheRecovery === 'auto' && schedule?.mode === 'auto' && schedule.sharedWorkers === upgradedWorkers &&
     roles.every(r => schedule.sending?.[r] === 0), 'Drain the cache-enabled worker pool first.');
   if (boosting) check(status?.state === 'paused' && status.levelRecovery === 'auto' &&
@@ -651,6 +659,7 @@ function checkDrained(doc, j, proposal, revision, key, installed) {
   if (adaptive) expected.adaptiveRecovery = true;
   if (hardware) Object.assign(expected,{hardwareRecovery:true,resourceProfile:revision.resourceProfile});
   if (canonical) expected.canonicalFilenames = true;
+  if (key === 'plain-upgrade') expected.plainFilenames = true;
   if (ballot) expected.ballots = revision.ballots;
   if (independent) expected.newRetryLimit = revision.retryPolicy.limit;
   if (key === 'level-upgrade') check(schedule?.sharedWorkers === desktopWorkers &&

@@ -160,3 +160,7 @@ For a live upgrade verify the sole writer and exact terminal. Interrupt once, dr
 Run `npm run evals:preparation` without credentials. Compare both serialized bodies on cold, warm, interrupted and repaired groups. Before a handoff check one drained writer, the exact reviewed tip, launch, workers, cumulative usage and retries. Preview and accept the same profile. After resume check the new schedule, pending holds and newly verified receipts. See the [operating contract](../../docs/specs/hardware-aware-preparation.md).
 
 Check resume with both an omitted and a false upgrade proposal. If the original hardware release stopped before admission, preserve its receipt and append the corrected release against the unchanged tip. Verify the new process reaches a fresh schedule.
+
+## Verify the curatorial inputs
+
+Read [the editorial contract](../../docs/specs/curatorial-inputs.md) before changing a request or tuning performance. Run the frozen HTTP comparisons for both providers. Compare a fresh group, a previously assigned full-name group and a short-label group. Confirm that a deferred partner uses the first reader's edition. Verify the filename list against the image notes, including a genuine `P01.jpg`. Keep the prior request fixture and report any model-visible difference for approval. A display-only change cannot establish request parity.

@@ -336,7 +336,8 @@ async function operate(doc, j, cmd, o, env) {
   if (proposed && o['resource-profile']) Object.assign(proposed,{hardwareRecovery:true,resourceProfile:o['resource-profile']});
   if (proposed && o['throughput-policy']) proposed.adaptiveRecovery=true;
   if (proposed && o['canonical-filenames']) proposed.canonicalFilenames = true;
-  const recover = proposed?.hardwareRecovery || proposed?.adaptiveRecovery || o['canonical-filenames'] || o['recover-held'] || o['recover-filename'] || o['routine-recovery'] ||
+  if (proposed && o['plain-filenames']) proposed.plainFilenames = true;
+  const recover = proposed?.plainFilenames || proposed?.hardwareRecovery || proposed?.adaptiveRecovery || o['canonical-filenames'] || o['recover-held'] || o['recover-filename'] || o['routine-recovery'] ||
     o['throughput-recovery'] || o['capacity-recovery'] || o['worker-recovery'] || o['deferral-recovery'] || o['backoff-recovery'] || o['desktop-recovery'] || o['overnight-recovery'] || o['daytime-recovery'] || o['level-recovery'] || o['scale-recovery'] || o['independent-recovery'] || (proposed && o['cache-recovery']);
   if (proposed && (o['overnight-recovery'] || o['independent-recovery'])) proposed.newRetryLimit = positive(o['new-retry-limit']);
   const heldPass = recoveryUpgrade(doc, j, recover && proposed,

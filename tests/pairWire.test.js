@@ -271,7 +271,7 @@ const originals = ['20261215T001234567890Z-DSCF0123 - Meeting “Étage”.JPG',
 const photos = { ...group, canonicalFilenames: true, items: group.items.map((item, i) => ({ ...item, filename: originals[i],
   id: digest(originals[i]), hash: digest(i), preparedHash: digest(i+1) })) };
 
-it.each(['luna', 'meta'])('preserves semantic names without trusting generated labels on %s', async role => {
+it.each(['luna', 'meta'])('replays previously assigned full-name requests on %s', async role => {
   const w = await make(role, { group: photos });
   const legacy = await make(role, { group: { ...photos, canonicalFilenames: false, shortLabels: 2 } });
   expect(w.labels).toBeUndefined();
@@ -320,15 +320,32 @@ it('replays the assigned format for both readers, including an unsent partner', 
     expect(replay.requestHash).toBe((await make(role, { group: { ...old, shortLabels: 2 } })).requestHash);
     expect(filenameMode({ [role]: { wire: b } }, 2)).toEqual({ canonicalFilenames: true });
   }
-  expect(filenameMode(undefined, 2)).toEqual({ canonicalFilenames: true });
+  expect(filenameMode(undefined, 2)).toEqual({ canonicalFilenames: true, filenameEdition: 2 });
   expect(filenameMode({ meta: {wire:{files: originals}} }, 2)).toEqual({});
   expect(() => filenameMode({ luna:{wire:a}, meta:{wire:b} }, 2)).toThrow();
   expect(() => filenameMode({ luna:{wire:a} }, 3)).toThrow();
   expect(() => filenameMode({ luna:{attempts:[{}]} }, 2)).toThrow();
 });
 
-it('requires a separate stopped-tip upgrade without a retry grant', async () => {
-  const cmd = ['upgrade','--workspace','/missing','--approve','p','--workers','2000','--release','r','--canonical-filenames'];
+it.each(['luna', 'meta'])('gives %s original names without editorial direction and pins either reader', async role => {
+  const fresh = { ...photos, ...filenameMode(undefined, 3) };
+  const plain = await make(role, { group:fresh });
+  const old = await make(role, { group:photos });
+  expect(plain.requestHash).not.toBe(old.requestHash);
+  expect(plain.cacheKey).toBe(old.cacheKey);
+  expect(plain.filenameEdition).toBe(2);
+  expect(JSON.stringify(plain.request)).not.toMatch(/archival clue|filenames as data|when naming a photograph/);
+  expect(filenameMode({[role]:{wire:plain}},3)).toEqual({canonicalFilenames:true, filenameEdition:2});
+  expect(() => filenameMode({luna:{wire:old},meta:{wire:plain}},3)).toThrow();
+  expect(() => filenameMode({luna:{wire:{...plain,filenameEdition:3}}},3)).toThrow();
+  await expect(make(role,{group:{...fresh,filenameEdition:3}})).rejects.toThrow();
+  const notes=(plain.request.input??plain.request.messages).at(-1).content
+    .filter(c=>c.text?.startsWith('{"filename"')).map(c=>JSON.parse(c.text).filename);
+  expect(notes).toEqual(originals);
+});
+
+it.each(['--canonical-filenames','--plain-filenames'])('requires a separate stopped-tip upgrade without a retry grant %s', async flag => {
+  const cmd = ['upgrade','--workspace','/missing','--approve','p','--workers','2000','--release','r',flag];
   await expect(main(cmd)).rejects.toThrow(/stopped tip/);
   const stopped = [...cmd,'--stopped-tip',digest('stopped')];
   await expect(main([...stopped,'--cache-recovery','auto'])).rejects.toThrow(/exactly one/);

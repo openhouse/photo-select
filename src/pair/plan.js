@@ -4,6 +4,7 @@ import { readTerms, partition, pilotSelection, fits, pilotBound } from '../core/
 import { checkOwner } from './ownership.js';
 import path from 'node:path';
 import { check, digest } from '../core/anthropic.js';
+import { plainFilenames } from '../core/pairLabels.js';
 import { makeGroups, roles } from '../core/pairedPlan.js';
 import { DEFAULT_PROMPT_PATH } from '../templates.js';
 import { peoplePaths } from '../selectionPeople.js';
@@ -246,8 +247,12 @@ export async function buildGroup(group, map, context, binding, failures, record,
   // A portable receipt pins the exact request, including its schema.
   if (group.proof && !group.legacy && !group.shortLabels && !group.canonicalFilenames &&
       luna.requestHash !== group.proof.requestHash) {
-    args.group.canonicalFilenames = true;
-    luna = await createWire({ ...args, role: 'luna' });
+    // Match the signed historical body before considering a later edition.
+    for (const format of [{ canonicalFilenames: true }, plainFilenames]) {
+      Object.assign(args.group, format);
+      luna = await createWire({ ...args, role: 'luna' });
+      if (luna.requestHash === group.proof.requestHash) break;
+    }
     check(luna.requestHash === group.proof.requestHash, 'The saved Luna request differs from this plan.');
   }
   const meta = await createWire({ ...args, role: 'meta' });
@@ -362,7 +367,7 @@ export async function planPair(o, env) {
         };
     } else groups = makeGroups(inv.items, policy, inv.level, proofs);
     // Catch-up and adoption keep their historical request formats.
-    if (o.basis === 'fresh') for (const g of groups) g.canonicalFilenames = true;
+    if (o.basis === 'fresh') for (const g of groups) Object.assign(g, plainFilenames);
     if (v2) partition(inv, groups);
     const map = new Map(inv.items.map((x) => [x.id, x]));
     let sunk = 0,

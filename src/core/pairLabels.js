@@ -51,6 +51,17 @@ export function possibleOriginal(name, observed) {
   return changes > 0 && changes <= 3;
 }
 
+// Original full names without editorial guidance. The absence of an edition
+// on a canonical assignment identifies the earlier, directed prompt.
+export const plainFilenames = Object.freeze({ canonicalFilenames: true, filenameEdition: 2 });
+
+export function plainEdition(value) {
+  if (value.filenameEdition === undefined) return false;
+  check(value.filenameEdition === 2 && value.canonicalFilenames === true,
+    'Unknown or conflicting filename edition.');
+  return true;
+}
+
 // An assigned reader pins the request format for both readers, even if the
 // other is still deferred. Never infer the format from a filename like P01.jpg.
 export function filenameMode(row, level) {
@@ -62,10 +73,11 @@ export function filenameMode(row, level) {
       continue;
     }
     check(!w.labels || (w.labels.level === level && !w.canonicalFilenames), 'Changed filename binding.');
-    const current = w.labels ? 'short' : w.canonicalFilenames ? 'canonical' : 'legacy';
+    const current = plainEdition(w) ? 'plain' : w.labels ? 'short' : w.canonicalFilenames ? 'canonical' : 'legacy';
     check(!mode || current === mode, 'Readers have conflicting filename formats.');
     mode = current;
   }
+  if (!mode || mode === 'plain') return plainFilenames;
   if (mode === 'short') return { shortLabels: level };
   return mode === 'legacy' ? {} : { canonicalFilenames: true };
 }
